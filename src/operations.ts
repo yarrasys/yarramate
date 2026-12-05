@@ -9,6 +9,21 @@
  * typecheck. Types only: this module has no runtime dependency of any kind.
  */
 
+/**
+ * A succession entry: a bare predecessor id, or one with the respect in which
+ * it was superseded.
+ *
+ * The scope is load-bearing rather than decorative. A model claimed that Zoekt
+ * superseded the Elasticsearch indexer, unqualified, while the source it was
+ * built from says Zoekt "handles only code search and does not replace
+ * Elasticsearch". The prose carried the qualifier and the field could not, and
+ * `ask --compare` reads the field, so the declared target architecture became
+ * the deletion of a component that is not being deleted (ADR 0109).
+ */
+export type NativeSuccession =
+  | string
+  | { readonly subject: string; readonly inRespectOf: string }
+
 export interface IdentifiedReference {
   readonly id: string
   readonly ref: string
@@ -31,7 +46,7 @@ export interface ConceptFields {
   readonly status?: string
   readonly owner?: string
   readonly distinctFrom?: readonly string[]
-  readonly supersedes?: readonly string[]
+  readonly supersedes?: readonly NativeSuccession[]
   readonly constraints?: readonly ConstraintReference[]
   readonly references?: readonly IdentifiedReference[]
   readonly presentIn?: readonly string[]
