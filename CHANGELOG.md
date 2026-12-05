@@ -12,8 +12,9 @@ client that writes only through operations could not answer
 `succession-unscoped`.
 
 `update-concept` still appends. To record the respect on a bare entry already
-written, send `remove: ["supersedes"]` and then the whole list again, in one
-batch.
+written, send two updates in one batch: the first with
+`remove: ["supersedes"]`, the second with the whole list again. One update
+that both removes and sets the field is refused (`YM912`).
 
 The type of `ConceptFields.supersedes` widens from strings to
 `NativeSuccession`. Code that constructs it is unaffected; code that reads it
