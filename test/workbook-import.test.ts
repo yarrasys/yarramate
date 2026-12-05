@@ -61,6 +61,19 @@ afterEach(() => {
   rmSync(workspace, { recursive: true, force: true })
 })
 
+/**
+ * Rewrites a saved workbook's stored bytes into a shape Excel writes and our
+ * writer does not. The replacement is padded to the length it replaces, which
+ * leaves every zip offset where it was.
+ */
+const rewriteStored = (name: string, find: string, replacement: string): void => {
+  const path = join(workspace, name)
+  const written = readFileSync(path, 'latin1')
+  expect(written).toContain(find)
+  expect(replacement.length).toBeLessThanOrEqual(find.length)
+  writeFileSync(path, written.replaceAll(find, replacement.padEnd(find.length)), 'latin1')
+}
+
 /** Reads the exported workbook and hands back its sheets, ready to edit. */
 const openWorkbook = async (): Promise<Map<string, string[][]>> => {
   const read = await readWorkbook(
@@ -163,6 +176,85 @@ describe('importing a workbook', () => {
     expect(after).toContain('kind: dataObject')
     expect(after).toContain('id: store')
   })
+
+  /**
+   * A blank row inside a model sheet, saved the way Excel saves one: left out
+   * of the XML altogether. The reader keeps its place (#613), so the merge is
+   * handed an empty row and has to pass over it.
+   */
+  it('imports what follows a blank row left inside a sheet', async () => {
+    const sheets = await openWorkbook()
+    const rows = sheets.get('01 Concepts')!
+    editCell(sheets, '01 Concepts', 'user', 'Description', 'Below the gap.')
+    rows.splice(1, 0, [])
+    rows.push([
+      'store',
+      'yarramate/core@0.1#dataObject',
+      'Store',
+      'Where things live.',
+      'current',
+      '',
+      '',
+      '.yarramate/architecture/main.yaml',
+    ])
+    saveWorkbook(sheets, 'gapped.xlsx')
+    // Our writer spells an empty row out; Excel leaves it out.
+    rewriteStored('gapped.xlsx', '<row r="2"></row>', '')
+
+    const read = await readWorkbook(
+      new Uint8Array(readFileSync(join(workspace, 'gapped.xlsx'))),
+    )
+    if (!read.ok) throw new Error(read.reason)
+    expect(read.sheets.get('01 Concepts')?.[1]).toEqual([])
+    expect(read.sheets.get('01 Concepts')?.[2]?.[0]).toBe('user')
+
+    const result = await runImportCommand(
+      ['xlsx', 'gapped.xlsx', '.yarramate/workspace.yaml'],
+      workspace,
+    )
+    expect(result.exitCode).toBe(0)
+    // Two changes and no note: the gap is neither a subject nor a refusal.
+    expect(result.stdout).toBe('Imported 2 changes from gapped.xlsx\n')
+    const after = readFileSync(documentPath(), 'utf8')
+    expect(after).toContain('description: Below the gap.')
+    expect(after).toContain('id: store')
+  })
+
+  /**
+   * Blank rows ABOVE the header. Taking `rows[0]` as the header read the real
+   * header as a new subject and compared every row against nothing, so the
+   * edit was dropped with exit 0.
+   */
+  it.each([
+    ['left out of the file', 1, '<row r="1"></row>', ''],
+    [
+      'written self-closing, as a formatted empty row is',
+      2,
+      '<row r="1"></row><row r="2"></row>',
+      '<row r="2" ht="30" s="1"/>',
+    ],
+  ])(
+    'finds the header below a blank row %s',
+    async (_shape, blanks, written, asExcel) => {
+      const sheets = await openWorkbook()
+      editCell(sheets, '01 Concepts', 'user', 'Description', 'Under a gap.')
+      sheets
+        .get('01 Concepts')!
+        .unshift(...Array.from({ length: blanks }, (): string[] => []))
+      saveWorkbook(sheets, 'headed.xlsx')
+      rewriteStored('headed.xlsx', written, asExcel)
+
+      const result = await runImportCommand(
+        ['xlsx', 'headed.xlsx', '.yarramate/workspace.yaml'],
+        workspace,
+      )
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toBe('Imported 1 change from headed.xlsx\n')
+      expect(readFileSync(documentPath(), 'utf8')).toContain(
+        'description: Under a gap.',
+      )
+    },
+  )
 
   it('refuses a new row with no Document, naming the row', async () => {
     const sheets = await openWorkbook()
@@ -277,6 +369,18 @@ describe('the three-way merge', () => {
   const sheetOf = (rows: readonly (readonly string[])[]) =>
     keySheet([header, ...rows])
   const ancestor = sheetOf([['user', 'User', 'The person.', 'main.yaml']])
+
+  it('takes the first row that says anything as the header', () => {
+    // A row of empty cells is as blank as a row with none.
+    const below = keySheet([
+      [],
+      ['', ''],
+      header,
+      ['user', 'User', 'The person.', 'main.yaml'],
+    ])
+    expect(below).toEqual(ancestor)
+    expect(keySheet([[], ['']])).toEqual({ header: [], rows: new Map() })
+  })
 
   it('does not call a convergent edit a conflict', () => {
     const report = mergeSheet(

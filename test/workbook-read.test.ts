@@ -90,6 +90,15 @@ const excelShapedWorkbook = async (
     })
     .join('')
 
+  return packWorkbook(sheetName, body, unique)
+}
+
+/** The same container around a `<sheetData>` body written out by hand. */
+const packWorkbook = async (
+  sheetName: string,
+  sheetData: string,
+  unique: readonly string[] = [],
+): Promise<Uint8Array> => {
   const parts: { path: string; text: string }[] = [
     {
       path: '[Content_Types].xml',
@@ -124,7 +133,7 @@ const excelShapedWorkbook = async (
       path: 'xl/worksheets/sheet1.xml',
       text:
         '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-        `<sheetData>${body}</sheetData></worksheet>`,
+        `<sheetData>${sheetData}</sheetData></worksheet>`,
     },
     {
       path: 'xl/sharedStrings.xml',
@@ -199,6 +208,17 @@ const excelShapedWorkbook = async (
   return out
 }
 
+/** One row holding one inline string in column A, with `r` as given. */
+const xmlRow = (number: string | undefined, value: string): string =>
+  `<row${number === undefined ? '' : ` r="${number}"`}>` +
+  `<c t="inlineStr"><is><t>${value}</t></is></c></row>`
+
+const readSheetData = async (sheetData: string) => {
+  const read = await readWorkbook(await packWorkbook('01 Concepts', sheetData))
+  if (!read.ok) throw new Error(read.reason)
+  return read.sheets.get('01 Concepts')
+}
+
 describe('reading a workbook Excel wrote', () => {
   it('inflates deflated parts and resolves shared strings', async () => {
     const rows = [
@@ -224,6 +244,49 @@ describe('reading a workbook Excel wrote', () => {
     const read = await readWorkbook(bytes)
     if (!read.ok) throw new Error(read.reason)
     expect(read.sheets.get('01 Concepts')).toEqual(rows)
+  })
+
+  it('places a row by its row number, not its position', async () => {
+    // Excel leaves a wholly empty row out of the sheet XML. A host that says
+    // "spreadsheet row 4" reads it from the index, so the gap has to stay.
+    const read = await readSheetData(
+      xmlRow('1', 'id') + xmlRow('2', 'user') + xmlRow('4', 'store'),
+    )
+    expect(read).toEqual([['id'], ['user'], [], ['store']])
+  })
+
+  it('reads the rows above a sheet that starts further down as empty', async () => {
+    const read = await readSheetData(xmlRow('3', 'id') + xmlRow('4', 'user'))
+    expect(read).toEqual([[], [], ['id'], ['user']])
+  })
+
+  it('places a self-closing row the same way', async () => {
+    // Last on purpose: a later numbered row would pad over a misplaced one.
+    const read = await readSheetData(xmlRow('1', 'id') + '<row r="4"/>')
+    expect(read).toEqual([['id'], [], [], []])
+  })
+
+  it('reads rows with no row number densely, in document order', async () => {
+    const read = await readSheetData(
+      xmlRow(undefined, 'id') + '<row/>' + xmlRow(undefined, 'user'),
+    )
+    expect(read).toEqual([['id'], [], ['user']])
+  })
+
+  it('loses no row to a row number it cannot use', async () => {
+    // Duplicate, descending, and not a row number at all. Each follows the
+    // previous row: none may overwrite one already read or be dropped.
+    const numbers = ['2', '2', '1', '0', '-3', '40.5', 'x', '1048577']
+    const read = await readSheetData(
+      numbers.map((number, index) => xmlRow(number, `v${index}`)).join(''),
+    )
+    expect(read).toEqual([[], ...numbers.map((_, index) => [`v${index}`])])
+  })
+
+  it('accepts the last row a sheet can have', async () => {
+    const read = await readSheetData(xmlRow('1', 'id') + xmlRow('1048576', 'last'))
+    expect(read).toHaveLength(1_048_576)
+    expect(read?.at(-1)).toEqual(['last'])
   })
 
   it('round-trips what this repository itself writes', async () => {

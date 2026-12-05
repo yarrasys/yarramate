@@ -10,11 +10,14 @@
  * on Workers, in browsers and in Node 18+ - and resolves shared strings as
  * well as the inline ones this repository writes.
  *
- * Two details that are easy to miss and silently corrupt a row:
+ * Three details that are easy to miss and silently corrupt a read:
  *
  * - **Excel omits empty cells entirely.** A row is not a dense list, so a
  *   cell's column comes from its `r` reference (`C7`) and nowhere else.
  *   Reading positionally shifts every value after the first blank.
+ * - **Excel omits empty rows too.** A row's index comes from its `r` number
+ *   (`<row r="7">`), with the gap read as empty rows. Reading positionally
+ *   misnumbers every row below the first blank one (#613).
  * - **A zip carries directory entries** with zero length. They are not parts.
  */
 
@@ -236,9 +239,23 @@ const sharedStringsOf = (xml: string): readonly string[] => {
   return strings
 }
 
+/** The last row a sheet can have, which bounds what a gap is allowed to pad. */
+const LAST_ROW = 1_048_576
+
 const rowsOf = (xml: string, shared: readonly string[]): readonly (readonly string[])[] => {
   const rows: string[][] = []
+  const blank: string[] = []
   let row: string[] | undefined
+  let rowNumber = 0
+  // A row sits at `r - 1`. An `r` that is missing, unusable or already passed
+  // pads nothing, so the row follows the previous one: losing or overwriting a
+  // row silently is worse than misnumbering a malformed one.
+  const place = (placed: string[]): void => {
+    if (Number.isInteger(rowNumber) && rowNumber <= LAST_ROW) {
+      while (rows.length < rowNumber - 1) rows.push(blank)
+    }
+    rows.push(placed)
+  }
   let column = 0
   let type = ''
   let inValue = false
@@ -250,12 +267,13 @@ const rowsOf = (xml: string, shared: readonly string[]): readonly (readonly stri
       const name = localName(tag.name)
       if (name === 'row') {
         if (tag.closing) {
-          if (row !== undefined) rows.push(row)
+          if (row !== undefined) place(row)
           row = undefined
         } else {
           row = []
+          rowNumber = Number(tag.attributes.r)
           if (tag.selfClosing) {
-            rows.push(row)
+            place(row)
             row = undefined
           }
         }

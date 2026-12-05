@@ -887,6 +887,9 @@ inflation is only offered as a stream (`DecompressionStream('deflate-raw')`,
 present on Workers, in browsers and in Node 18+). Keeping the writer
 synchronous is what stops it infecting a synchronous store on the host side.
 
+A row's index in a read sheet is its spreadsheet row number minus one, and a
+blank row reads as empty, so a host can name the row an author sees in Excel.
+
 It is a **separate subpath** from `yarramate/workbook` on purpose. The package
 declares no `sideEffects` field, so a bundler must assume every module might
 have one and cannot shake an unused re-export away; a host that only generates
