@@ -239,19 +239,29 @@ const sharedStringsOf = (xml: string): readonly string[] => {
   return strings
 }
 
-/** The last row a sheet can have, which bounds what a gap is allowed to pad. */
-const LAST_ROW = 1_048_576
+/**
+ * The blank rows one sheet may be padded with, in total. A few bytes of XML can
+ * name row 1048576, and a host may be reading in a small isolate. A gap that
+ * would pass this is not padded: that row follows the previous one, so rows from
+ * there can be numbered as 1.41.1 numbered every row, which is wrong but loses
+ * nothing.
+ */
+const PADDED_ROWS_BUDGET = 100_000
 
 const rowsOf = (xml: string, shared: readonly string[]): readonly (readonly string[])[] => {
-  const rows: string[][] = []
-  const blank: string[] = []
+  const rows: (readonly string[])[] = []
+  // One array stands for every gap row, so writing to it has to fail.
+  const blank: readonly string[] = Object.freeze([])
   let row: string[] | undefined
   let rowNumber = 0
+  let padded = 0
   // A row sits at `r - 1`. An `r` that is missing, unusable or already passed
   // pads nothing, so the row follows the previous one: losing or overwriting a
   // row silently is worse than misnumbering a malformed one.
   const place = (placed: string[]): void => {
-    if (Number.isInteger(rowNumber) && rowNumber <= LAST_ROW) {
+    const gap = rowNumber - 1 - rows.length
+    if (gap > 0 && padded + gap <= PADDED_ROWS_BUDGET) {
+      padded += gap
       while (rows.length < rowNumber - 1) rows.push(blank)
     }
     rows.push(placed)
@@ -271,7 +281,9 @@ const rowsOf = (xml: string, shared: readonly string[]): readonly (readonly stri
           row = undefined
         } else {
           row = []
-          rowNumber = Number(tag.attributes.r)
+          // Digits only: `Number` would also place "1e3" and "0x10".
+          const reference = tag.attributes.r ?? ''
+          rowNumber = /^\s*\d+\s*$/.test(reference) ? Number(reference) : 0
           if (tag.selfClosing) {
             place(row)
             row = undefined

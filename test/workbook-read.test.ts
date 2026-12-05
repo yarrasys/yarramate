@@ -276,17 +276,61 @@ describe('reading a workbook Excel wrote', () => {
   it('loses no row to a row number it cannot use', async () => {
     // Duplicate, descending, and not a row number at all. Each follows the
     // previous row: none may overwrite one already read or be dropped.
-    const numbers = ['2', '2', '1', '0', '-3', '40.5', 'x', '1048577']
+    const numbers = [
+      ...['2', '2', '1', '0', '-3', '40.5', 'x', '1048577'],
+      ...['1e3', '0x10', '0b11'],
+    ]
     const read = await readSheetData(
       numbers.map((number, index) => xmlRow(number, `v${index}`)).join(''),
     )
     expect(read).toEqual([[], ...numbers.map((_, index) => [`v${index}`])])
   })
 
-  it('accepts the last row a sheet can have', async () => {
-    const read = await readSheetData(xmlRow('1', 'id') + xmlRow('1048576', 'last'))
-    expect(read).toHaveLength(1_048_576)
-    expect(read?.at(-1)).toEqual(['last'])
+  // Each on a fresh sheet, where reading it as a number would pad.
+  it.each(['1e3', '0x10', '0b11'])(
+    'takes a row number written %s as none at all',
+    async (number) => {
+      expect(await readSheetData(xmlRow(number, 'v'))).toEqual([['v']])
+    },
+  )
+
+  it('allows whitespace around a row number', async () => {
+    expect(await readSheetData(xmlRow(' 3 ', 'v'))).toEqual([[], [], ['v']])
+  })
+
+  it('does not pad out to a row far past the budget, and keeps its cells', async () => {
+    const read = await readSheetData(
+      xmlRow('1', 'id') + xmlRow('2', 'user') + xmlRow('1048576', 'last'),
+    )
+    expect(read).toEqual([['id'], ['user'], ['last']])
+  })
+
+  it('pads 100000 blank rows in a sheet, counted across its gaps, and no more', async () => {
+    // Gaps of 60000 and 40000 spend it exactly; the next gap is of one row.
+    const spent =
+      xmlRow('1', 'a') + xmlRow('60002', 'b') + xmlRow('100003', 'c')
+    const within = await readSheetData(spent)
+    expect(within).toHaveLength(100_003)
+    expect(within?.at(-1)).toEqual(['c'])
+
+    const past = await readSheetData(spent + xmlRow('100005', 'd'))
+    expect(past).toHaveLength(100_004)
+    expect(past?.at(-1)).toEqual(['d'])
+  })
+
+  it('spends none of the budget on a gap it does not pad', async () => {
+    const read = await readSheetData(
+      xmlRow('1', 'a') + xmlRow('1048576', 'b') + xmlRow('100003', 'c'),
+    )
+    // 'b' follows 'a'; 'c' then needs the whole budget, which is untouched.
+    expect(read).toHaveLength(100_003)
+    expect(read?.at(-1)).toEqual(['c'])
+  })
+
+  it('refuses a write to a gap row, which every gap shares', async () => {
+    const read = await readSheetData(xmlRow('3', 'id'))
+    expect(() => (read![0] as string[]).push('x')).toThrow(TypeError)
+    expect(read).toEqual([[], [], ['id']])
   })
 
   it('round-trips what this repository itself writes', async () => {

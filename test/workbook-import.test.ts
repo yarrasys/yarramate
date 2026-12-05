@@ -4,7 +4,11 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runCli } from '../src/cli.js'
 import { runImportCommand } from '../src/import-command.js'
-import { keySheet, mergeSheet } from '../src/workbook-merge.js'
+import {
+  baselineSheets,
+  keySheet,
+  mergeSheet,
+} from '../src/workbook-merge.js'
 import { readWorkbook } from '../src/workbook-read.js'
 import { writeXlsx, type WorkbookSheet } from '../src/workbook-xlsx.js'
 
@@ -380,6 +384,15 @@ describe('the three-way merge', () => {
     ])
     expect(below).toEqual(ancestor)
     expect(keySheet([[], ['']])).toEqual({ header: [], rows: new Map() })
+  })
+
+  it('skips the header of the baseline by the same rule', () => {
+    const sheets = baselineSheets([
+      [],
+      ['Sheet', 'Cells...'],
+      ['01 Concepts', 'id'],
+    ])
+    expect([...sheets.keys()]).toEqual(['01 Concepts'])
   })
 
   it('does not call a convergent edit a conflict', () => {

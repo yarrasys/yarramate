@@ -54,11 +54,16 @@ export interface MergeReport {
 /** A column whose value is derived for readability and ignored on the way back. */
 export const isDerivedColumn = (label: string): boolean => label.startsWith('↳')
 
+/**
+ * The header is the first row that says anything, not `rows[0]`: a blank row
+ * above it keeps its place in a read sheet (#613). -1 when every row is blank,
+ * which leaves an empty header and nothing below it worth reading.
+ */
+const headerAt = (rows: readonly (readonly string[])[]): number =>
+  rows.findIndex((row) => row.some((cell) => cell !== ''))
+
 export const keySheet = (rows: readonly (readonly string[])[]): KeyedSheet => {
-  // The header is the first row that says anything, not `rows[0]`: a blank row
-  // above it keeps its place in a read sheet (#613). -1, every row blank,
-  // leaves an empty header and nothing to key.
-  const at = rows.findIndex((row) => row.some((cell) => cell !== ''))
+  const at = headerAt(rows)
   const header = rows[at] ?? []
   const keyed = new Map<string, readonly string[]>()
   for (const row of rows.slice(at + 1)) {
@@ -77,7 +82,7 @@ export const baselineSheets = (
   rows: readonly (readonly string[])[],
 ): ReadonlyMap<string, readonly (readonly string[])[]> => {
   const sheets = new Map<string, (readonly string[])[]>()
-  for (const row of rows.slice(1)) {
+  for (const row of rows.slice(headerAt(rows) + 1)) {
     const name = row[0] ?? ''
     if (name === '') continue
     const held = sheets.get(name)

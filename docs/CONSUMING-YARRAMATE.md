@@ -889,6 +889,8 @@ synchronous is what stops it infecting a synchronous store on the host side.
 
 A row's index in a read sheet is its spreadsheet row number minus one, and a
 blank row reads as empty, so a host can name the row an author sees in Excel.
+A read sheet pads at most 100,000 blank rows in total; past that, rows are no
+longer at their row number minus one. The blank rows are one frozen array.
 
 It is a **separate subpath** from `yarramate/workbook` on purpose. The package
 declares no `sideEffects` field, so a bundler must assume every module might
