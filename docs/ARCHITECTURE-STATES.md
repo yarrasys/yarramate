@@ -26,7 +26,7 @@ states:
 ```
 
 `kind` is one of `baseline`, `transition`, or `target`. `after` is an optional
-local or globally qualified architecture-state reference. Ordering must be
+reference to another architecture state, by its id. Ordering must be
 acyclic. Core does not require one state of each kind, require a linear plan,
 or interpret ordering as approval or execution progress.
 
@@ -61,24 +61,26 @@ target are planning contexts.
 
 ## Graph v2 claims
 
-Each state compiles as a globally qualified concept with Core `plateau` kind,
+Each state compiles as a concept under its authored id with Core `plateau` kind,
 its authored name, `yarramate/state/type`, and optional
 `yarramate/state/after` claim. `presentIn` entries compile to
 `yarramate/state/present-in` reference claims.
 
-Presence claim IDs encode the globally qualified state identity rather than a
+Presence claim IDs encode the state id rather than a
 file path or list position, so reordering authoring does not change identity.
 The feature uses the existing graph-v2 subject and claim shape; it does not
 introduce graph v3.
 
 ## Projection
 
-The `states` projection selector accepts globally qualified state identities:
+The `states` projection selector accepts state ids exactly as authored. A
+subject id is flat and unique across the workspace (ADR 0099), so a state is
+named `target`, never `roadmap#target`:
 
 ```yaml
 query:
   states:
-    - roadmap#target
+    - target
   relationships: between
 ```
 
@@ -94,7 +96,7 @@ subjects as added, removed, or retained:
 
 ```sh
 yarramate ask .yarramate/workspace.yaml \
-  --compare roadmap#baseline roadmap#target
+  --compare baseline target
 ```
 
 ## Optional LikeC4 views
@@ -118,8 +120,7 @@ yarramate-likec4 export-project \
   .yarramate/projections/state-engine-change.yaml \
   .yarramate/integrations/likec4/subject-mapping.yaml \
   .yarramate-out/state-change \
-  --compare yarramate-evolution#adapter-foundation \
-    yarramate-evolution#state-foundation \
+  --compare adapter-foundation state-foundation \
   --kinds .yarramate/integrations/likec4/kind-mapping.yaml \
   .yarramate/workspace.yaml
 ```

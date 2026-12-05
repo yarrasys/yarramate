@@ -154,7 +154,7 @@
     "self:ask": "pnpm build && node dist/cli.js ask .yarramate/workspace.yaml",
     "self:export:graph": "pnpm build && node dist/cli.js export graph .yarramate/workspace.yaml",
     "self:export:markdown": "pnpm build && node dist/cli.js export markdown .yarramate/projections/current-engine.yaml .yarramate/workspace.yaml",
-    "self:compare": "pnpm build && node dist/cli.js ask .yarramate/workspace.yaml --compare yarramate-evolution#native-foundation yarramate-evolution#state-foundation",
+    "self:compare": "pnpm build && node dist/cli.js ask .yarramate/workspace.yaml --compare native-foundation state-foundation",
     "self:reconcile": "pnpm build && node dist/cli.js reconcile .yarramate/workspace.yaml",
     "self:check:likec4": "pnpm build && node dist/adapters/likec4-cli.js check .yarramate/likec4-project.yaml .yarramate/workspace.yaml",
     "self:check:likec4:json": "pnpm build && node dist/adapters/likec4-cli.js check .yarramate/likec4-project.yaml --json .yarramate/workspace.yaml",

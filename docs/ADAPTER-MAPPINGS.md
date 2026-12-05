@@ -235,8 +235,8 @@ views:
   - projection: projections/state-engine-change.yaml
     folder: "5 · Evolution"
     compare:
-      from: yarramate-evolution#adapter-foundation
-      to: yarramate-evolution#state-foundation
+      from: adapter-foundation
+      to: state-foundation
 ```
 
 ```sh
@@ -342,8 +342,7 @@ deterministic comparison over a projection that selects both states:
 yarramate-likec4 check \
   .yarramate/projections/state-engine-change.yaml \
   .yarramate/integrations/likec4/subject-mapping.yaml \
-  --compare yarramate-evolution#adapter-foundation \
-    yarramate-evolution#state-foundation \
+  --compare adapter-foundation state-foundation \
   --kinds .yarramate/integrations/likec4/kind-mapping.yaml \
   .yarramate/workspace.yaml
 ```
