@@ -11,15 +11,15 @@ format: yarramate/projection/v1
 id: current-engine
 version: "1.0"
 query:
-  subjects: [yarramate-engine#compiler]
+  subjects: [compiler]
   documents: [yarramate-engine]
   kinds: [yarramate/development@1.0#compiler-module]
   kindMatching: descendants
-  owners: [yarramate-product#yarramate-maintainers]
-  constraints: [yarramate-product#tool-neutral-core]
+  owners: [yarramate-maintainers]
+  constraints: [tool-neutral-core]
   relationshipKinds: [yarramate/core@0.1#realization]
   statuses: [current]
-  states: [yarramate-evolution#state-foundation]
+  states: [state-foundation]
   relationships: connected
   isolatedConcepts: exclude
 presentation:
@@ -61,7 +61,7 @@ Query fields combine with logical AND, with one named exception stated below:
   architecture without dropping unstatused actors and motivation elements);
   it also vetoes `connected` expansion, so an excluded concept is never
   pulled in as a neighbour and edges touching one are dropped;
-- `states` filters subject presence in globally qualified architecture states;
+- `states` filters subject presence in architecture states, named by id;
 - `relationships` is `between`, `connected`, or `none` and defaults to
   `between`.
 - `isolatedConcepts` is `include` or `exclude` and defaults to `include`.
