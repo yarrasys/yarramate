@@ -1,3 +1,15 @@
+import type { NativeSuccession } from './operations.js'
+
+// The two readers of a `supersedes` entry, whichever shape it was written in.
+// Here rather than beside the compiler so the browser can use them too.
+export const successionSubject = (entry: NativeSuccession): string =>
+  typeof entry === 'string' ? entry : entry.subject
+
+export const successionScope = (
+  entry: NativeSuccession,
+): string | undefined =>
+  typeof entry === 'string' ? undefined : entry.inRespectOf
+
 export const ATTESTATION_PREDICATE_PREFIX = 'yarramate/attestation/'
 
 // An attestation claim packs the authority, the date it was given, and

@@ -134,6 +134,21 @@ describe('overlayConceptFields', () => {
     expect(overlayConceptFields(node, ops).owner).toBeNull()
   })
 
+  it('lists a staged scoped succession by the predecessor it names', () => {
+    // An agent may propose this form (ADR 0151); the node lists ids.
+    const staged = overlayConceptFields(node, [
+      {
+        op: 'update-concept',
+        document: node.document,
+        concept: {
+          id: node.localId,
+          supersedes: ['old-api', { subject: 'older-api', inRespectOf: 'orders' }],
+        },
+      },
+    ])
+    expect(staged.supersedes).toEqual([...node.supersedes, 'old-api', 'older-api'])
+  })
+
   it('reflects a staged aka append', () => {
     const ops = stageConceptListChange(node.document, node.localId, 'aka', node.aka, ['Checkout', 'Checkout Svc'])
     expect(overlayConceptFields(node, ops).aka).toEqual(['Checkout', 'Checkout Svc'])

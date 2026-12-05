@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Operations can write a scoped succession (#606)
+
+**fix:** `add-concept` and `update-concept` now take `supersedes` entries in
+both shapes the document format takes, a subject id or
+`{ subject, inRespectOf }` (ADR 0109). The operations schema typed them as
+strings, so the scoped form was refused with `YM201 must be string`, and a
+client that writes only through operations could not answer
+`succession-unscoped`.
+
+`update-concept` still appends. To record the respect on a bare entry already
+written, send `remove: ["supersedes"]` and then the whole list again, in one
+batch.
+
+The type of `ConceptFields.supersedes` widens from strings to
+`NativeSuccession`. Code that constructs it is unaffected; code that reads it
+has to handle both shapes. The canvas now lists a proposed scoped entry by the
+predecessor it names.
+
 ## 1.41.1
 
 ### `yarramate/adapter/visual-graph` loads again (1.41.0 regression)

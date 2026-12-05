@@ -123,6 +123,18 @@ concepts:
       - order-gateway
 ```
 
+Where the takeover is partial, an entry says in what respect instead of
+naming the predecessor alone (ADR 0109):
+
+```yaml
+    supersedes:
+      - subject: order-gateway
+        inRespectOf: order intake
+```
+
+The respect compiles to a `yarramate/lineage/supersedes-respect` claim beside
+the succession. Name each predecessor once, in one form or the other.
+
 Each entry compiles to a `yarramate/lineage/supersedes` reference claim
 whose ID derives from the predecessor's identity, so reordering the list
 leaves the canonical graph byte-identical. One predicate carries every
@@ -506,6 +518,13 @@ byte-for-byte unchanged. Update operations enrich by default — scalar
 fields replace, list fields append, and the map-valued `parts` merges by slot
 — and retract explicitly: an update may carry `remove: [<field> ...]` to
 delete optional fields it previously asserted.
+
+A `supersedes` entry takes either document form through operations, a subject
+id or `{ subject, inRespectOf }`. Because lists append, writing the scoped
+entry beside a bare one for the same predecessor leaves both. To record the
+respect on a succession already written, send two updates in one batch: first
+`remove: ["supersedes"]`, then the whole list again, with every other
+predecessor it held.
 
 `parts` binds an instance's pattern slots (ADR 0123) and is the only
 map-valued field, so it follows the same rule from a third direction: a slot

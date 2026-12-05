@@ -263,6 +263,12 @@ name one predecessor for a split. Do **not** retire the predecessor merely
 because it has a successor; retirement is its own decision and the
 transition period during which both run is real.
 
+Where the successor took over only part of the work, write the entry as
+`{ subject, inRespectOf }` (ADR 0109), in a document or through `apply`. To
+add the respect to a bare entry already recorded, retract the list with
+`remove: ["supersedes"]` and write it again in the same batch; an update on
+its own appends, and would leave the predecessor named twice.
+
 Briefs read the claims in both directions, so the replacement reads
 "Succeeds ..." and the original reads "Superseded by ...", which is how a
 later session recovers the refactoring that a diff alone does not explain.
