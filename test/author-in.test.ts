@@ -98,11 +98,15 @@ describe('which documents can author a kind (#611)', () => {
     return loaded.workspace
   }
 
-  const readyModel = () => {
+  const readyModel = (
+    extra: { readonly defaultDocument?: string } = {},
+    workspace = resolved(),
+  ) => {
     const frames: VisualServerFrame[] = []
     const host = createLocalHost({
       store: createFileSystemStore(cwd),
-      workspace: resolved(),
+      workspace,
+      ...extra,
     })
     host.open({
       frame: (frame) => frames.push(frame),
@@ -137,6 +141,31 @@ describe('which documents can author a kind (#611)', () => {
 
   it('lists every document for a kind both profiles hold through core', () => {
     expect(authorIn('applicationComponent')).toEqual([FIRST, SECOND])
+  })
+
+  it('carries the default document a host names onto the frame', () => {
+    const model = readyModel({ defaultDocument: SECOND })
+    expect(model.defaultDocument).toBe(SECOND)
+    // A kind both documents can hold: the default is a real choice here.
+    expect(
+      model.vocabulary.conceptKinds.find(
+        (kind) => kind.label === 'applicationComponent',
+      )?.authorIn,
+    ).toEqual([FIRST, SECOND])
+    expect('defaultDocument' in readyModel()).toBe(false)
+  })
+
+  it('treats a listed document the compile never saw as unknown, per kind', () => {
+    const workspace = resolved()
+    rmSync(join(cwd, SECOND))
+    const model = readyModel({}, workspace)
+    const authorsOf = (label: string) =>
+      model.vocabulary.conceptKinds.find((kind) => kind.label === label)
+        ?.authorIn
+    expect(model.documents).toEqual([FIRST, SECOND])
+    // Its own document, plus the unknown one; never the known one that cannot.
+    expect(authorsOf('service')).toEqual([FIRST, SECOND])
+    expect(authorsOf('mule-api')).toEqual([SECOND])
   })
 
   it('lands what the form would stage for a kind only one profile declares', () => {

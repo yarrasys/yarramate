@@ -317,6 +317,95 @@ describe('the documents that can hold the chosen kind (#611)', () => {
     expect(markup).toContain('disabled')
   })
 
+  it('opens on the document the host named, when nothing nearer can hold the kind', () => {
+    const select = documentSelect(
+      markupFor('grouping', { defaultDocument: SECOND }),
+    )
+    expect(selectedIn(select)).toEqual([SECOND])
+    // Not a default for a kind it cannot hold.
+    expect(
+      selectedIn(documentSelect(markupFor('service', { defaultDocument: SECOND }))),
+    ).toEqual([FIRST])
+  })
+
+  /**
+   * The pin on a change of kind. Open on D0, choose a kind D0 cannot hold (the
+   * form moves to D1), then a kind both hold: it must stay on D1. Without the
+   * pin the form falls back to D0, a document the reviewer was never on.
+   * Hooks are answered by a real slot store so the panel runs through the
+   * change handlers, as `renderToStaticMarkup` cannot.
+   */
+  it('stays on the document a kind moved it to, when the next kind fits both', async () => {
+    vi.resetModules()
+    vi.doMock('react', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('react')>()
+      const slots: unknown[] = []
+      let next = 0
+      ;(globalThis as { __renderStart?: () => void }).__renderStart = () => {
+        next = 0
+      }
+      return {
+        ...actual,
+        useState: (initial: unknown) => {
+          const at = next++
+          if (!(at in slots)) {
+            slots[at] = typeof initial === 'function' ? (initial as () => unknown)() : initial
+          }
+          return [
+            slots[at],
+            (value: unknown) => {
+              slots[at] = value
+            },
+          ]
+        },
+      }
+    })
+    try {
+      const { SubjectDraftPanel: Panel } = await import('../src/visual-app/subject-draft-panel.js')
+      const props = {
+        graph,
+        kinds: SCOPED,
+        documents: [FIRST, SECOND],
+        selectedDocument: FIRST,
+        reservedIds: [] as string[],
+        onStage: () => undefined,
+        onCancel: () => undefined,
+      }
+      type Found = { props?: { id?: string; value?: string; onChange?: (event: unknown) => void; children?: unknown } }
+      const find = (node: unknown, id: string): Found | undefined => {
+        if (Array.isArray(node)) {
+          for (const child of node) {
+            const hit = find(child, id)
+            if (hit !== undefined) return hit
+          }
+          return undefined
+        }
+        if (node === null || typeof node !== 'object') return undefined
+        const element = node as Found
+        if (element.props?.id === id) return element
+        return find(element.props?.children, id)
+      }
+      const render = () => {
+        ;(globalThis as unknown as { __renderStart: () => void }).__renderStart()
+        return Panel(props)
+      }
+      const choose = (value: string) => {
+        find(render(), 'subject-draft-kind')!.props!.onChange!({ target: { value } })
+      }
+      const showing = () => find(render(), 'subject-draft-document')!.props!.value
+
+      expect(showing()).toBe(FIRST)
+      choose('mule-api')
+      expect(showing()).toBe(SECOND)
+      choose('grouping')
+      expect(showing()).toBe(SECOND)
+    } finally {
+      delete (globalThis as { __renderStart?: () => void }).__renderStart
+      vi.doUnmock('react')
+      vi.resetModules()
+    }
+  })
+
   it('cannot stage a named draft of a kind no document can hold', async () => {
     vi.resetModules()
     vi.doMock('react', async (importOriginal) => {

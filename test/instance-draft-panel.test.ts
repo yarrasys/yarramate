@@ -195,6 +195,25 @@ describe('the instance form and where its kind can go (#611)', () => {
     expect(values(render(undefined))).toEqual([FIRST, SECOND])
   })
 
+  it('matches the pattern own kind, not an unrelated same-named one', () => {
+    const markup = renderToStaticMarkup(
+      createElement(InstanceDraftPanel, {
+        graph,
+        pattern: PATTERN,
+        kinds: [
+          { id: PATTERN.kind, label: PATTERN.label, coreLabel: PATTERN.coreLabel, authorIn: [SECOND] },
+          // Same local id, another profile, another document: not this pattern.
+          { id: 'other/q@1.0#api', label: 'api', coreLabel: 'grouping', authorIn: [FIRST] },
+        ],
+        documents: [FIRST, SECOND],
+        reservedIds: [],
+        onStage: () => {},
+        onCancel: () => {},
+      }),
+    )
+    expect(values(markup)).toEqual([SECOND])
+  })
+
   it('says so when no document can hold it', () => {
     const markup = render([])
     expect(values(markup)).toEqual([])

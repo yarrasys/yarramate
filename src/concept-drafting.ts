@@ -68,8 +68,11 @@ export const proposeConceptId = (
  *
  * The kind is named by LABEL, because that is what a document writes and
  * resolves in its own profile: two profiles may declare the same local id, and
- * a document that has either can author it. Where no option of that label says
- * `authorIn` (no kind chosen yet, or an older host) every document is offered.
+ * a document that has either can author it. A pattern instance is the exception
+ * and passes `identity`: its minted children are written beside it, so only the
+ * pattern's own kind counts and an unrelated profile's same-named kind does
+ * not. Where no matching option says `authorIn` (no kind chosen yet, or an
+ * older host) every document is offered.
  *
  * A `current` document that can hold the kind is kept, so a pick made by hand
  * survives a change of kind. Otherwise: the selected subject's document, else
@@ -79,16 +82,22 @@ export const proposeConceptId = (
 export const documentChoice = (input: {
   readonly documents: readonly string[]
   readonly kinds: readonly {
+    readonly id?: string
     readonly label: string
     readonly authorIn?: readonly string[]
   }[]
   readonly kind: string
+  /** The kind's full identity, to match one option rather than every label. */
+  readonly identity?: string
   readonly current: string
   readonly selected?: string
   readonly hostDefault?: string
 }): { readonly offered: readonly string[]; readonly document: string } => {
   const said = input.kinds.filter(
-    (option) => option.label === input.kind && option.authorIn !== undefined,
+    (option) =>
+      (input.identity === undefined
+        ? option.label === input.kind
+        : option.id === input.identity) && option.authorIn !== undefined,
   )
   const offered =
     said.length === 0

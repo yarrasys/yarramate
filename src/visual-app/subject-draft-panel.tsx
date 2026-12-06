@@ -67,8 +67,10 @@ export const SubjectDraftPanel = ({
       selected: selectedDocument,
       hostDefault: defaultDocument,
     })
-  // Settled once, on opening: selecting another subject while the form is open
-  // does not move the draft.
+  // The document the form opened on, then whatever the reviewer picked or a
+  // change of kind moved it to. It decides while it can hold the kind, so
+  // selecting another subject mid-form does not move the draft. When it cannot,
+  // `choose` falls to the selected subject's document as it stands now.
   const [picked, setDocument] = useState(
     () => choose(initialKind ?? '', '').document,
   )

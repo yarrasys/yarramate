@@ -87,18 +87,22 @@ export const kindOptionsOf = (
 
 /**
  * Read off the set the compiler tested each document's kinds against, never a
- * second notion of "declares". Silent unless that covers EVERY listed document:
- * one the compile never saw is one nothing is known about, and leaving it out
- * of a list would claim it can hold nothing.
+ * second notion of "declares". Silent only when the compiler gave no map at
+ * all. A listed document the compile has no entry for (a host skips a source
+ * it cannot read) is one nothing is known about, so it is offered for every
+ * kind: leaving it out would claim it can hold nothing.
  */
 const authorsAmong = (
   documents: readonly string[],
   kindsByDocument: ResolvedProfileContext["documentConceptKinds"],
 ): ((id: string) => readonly string[]) | undefined =>
-  kindsByDocument === undefined ||
-  !documents.every((path) => kindsByDocument.has(path))
+  kindsByDocument === undefined
     ? undefined
-    : (id) => documents.filter((path) => kindsByDocument.get(path)!.has(id));
+    : (id) =>
+        documents.filter((path) => {
+          const known = kindsByDocument.get(path);
+          return known === undefined || known.has(id);
+        });
 
 /**
  * Every pattern a browser may offer, with its slots resolved to what they

@@ -20,8 +20,12 @@ is kept. A kind no document can hold says so and cannot be staged.
 For hosts: `VisualKindOption` gains optional `authorIn`, and
 `VisualRenderedModel` gains optional `defaultDocument`. Absent `authorIn` means
 the host did not say and every document is offered, as before; present and empty
-means no document can hold the kind. `ResolvedProfileContext` gains the optional
-`documentConceptKinds` the local host and session server read it from. The
+means no document can hold the kind. A document the host lists but gave the
+compile no source for is offered for every kind. `createLocalHost` and
+`mountEditor` take an optional `defaultDocument` that lands on the frame, for a
+host that wants a form to open on a particular document. `ResolvedProfileContext`
+gains the optional `documentConceptKinds` the local host and session server read
+`authorIn` from. The
 forms' `defaultDocument` prop is now optional, and the instance form takes the
 concept `kinds`; a host mounting either panel itself passes them.
 

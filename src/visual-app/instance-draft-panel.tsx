@@ -59,6 +59,7 @@ export const InstanceDraftPanel = ({
       documents,
       kinds,
       kind: pattern.label,
+      identity: pattern.kind,
       current,
       selected: selectedDocument,
       hostDefault: defaultDocument,
