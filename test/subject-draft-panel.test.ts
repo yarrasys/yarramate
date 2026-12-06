@@ -255,6 +255,248 @@ describe('SubjectDraftPanel', () => {
   })
 })
 
+describe('the documents that can hold the chosen kind (#611)', () => {
+  const FIRST = 'architecture/main.yaml'
+  const SECOND = 'architecture/other.yaml'
+  const SCOPED = [
+    { id: 'p/a@1.0#service', label: 'service', coreLabel: 'applicationComponent', authorIn: [FIRST] },
+    { id: 'p/b@1.0#mule-api', label: 'mule-api', coreLabel: 'applicationInterface', authorIn: [SECOND] },
+    { id: 'core#grouping', label: 'grouping', coreLabel: 'grouping', authorIn: [FIRST, SECOND] },
+    { id: 'p/b@1.0#nowhere', label: 'nowhere', coreLabel: 'grouping', authorIn: [] },
+  ]
+  const markupFor = (
+    kind: string | undefined,
+    extra: {
+      readonly picked?: string
+      readonly defaultDocument?: string
+      readonly selectedDocument?: string
+    } = {},
+  ) =>
+    renderToStaticMarkup(
+      createElement(SubjectDraftPanel, {
+        graph,
+        kinds: SCOPED,
+        documents: [FIRST, SECOND],
+        ...(extra.defaultDocument === undefined ? {} : { defaultDocument: extra.defaultDocument }),
+        ...(extra.selectedDocument === undefined ? {} : { selectedDocument: extra.selectedDocument }),
+        ...(kind === undefined ? {} : { initialKind: kind }),
+        reservedIds: [],
+        onStage: () => undefined,
+        onCancel: () => undefined,
+      }),
+    )
+  const documentSelect = (markup: string) =>
+    /<select id="subject-draft-document"[^>]*>([\s\S]*?)<\/select>/.exec(markup)?.[1] ?? ''
+  const optionValues = (select: string) =>
+    [...select.matchAll(/<option [^>]*value="([^"]*)"/g)].map((match) => match[1])
+  const selectedIn = (select: string) =>
+    [...select.matchAll(/<option ([^>]*)>/g)]
+      .filter((match) => match[1]!.includes('selected'))
+      .map((match) => /value="([^"]*)"/.exec(match[1]!)?.[1])
+
+  it('lists only the documents that can hold the chosen kind', () => {
+    expect(optionValues(documentSelect(markupFor('mule-api')))).toEqual([SECOND])
+    expect(optionValues(documentSelect(markupFor('grouping')))).toEqual([FIRST, SECOND])
+  })
+
+  it('lists every document until a kind is chosen', () => {
+    expect(optionValues(documentSelect(markupFor(undefined)))).toEqual([FIRST, SECOND])
+  })
+
+  it('selects the one document that can hold the kind, over the selected subject', () => {
+    const select = documentSelect(
+      markupFor('mule-api', { selectedDocument: FIRST, defaultDocument: FIRST }),
+    )
+    expect(selectedIn(select)).toEqual([SECOND])
+  })
+
+  it('says so, and cannot stage, when no document can hold the kind', () => {
+    const markup = markupFor('nowhere')
+    expect(optionValues(documentSelect(markup))).toEqual([])
+    expect(markup).toContain('No document in this workspace can hold this kind.')
+    expect(markup).toContain('disabled')
+  })
+
+  it('opens on the document the host named, when nothing nearer can hold the kind', () => {
+    const select = documentSelect(
+      markupFor('grouping', { defaultDocument: SECOND }),
+    )
+    expect(selectedIn(select)).toEqual([SECOND])
+    // Not a default for a kind it cannot hold.
+    expect(
+      selectedIn(documentSelect(markupFor('service', { defaultDocument: SECOND }))),
+    ).toEqual([FIRST])
+  })
+
+  /**
+   * The pin on a change of kind. Open on D0, choose a kind D0 cannot hold (the
+   * form moves to D1), then a kind both hold: it must stay on D1. Without the
+   * pin the form falls back to D0, a document the reviewer was never on.
+   * Hooks are answered by a real slot store so the panel runs through the
+   * change handlers, as `renderToStaticMarkup` cannot.
+   */
+  it('stays on the document a kind moved it to, when the next kind fits both', async () => {
+    vi.resetModules()
+    vi.doMock('react', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('react')>()
+      const slots: unknown[] = []
+      let next = 0
+      ;(globalThis as { __renderStart?: () => void }).__renderStart = () => {
+        next = 0
+      }
+      return {
+        ...actual,
+        useState: (initial: unknown) => {
+          const at = next++
+          if (!(at in slots)) {
+            slots[at] = typeof initial === 'function' ? (initial as () => unknown)() : initial
+          }
+          return [
+            slots[at],
+            (value: unknown) => {
+              slots[at] = value
+            },
+          ]
+        },
+      }
+    })
+    try {
+      const { SubjectDraftPanel: Panel } = await import('../src/visual-app/subject-draft-panel.js')
+      const props = {
+        graph,
+        kinds: SCOPED,
+        documents: [FIRST, SECOND],
+        selectedDocument: FIRST,
+        reservedIds: [] as string[],
+        onStage: () => undefined,
+        onCancel: () => undefined,
+      }
+      type Found = { props?: { id?: string; value?: string; onChange?: (event: unknown) => void; children?: unknown } }
+      const find = (node: unknown, id: string): Found | undefined => {
+        if (Array.isArray(node)) {
+          for (const child of node) {
+            const hit = find(child, id)
+            if (hit !== undefined) return hit
+          }
+          return undefined
+        }
+        if (node === null || typeof node !== 'object') return undefined
+        const element = node as Found
+        if (element.props?.id === id) return element
+        return find(element.props?.children, id)
+      }
+      const render = () => {
+        ;(globalThis as unknown as { __renderStart: () => void }).__renderStart()
+        return Panel(props)
+      }
+      const choose = (value: string) => {
+        find(render(), 'subject-draft-kind')!.props!.onChange!({ target: { value } })
+      }
+      const showing = () => find(render(), 'subject-draft-document')!.props!.value
+
+      expect(showing()).toBe(FIRST)
+      choose('mule-api')
+      expect(showing()).toBe(SECOND)
+      choose('grouping')
+      expect(showing()).toBe(SECOND)
+    } finally {
+      delete (globalThis as { __renderStart?: () => void }).__renderStart
+      vi.doUnmock('react')
+      vi.resetModules()
+    }
+  })
+
+  it('cannot stage a named draft of a kind no document can hold', async () => {
+    vi.resetModules()
+    vi.doMock('react', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('react')>()
+      const answers: unknown[] = ['Payment Service', 'nowhere', '']
+      return {
+        ...actual,
+        useState: (initial: unknown) => [answers.shift() ?? initial, () => undefined],
+      }
+    })
+    try {
+      const { SubjectDraftPanel: Panel } = await import('../src/visual-app/subject-draft-panel.js')
+      const markup = renderToStaticMarkup(
+        createElement(Panel, {
+          graph,
+          kinds: SCOPED,
+          documents: [FIRST, SECOND],
+          defaultDocument: FIRST,
+          reservedIds: [],
+          onStage: () => undefined,
+          onCancel: () => undefined,
+        }),
+      )
+      expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Add<\/button>/)
+    } finally {
+      vi.doUnmock('react')
+      vi.resetModules()
+    }
+  })
+
+  it('keeps a hand-picked document that also holds the kind it changes to', async () => {
+    vi.resetModules()
+    vi.doMock('react', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('react')>()
+      // name, kind, then the document picked by hand.
+      const answers: unknown[] = ['', 'grouping', SECOND]
+      return {
+        ...actual,
+        useState: (initial: unknown) => [answers.shift() ?? initial, () => undefined],
+      }
+    })
+    try {
+      const { SubjectDraftPanel: Panel } = await import('../src/visual-app/subject-draft-panel.js')
+      const markup = renderToStaticMarkup(
+        createElement(Panel, {
+          graph,
+          kinds: SCOPED,
+          documents: [FIRST, SECOND],
+          selectedDocument: FIRST,
+          reservedIds: [],
+          onStage: () => undefined,
+          onCancel: () => undefined,
+        }),
+      )
+      expect(selectedIn(documentSelect(markup))).toEqual([SECOND])
+    } finally {
+      vi.doUnmock('react')
+      vi.resetModules()
+    }
+  })
+
+  it('moves a hand-picked document that cannot hold the kind it changes to', async () => {
+    vi.resetModules()
+    vi.doMock('react', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('react')>()
+      const answers: unknown[] = ['', 'mule-api', FIRST]
+      return {
+        ...actual,
+        useState: (initial: unknown) => [answers.shift() ?? initial, () => undefined],
+      }
+    })
+    try {
+      const { SubjectDraftPanel: Panel } = await import('../src/visual-app/subject-draft-panel.js')
+      const markup = renderToStaticMarkup(
+        createElement(Panel, {
+          graph,
+          kinds: SCOPED,
+          documents: [FIRST, SECOND],
+          reservedIds: [],
+          onStage: () => undefined,
+          onCancel: () => undefined,
+        }),
+      )
+      expect(selectedIn(documentSelect(markup))).toEqual([SECOND])
+    } finally {
+      vi.doUnmock('react')
+      vi.resetModules()
+    }
+  })
+})
+
 describe('a kind that authored a display name', () => {
   it('offers the name AND the id, so a reader knows what the token means', () => {
     // `VisualKindOption.name` shipped in phase 4 with no consumer at all: a
