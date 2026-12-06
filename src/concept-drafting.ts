@@ -63,6 +63,49 @@ export const proposeConceptId = (
 }
 
 /**
+ * The documents a draft of a kind may be written to, and the one it is on
+ * (#611). Shared by both drafting forms.
+ *
+ * The kind is named by LABEL, because that is what a document writes and
+ * resolves in its own profile: two profiles may declare the same local id, and
+ * a document that has either can author it. Where no option of that label says
+ * `authorIn` (no kind chosen yet, or an older host) every document is offered.
+ *
+ * A `current` document that can hold the kind is kept, so a pick made by hand
+ * survives a change of kind. Otherwise: the selected subject's document, else
+ * the host's default, else the first that can. `document` is `''` when none
+ * can, which neither draft will stage.
+ */
+export const documentChoice = (input: {
+  readonly documents: readonly string[]
+  readonly kinds: readonly {
+    readonly label: string
+    readonly authorIn?: readonly string[]
+  }[]
+  readonly kind: string
+  readonly current: string
+  readonly selected?: string
+  readonly hostDefault?: string
+}): { readonly offered: readonly string[]; readonly document: string } => {
+  const said = input.kinds.filter(
+    (option) => option.label === input.kind && option.authorIn !== undefined,
+  )
+  const offered =
+    said.length === 0
+      ? input.documents
+      : input.documents.filter((path) =>
+          said.some((option) => option.authorIn!.includes(path)),
+        )
+  const document =
+    [input.current, input.selected, input.hostDefault].find(
+      (path) => path !== undefined && offered.includes(path),
+    ) ??
+    offered[0] ??
+    ''
+  return { offered, document }
+}
+
+/**
  * The operation that lands a new subject, or `null` when the draft is one no
  * document could accept.
  *

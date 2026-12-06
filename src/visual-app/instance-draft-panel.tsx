@@ -2,8 +2,15 @@ import type React from 'react'
 import { useState } from 'react'
 import type { CanvasGraph } from '../graph-projection.js'
 import type { YarramateOperation } from '../operations.js'
-import { draftInstance, type SlotBinding } from '../concept-drafting.js'
-import type { VisualPatternOption } from '../adapters/visual/protocol-contract.js'
+import {
+  documentChoice,
+  draftInstance,
+  type SlotBinding,
+} from '../concept-drafting.js'
+import type {
+  VisualKindOption,
+  VisualPatternOption,
+} from '../adapters/visual/protocol-contract.js'
 
 /**
  * Making a pattern INSTANCE, which is a different act from making a subject
@@ -21,7 +28,9 @@ import type { VisualPatternOption } from '../adapters/visual/protocol-contract.j
 export const InstanceDraftPanel = ({
   graph,
   pattern,
+  kinds,
   documents,
+  selectedDocument,
   defaultDocument,
   reservedIds,
   onStage,
@@ -29,8 +38,13 @@ export const InstanceDraftPanel = ({
 }: {
   readonly graph: CanvasGraph
   readonly pattern: VisualPatternOption
+  /** The concept vocabulary, which says where the pattern's kind can go. */
+  readonly kinds: readonly VisualKindOption[]
   readonly documents: readonly string[]
-  readonly defaultDocument: string
+  /** The selected subject's document: near what the reviewer is looking at. */
+  readonly selectedDocument?: string
+  /** The one the host named, where it named one. */
+  readonly defaultDocument?: string
   /**
    * Ids the pending changeset already claims, on the same terms the subject
    * form takes them: the graph knows only what has landed (#315).
@@ -40,7 +54,17 @@ export const InstanceDraftPanel = ({
   readonly onCancel: () => void
 }): React.ReactElement => {
   const [name, setName] = useState('')
-  const [document, setDocument] = useState(defaultDocument)
+  const choose = (current: string) =>
+    documentChoice({
+      documents,
+      kinds,
+      kind: pattern.label,
+      current,
+      selected: selectedDocument,
+      hostDefault: defaultDocument,
+    })
+  const [picked, setDocument] = useState(() => choose('').document)
+  const { offered, document } = choose(picked)
   const [bindings, setBindings] = useState<ReadonlyMap<string, SlotBinding>>(
     new Map(),
   )
@@ -93,13 +117,19 @@ export const InstanceDraftPanel = ({
           value={document}
           onChange={(event) => setDocument(event.target.value)}
         >
-          {documents.map((path) => (
+          {offered.map((path) => (
             <option key={path} value={path}>
               {path}
             </option>
           ))}
         </select>
       </label>
+
+      {offered.length > 0 ? null : (
+        <p className="subject-draft-id">
+          No document in this workspace can hold this kind.
+        </p>
+      )}
 
       <ul className="instance-draft-slots">
         {pattern.slots.map((slot) => {

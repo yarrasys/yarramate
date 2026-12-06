@@ -73,6 +73,8 @@ export const kindOptionsOf = (
   patterns: ReadonlyMap<string, PatternShape> = new Map(),
   /** The profile's display names, where it authored any. */
   names: ReadonlyMap<string, string> = new Map(),
+  /** Which documents can author a kind, where the compile can say (#611). */
+  authorIn?: (id: string) => readonly string[],
 ): readonly VisualKindOption[] =>
   [...lineages.keys()].map((id) => ({
     id,
@@ -80,7 +82,23 @@ export const kindOptionsOf = (
     coreLabel: kindLabelOf(lineages.get(id)?.[0] ?? id),
     ...(patterns.has(id) ? { pattern: id } : {}),
     ...(names.has(id) ? { name: names.get(id)! } : {}),
+    ...(authorIn === undefined ? {} : { authorIn: authorIn(id) }),
   }));
+
+/**
+ * Read off the set the compiler tested each document's kinds against, never a
+ * second notion of "declares". Silent unless that covers EVERY listed document:
+ * one the compile never saw is one nothing is known about, and leaving it out
+ * of a list would claim it can hold nothing.
+ */
+const authorsAmong = (
+  documents: readonly string[],
+  kindsByDocument: ResolvedProfileContext["documentConceptKinds"],
+): ((id: string) => readonly string[]) | undefined =>
+  kindsByDocument === undefined ||
+  !documents.every((path) => kindsByDocument.has(path))
+    ? undefined
+    : (id) => documents.filter((path) => kindsByDocument.get(path)!.has(id));
 
 /**
  * Every pattern a browser may offer, with its slots resolved to what they
@@ -360,6 +378,10 @@ export const renderedWorkspaceOf = (
             ]),
           ),
           compiled.profileContext.conceptKindNames ?? new Map(),
+          authorsAmong(
+            metadata.documents,
+            compiled.profileContext.documentConceptKinds,
+          ),
         ),
         relationshipKinds: kindOptionsOf(
           compiled.profileContext.relationshipKindLineages,

@@ -52,6 +52,7 @@ const html = (pattern: VisualPatternOption = PATTERN) =>
     createElement(InstanceDraftPanel, {
       graph,
       pattern,
+      kinds: [],
       documents: ['architecture/main.yaml', 'architecture/apis.yaml'],
       defaultDocument: 'architecture/main.yaml',
       reservedIds: [],
@@ -155,5 +156,48 @@ describe('the form a reader actually sees', () => {
   it('gives the required and context marks something to look like', () => {
     expect(rule('.instance-draft-required')).toContain('border')
     expect(rule('.instance-draft-context')).toContain('border')
+  })
+})
+
+describe('the instance form and where its kind can go (#611)', () => {
+  const FIRST = 'architecture/main.yaml'
+  const SECOND = 'architecture/apis.yaml'
+  const render = (authorIn: readonly string[] | undefined) =>
+    renderToStaticMarkup(
+      createElement(InstanceDraftPanel, {
+        graph,
+        pattern: PATTERN,
+        kinds: [
+          {
+            id: PATTERN.kind,
+            label: PATTERN.label,
+            coreLabel: PATTERN.coreLabel,
+            ...(authorIn === undefined ? {} : { authorIn }),
+          },
+        ],
+        documents: [FIRST, SECOND],
+        defaultDocument: FIRST,
+        reservedIds: [],
+        onStage: () => {},
+        onCancel: () => {},
+      }),
+    )
+  const select = (markup: string) =>
+    /<select id="instance-draft-document"[^>]*>([\s\S]*?)<\/select>/.exec(markup)?.[1] ?? ''
+  const values = (markup: string) =>
+    [...select(markup).matchAll(/<option [^>]*value="([^"]*)"/g)].map((match) => match[1])
+
+  it('offers only the documents that can hold the pattern kind', () => {
+    expect(values(render([SECOND]))).toEqual([SECOND])
+  })
+
+  it('offers every document when the host did not say', () => {
+    expect(values(render(undefined))).toEqual([FIRST, SECOND])
+  })
+
+  it('says so when no document can hold it', () => {
+    const markup = render([])
+    expect(values(markup)).toEqual([])
+    expect(markup).toContain('No document in this workspace can hold this kind.')
   })
 })

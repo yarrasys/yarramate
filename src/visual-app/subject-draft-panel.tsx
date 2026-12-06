@@ -2,7 +2,11 @@ import type React from 'react'
 import { useState } from 'react'
 import type { CanvasGraph } from '../graph-projection.js'
 import type { YarramateOperation } from '../operations.js'
-import { draftConcept, proposeConceptId } from '../concept-drafting.js'
+import {
+  documentChoice,
+  draftConcept,
+  proposeConceptId,
+} from '../concept-drafting.js'
 import type { VisualKindOption } from '../adapters/visual/protocol-contract.js'
 import { kindOptionText } from '../kind-label.js'
 
@@ -20,6 +24,7 @@ export const SubjectDraftPanel = ({
   graph,
   kinds,
   documents,
+  selectedDocument,
   defaultDocument,
   initialKind,
   reservedIds,
@@ -29,7 +34,10 @@ export const SubjectDraftPanel = ({
   readonly graph: CanvasGraph
   readonly kinds: readonly VisualKindOption[]
   readonly documents: readonly string[]
-  readonly defaultDocument: string
+  /** The selected subject's document: near what the reviewer is looking at. */
+  readonly selectedDocument?: string
+  /** The one the host named, where it named one. */
+  readonly defaultDocument?: string
   /** A kind the reviewer picked up on the way in - dragged from the palette
    * or clicked there (#295). Their own choice arriving with the gesture, not
    * a default this form chose for them, so the no-default rule below stands. */
@@ -50,7 +58,22 @@ export const SubjectDraftPanel = ({
   // construct nobody means to create, and a form that quietly picks one is a
   // form that makes that subject by accident.
   const [kind, setKind] = useState(initialKind ?? '')
-  const [document, setDocument] = useState(defaultDocument)
+  const choose = (forKind: string, current: string) =>
+    documentChoice({
+      documents,
+      kinds,
+      kind: forKind,
+      current,
+      selected: selectedDocument,
+      hostDefault: defaultDocument,
+    })
+  // Settled once, on opening: selecting another subject while the form is open
+  // does not move the draft.
+  const [picked, setDocument] = useState(
+    () => choose(initialKind ?? '', '').document,
+  )
+  const { offered, document } = choose(kind, picked)
+  const unauthorable = kind !== '' && offered.length === 0
 
   const proposed =
     name.trim() === '' ? null : proposeConceptId(graph, name, reservedIds)
@@ -85,7 +108,11 @@ export const SubjectDraftPanel = ({
         <select
           id="subject-draft-kind"
           value={kind}
-          onChange={(event) => setKind(event.target.value)}
+          onChange={(event) => {
+            // What the form is showing is what a kind it still fits keeps.
+            setDocument(document)
+            setKind(event.target.value)
+          }}
         >
           <option value="">Choose a kind</option>
           {kinds.map((option) => (
@@ -106,7 +133,7 @@ export const SubjectDraftPanel = ({
           value={document}
           onChange={(event) => setDocument(event.target.value)}
         >
-          {documents.map((path) => (
+          {offered.map((path) => (
             <option key={path} value={path}>
               {path}
             </option>
@@ -117,6 +144,8 @@ export const SubjectDraftPanel = ({
       <p className="subject-draft-id">
         {kind === '' ? (
           'Choose a kind.'
+        ) : unauthorable ? (
+          'No document in this workspace can hold this kind.'
         ) : name.trim() === '' ? (
           'Give it a name.'
         ) : proposed === null ? (
