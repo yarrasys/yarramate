@@ -15,7 +15,10 @@ import {
   type LayoutWorker,
 } from './elk-layout.js'
 import {
+  openingWorkspaceState,
+  panesOf,
   RIGHT_SECTIONS,
+  type EditorPanes,
   type EditorPointer,
   type RightSectionId,
 } from './workspace-state.js'
@@ -123,6 +126,29 @@ export interface MountOptions extends LocalHostOptions {
    * it.
    */
   readonly branding?: Branding
+  /**
+   * The panes the editor opens with (#619, ADR 0166): the view tree, the
+   * section stack, and the stack's width. Applied before the first paint, so
+   * `{ tree: 'collapsed', stack: 'collapsed' }` mounts a canvas-only editor
+   * that never shows either. A key left out takes the editor's default; the
+   * width goes through the clamp the separator drag uses.
+   */
+  readonly panes?: Partial<EditorPanes>
+  /**
+   * Told every time the panes settle on something new (#619): the reviewer's
+   * hide and show, the end of their separator drag, an arrow-key resize, a
+   * viewport change that clamps the width, and the host's own `setPanes`, so
+   * one listener sees every change. Never for a change that changes nothing,
+   * and not at mount.
+   */
+  readonly onPanesChange?: (panes: EditorPanes) => void
+  /**
+   * Told when the number of staged changes changes (#619): stage, unstage,
+   * commit, discard, or a refresh that drops rows. Never the same number
+   * twice in a row, and nothing at mount. Read from state, so it holds with
+   * the session panel hidden. A viewer never stages, so it is never called.
+   */
+  readonly onStagedChange?: (count: number) => void
 }
 
 /**
@@ -199,6 +225,27 @@ export interface MountedEditor {
    * frame whenever it likes, which is the same refresh by another route.
    */
   readonly refresh: () => MountRefreshOutcome
+  /**
+   * The panes as they stand (#619): the state, not what a breakpoint draws -
+   * below 900px wide the editor stacks its panes in rows, and a collapsed
+   * pane is still collapsed there. Before the shell's first render it answers
+   * the panes the mount opens with; after `unmount`, the last ones it had.
+   */
+  readonly panes: () => EditorPanes
+  /**
+   * Sets the panes named and keeps the rest (#619). Like `setDecorations` it
+   * needs no model and no pen, so a viewer accepts it and false is only the
+   * not-there window: before the shell's first render, or after `unmount`. A
+   * width set while the stack is collapsed is kept for when it reopens.
+   * `onPanesChange` hears it, unless it changed nothing.
+   */
+  readonly setPanes: (panes: Partial<EditorPanes>) => boolean
+  /**
+   * The number the Changes heading shows, read from state whether or not the
+   * session panel or the Changes section is on screen (#619). 0 in a viewer,
+   * before the first render, and after `unmount`, when nothing is staged.
+   */
+  readonly stagedCount: () => number
 }
 
 /** {@link RefreshOutcome}, plus the two ways a handle itself can decline. */
@@ -325,6 +372,11 @@ const mountOver = (
     options.view,
     options.onFirstModel,
     options.branding,
+    {
+      panes: options.panes,
+      onPanesChange: options.onPanesChange,
+      onStagedChange: options.onStagedChange,
+    },
   )
   if (engine === undefined) return mounted
   return {
@@ -347,7 +399,18 @@ const renderShell = (
   view?: string,
   onFirstModel?: () => void,
   branding?: Branding,
+  panes: Pick<MountOptions, 'panes' | 'onPanesChange' | 'onStagedChange'> = {},
 ): MountedEditor => {
+  // What `panes()` answers before the shell has rendered: the state it opens
+  // in, built the way the shell builds it. Replaced by the last real panes at
+  // unmount.
+  let lastPanes = panesOf(
+    openingWorkspaceState(
+      typeof window === 'undefined' ? 0 : window.innerWidth,
+      typeof window === 'undefined' ? 0 : window.innerHeight,
+      panes.panes,
+    ),
+  )
   // No StrictMode: its double mount would open the host twice, and a host with
   // a socket behind it would open two.
   const root = createRoot(element)
@@ -367,6 +430,9 @@ const renderShell = (
       initialView={view}
       onFirstModel={onFirstModel}
       branding={branding}
+      initialPanes={panes.panes}
+      onPanesChange={panes.onPanesChange}
+      onStagedChange={panes.onStagedChange}
       onReady={(pointer) => {
         bridge.current = pointer
       }}
@@ -374,9 +440,13 @@ const renderShell = (
   )
   return {
     unmount: () => {
+      lastPanes = bridge.current?.panes() ?? lastPanes
       root.unmount()
       bridge.current = null
     },
+    panes: () => bridge.current?.panes() ?? lastPanes,
+    setPanes: (next) => bridge.current?.setPanes(next) ?? false,
+    stagedCount: () => bridge.current?.stagedCount() ?? 0,
     select: (subjectId) => bridge.current?.select(subjectId) ?? false,
     openDraft: (options) => bridge.current?.openDraft(options) ?? false,
     startConnection: (fromSubjectId) =>
@@ -412,7 +482,12 @@ export { createLocalHost } from './local-host.js'
 // The published socket host, parameterised (ADR 0156): a page that mounts
 // over its own server's routes keeps the protocol and changes the URLs.
 export { createSocketHost, type SocketHostOptions } from './socket-host.js'
-export { RIGHT_SECTIONS, type RightSectionId } from './workspace-state.js'
+export {
+  RIGHT_SECTIONS,
+  type EditorPanes,
+  type PaneState,
+  type RightSectionId,
+} from './workspace-state.js'
 // What an edge says, for anyone drawing the canvas's picture somewhere else
 // (#576). `edgeLabelText` is the one place that decides it (ADR 0147), and it
 // was already pure; it was simply not reachable from here, so a consumer

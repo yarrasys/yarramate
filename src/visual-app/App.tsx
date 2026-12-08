@@ -28,6 +28,7 @@ import {
 } from "./subject-form.js";
 import { OpenQuestions } from "./open-questions.js";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -65,9 +66,15 @@ import type { VisualQuestionDelegatePayload } from "../adapters/visual/protocol-
 import { activeViewMembership, focusReturnLabelOf } from "./state.js";
 import type { VisualAppRecord, VisualAppState } from "./state.js";
 import {
+  changeWatcher,
   conversationWidthBounds,
   createVisualWorkspaceState,
   editorPointerFor,
+  panesAction,
+  panesOf,
+  samePanes,
+  stagedCountOf,
+  type EditorPanes,
   formatContextualQuestion,
   normalizeSelectedElement,
   normalizeSelectedRelationship,
@@ -80,6 +87,7 @@ import {
   RIGHT_SECTIONS,
   type RightSectionId,
   type SelectedDiagramSubject,
+  type VisualWorkspaceAction,
 } from "./workspace-state.js";
 import { ConnectionPanel } from "./connection-panel.js";
 import { faultedSubjects } from "./faults.js";
@@ -1352,10 +1360,13 @@ const ConversationSeparator = ({
   width,
   viewportWidth,
   onResize,
+  onDrag,
 }: {
   readonly width: number;
   readonly viewportWidth: number;
   readonly onResize: (width: number) => void;
+  /** True when a pointer drag starts and false when it lets go (#619). */
+  readonly onDrag?: (dragging: boolean) => void;
 }) => {
   // From the state the reducer clamped against, never from `window`: a resize
   // that leaves the panel width alone still changes what this may be dragged
@@ -1378,6 +1389,7 @@ const ConversationSeparator = ({
       startWidth: width,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
+    onDrag?.(true);
   };
   const pointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (drag.current?.pointerId !== event.pointerId) return;
@@ -1385,6 +1397,7 @@ const ConversationSeparator = ({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    onDrag?.(false);
   };
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -1436,8 +1449,20 @@ export const App = ({
   initialView,
   onFirstModel,
   branding,
+  initialPanes,
+  onPanesChange,
+  onStagedChange,
 }: {
   readonly host: EditorHost;
+  /**
+   * The panes the editor opens with (#619): applied to the state the first
+   * render draws, so a canvas-only mount never shows the tree or the stack.
+   */
+  readonly initialPanes?: Partial<EditorPanes>;
+  /** Told every pane change, the reviewer's and the host's (#619). */
+  readonly onPanesChange?: (panes: EditorPanes) => void;
+  /** Told when the staged count changes (#619). */
+  readonly onStagedChange?: (count: number) => void;
   readonly sections?: readonly RightSectionId[];
   readonly readOnly?: boolean;
   /** The host's branding (#546, ADR 0158). See `MountOptions.branding`. */
@@ -1506,7 +1531,15 @@ export const App = ({
     // sections' heights against the other, and a stack seeded with no height
     // clamps every splitter to its floor (#249).
     { width: window.innerWidth, height: window.innerHeight },
-    ({ width, height }) => createVisualWorkspaceState(width, height),
+    // The host's panes applied in the initializer, so the first render
+    // already draws them (#619): `openingWorkspaceState`'s two steps, spelled
+    // out here so the opening state stays the one seam the render tests bend.
+    ({ width, height }) => {
+      const opening = createVisualWorkspaceState(width, height);
+      return initialPanes === undefined
+        ? opening
+        : visualWorkspaceReducer(opening, panesAction(initialPanes));
+    },
   );
 
   const [layoutWaiting, setLayoutWaiting] = useState<string | null>(null);
@@ -1544,11 +1577,14 @@ export const App = ({
   // What the host's pointer reads at call time (#297, ADR 0118). Refreshed
   // every render rather than captured when the pointer was handed up, so a
   // method called after a commit answers for the graph that is on screen.
+  const stagedCount = readOnly ? 0 : stagedCountOf(state.pendingChangeset);
   const pointerContext = useRef<EditorPointerContext>({
     graph: null,
     readOnly,
     stagedPins: {},
     views: [],
+    workspace,
+    stagedCount: 0,
   });
   pointerContext.current = {
     graph: state.model?.graph ?? null,
@@ -1557,18 +1593,59 @@ export const App = ({
     // refresh sees what is staged now rather than at mount (#444).
     stagedPins: state.pendingChangeset.sourceDigests,
     views: state.views,
+    workspace,
+    stagedCount,
   };
+  // What the pointer dispatches lands in its context at once as well as in
+  // the reducer, so a host's `setPanes` then `panes()` reads back what it set
+  // before React has rendered it (#619). The next render overwrites the
+  // context with the reducer's own state, which is the same state.
+  const pointerDispatch = useCallback(
+    (action: VisualWorkspaceAction) => {
+      pointerContext.current = {
+        ...pointerContext.current,
+        workspace: visualWorkspaceReducer(
+          pointerContext.current.workspace,
+          action,
+        ),
+      };
+      dispatchWorkspace(action);
+    },
+    [],
+  );
   useEffect(() => {
     onReady?.(
       editorPointerFor(
         () => pointerContext.current,
-        dispatchWorkspace,
+        pointerDispatch,
         setDraftKind,
         setDecorations,
         navigate,
       ),
     );
-  }, [onReady, navigate]);
+  }, [onReady, navigate, pointerDispatch]);
+
+  // The host hears every settled pane change and every new staged count
+  // (#619), through the latest callbacks it passed.
+  const hostCallbacks = useRef({ onPanesChange, onStagedChange });
+  hostCallbacks.current = { onPanesChange, onStagedChange };
+  const [panesWatch] = useState(() =>
+    changeWatcher(panesOf(workspace), samePanes, (panes) =>
+      hostCallbacks.current.onPanesChange?.(panes),
+    ),
+  );
+  const [stagedWatch] = useState(() =>
+    changeWatcher(stagedCount, Object.is, (count) =>
+      hostCallbacks.current.onStagedChange?.(count),
+    ),
+  );
+  const panes = panesOf(workspace);
+  useEffect(() => {
+    panesWatch.observe(panes);
+  }, [panesWatch, panes.tree, panes.stack, panes.stackWidth]);
+  useEffect(() => {
+    stagedWatch.observe(stagedCount);
+  }, [stagedWatch, stagedCount]);
 
   // The first model, signalled once (#532, ADR 0155). Declared before the
   // opening view's effect so it runs first in the same commit; the view is
@@ -1694,9 +1771,6 @@ export const App = ({
         ? "Reading the session"
         : "No model to draw";
 
-  const stagedCount =
-    state.pendingChangeset.operations.length +
-    state.pendingChangeset.viewOperations.length;
   const sectionOpen = (section: RightSectionId) =>
     !workspace.conversation.collapsed.includes(section);
   // The interrogation overlay rides the model frame (#292); both change
@@ -2532,6 +2606,11 @@ export const App = ({
               viewportWidth={workspace.viewportWidth}
               onResize={(width) =>
                 dispatchWorkspace({ type: "conversation.resized", width })
+              }
+              // Held while the pointer is down, so a host hears the width the
+              // reviewer let go at, not every move on the way (#619).
+              onDrag={(dragging) =>
+                dragging ? panesWatch.hold() : panesWatch.release()
               }
             />
             <aside className="section-stack" aria-label="Session">

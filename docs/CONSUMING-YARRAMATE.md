@@ -614,6 +614,59 @@ model frame, and ids the model does not name are silently inert. It shares the
 pointer methods' one false window: before the shell's first render, or after
 unmount.
 
+A host can state the editor's panes and read what is staged (#619, ADR 0166).
+The "tree" is the view tree on the left, the "stack" the section stack on the
+right:
+
+```ts
+// A canvas-only viewer, in a dialog: neither pane is ever drawn.
+const viewer = mountEditor(dialogBody, {
+  store,
+  workspace,
+  readOnly: true,
+  panes: { tree: 'collapsed', stack: 'collapsed' },
+})
+
+editor.panes() // { tree: 'open', stack: 'collapsed', stackWidth: 380 }
+editor.setPanes({ stack: 'open' }) // the others keep their values
+```
+
+- `panes` at mount is applied before the first paint. Keys you leave out take
+  the editor's defaults.
+- `setPanes(partial)` merges, and `stackWidth` goes through the clamp the
+  separator drag uses (`panes()` reports the clamped width). A width set while
+  the stack is collapsed is kept for when it reopens. Like `setDecorations`, it
+  works in a viewer and before the first model, and answers `false` only before
+  the shell's first render or after `unmount`.
+- `onPanesChange(panes)` hears every change that settles: the reviewer's own
+  hide and show, the end of a separator drag (once, when the pointer lets go,
+  not on every move), an arrow-key resize, a window resize that clamps the
+  width, and your own `setPanes`. It is not called for a change that changes
+  nothing, nor at mount.
+- `panes()` reports the state, not what is drawn. Below 900px wide the editor
+  stacks its panes in rows; a collapsed pane stays collapsed there and an open
+  one is drawn as a row.
+
+`stagedCount()` is the number the Changes heading shows, read from state, so it
+answers with the session panel hidden. `onStagedChange(count)` is called when
+it changes (stage, unstage, commit, discard, a refresh that drops rows), never
+with the same number twice in a row and not at mount. A viewer never stages, so
+its count is 0. A host that warns before discarding staged work:
+
+```ts
+let staged = 0
+const editor = mountEditor(element, {
+  store,
+  workspace,
+  onStagedChange: (count) => {
+    staged = count
+  },
+})
+addEventListener('beforeunload', (event) => {
+  if (staged > 0) event.preventDefault()
+})
+```
+
 `refresh()` follows a model that moved under an open canvas. An agent writing
 to the same store a reviewer is watching is the case it exists for: before it,
 the only way to show new content was `unmount` plus mounting again, which

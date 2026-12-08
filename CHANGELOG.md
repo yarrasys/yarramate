@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### A host states the editor's panes and reads what is staged (#619, #618)
+
+**feat:** `mountEditor` and the options form of `mountEditorWith` take `panes`
+(`{ tree, stack, stackWidth }`, each optional), applied before the first paint,
+so `panes: { tree: 'collapsed', stack: 'collapsed' }` mounts a canvas-only editor
+that never draws the view tree or the section stack. The handle gains `panes()`,
+`setPanes(partial)` (merges; the width is clamped as the separator drag clamps
+it) and `stagedCount()`. Two callbacks, `onPanesChange` and `onStagedChange`,
+hear every pane change and every new staged count, the reviewer's and the
+host's alike. A drag is heard once, when it lets go.
+
+For hosts: stop pressing "Hide the view tree" and "Hide the session panel" by
+their labels, and stop reading "N staged" out of the Changes heading. Both
+answers are now on the handle, and the staged count holds with the session panel
+hidden. The positional `mountEditorWith(element, host, sections, ...)` form is
+unchanged and does not take these; use the options form. ADR 0166.
+
 ## 1.42.0
 
 ### A `supersedes` list names each predecessor once (YM316)
