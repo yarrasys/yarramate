@@ -26,13 +26,16 @@ clamp changes what is drawn, never what is kept.**
   at mount, never during a drag, and when a stack hidden mid-drag releases the
   hold. Only the panes that changed are written, over what is kept at that
   moment; if that changes nothing kept, nothing is written. The reviewer's own
-  changes and the host's `setPanes` are kept alike. The first write, with
-  nothing kept yet, keeps all three, from the panes the mount opened on.
+  changes and the host's `setPanes` are kept alike. What is kept is only what
+  has been set: the first write holds only the pane that changed, and a pane
+  never set (the window's default width, or a pane the host forced through
+  `panes` at mount) is never kept, so it opens on the editor's default, or the
+  host's `panes`, each time.
 - **The window is not kept.** A window resize that clamps the width is drawn and
-  told to `onPanesChange`, and not kept: a width counts as set only when neither
-  the clamp of the width before nor the clamp of the kept width explains it. A
-  reviewer who drags on a narrow window to a width below the clamp keeps that
-  width; it is theirs. The width is kept rounded to a whole pixel, and the clamp
+  told to `onPanesChange`, and not kept: a width counts as set only when the
+  clamp of the width before does not explain it, which accounts for every
+  window resize. A reviewer who drags on a narrow window keeps that width, even
+  one a wider kept width would clamp to; it is theirs. The width is kept rounded to a whole pixel, and the clamp
   comparisons round both sides.
 - **Two tabs, or two mounts on one key,** each read the key when they open and
   write only the panes they change, so neither undoes the other's choice. Neither

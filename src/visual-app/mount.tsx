@@ -140,7 +140,8 @@ export interface MountOptions extends LocalHostOptions {
    * it keeps nothing. With `'canvas-tab'` the editor reads
    * `yarramate-visual.panes.canvas-tab` from the browser's storage when it
    * opens and, at the moments `onPanesChange` is told, writes the panes the
-   * reviewer or the host changed; a window's clamp of the width is not kept.
+   * reviewer or the host changed; a window's clamp of the width is not kept,
+   * and a pane never set opens on the default each time.
    * Opening, `panes` wins over what is kept, key by key. There is no default:
    * two mounts on one page share panes only when the host gives them one key.
    */

@@ -703,6 +703,9 @@ const viewer = mountEditor(dialogBody, {
   kept: a reviewer who dragged to 600 on a wide screen still has 600 there after
   a visit on a narrow one. A width they drag to on the narrow window is kept.
   Widths are kept rounded to whole pixels.
+- Only what has been set is kept. A pane nobody set, including the default
+  width and a pane your `panes` forced at mount, is not written, so it opens on
+  the editor's default (or your `panes`) each time.
 - Two tabs, or two mounts on one key, each read the key when they open and write
   only the panes they change, so one tab hiding the tree and another setting a
   width keep both. Neither follows the other live.

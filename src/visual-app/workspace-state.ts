@@ -878,14 +878,13 @@ const samePartialPanes = (
  * reviewer or the host set, key by key; the window's clamp changes what is
  * drawn, never what is kept. So only the panes that changed are written over
  * what is kept now - a second tab on the same key keeps its own choices - and a
- * width the window's clamp explains is not a change: neither the clamp of the
- * width before (the window narrowed) nor the clamp of the kept one (it was
- * opened narrow). Widths are kept rounded and compared rounded on both sides.
- * Nothing kept yet, the first write starts from the panes the mount opened on.
+ * width the window's clamp of the width before explains is not a change.
+ * Widths are kept rounded and compared rounded on both sides. With nothing
+ * kept the first write is as partial as the change: a pane never set is never
+ * kept, and opens on the editor's default each time.
  */
 export const keptAfter = (
   kept: Partial<EditorPanes>,
-  opened: EditorPanes,
   previous: EditorPanes,
   next: EditorPanes,
   viewportWidth: number,
@@ -896,21 +895,12 @@ export const keptAfter = (
   const width = Math.round(next.stackWidth);
   const clamped = (value: number) =>
     Math.round(clampConversationWidth(value, viewportWidth));
-  const fromWindow =
-    clamped(previous.stackWidth) === width ||
-    (kept.stackWidth !== undefined && clamped(kept.stackWidth) === width);
+  const fromWindow = clamped(previous.stackWidth) === width;
   if (width !== Math.round(previous.stackWidth) && !fromWindow) {
     changed.stackWidth = width;
   }
   if (Object.keys(changed).length === 0) return null;
-  const nothingKept =
-    kept.tree === undefined &&
-    kept.stack === undefined &&
-    kept.stackWidth === undefined;
-  const base: Partial<EditorPanes> = nothingKept
-    ? { ...opened, stackWidth: Math.round(opened.stackWidth) }
-    : kept;
-  const after = { ...base, ...changed };
+  const after = { ...kept, ...changed };
   return samePartialPanes(after, kept) ? null : after;
 };
 
@@ -921,7 +911,6 @@ export const keptAfter = (
  */
 const keepPanes = (
   key: string | undefined,
-  opened: EditorPanes,
   previous: EditorPanes,
   next: EditorPanes,
   viewportWidth: number,
@@ -930,7 +919,6 @@ const keepPanes = (
   if (storageKey === null) return;
   const after = keptAfter(
     keptPanesOf(readStoredPanes(key)),
-    opened,
     previous,
     next,
     viewportWidth,
@@ -1068,11 +1056,10 @@ export const shellWatchers = (
   // Kept and told at the same moments (ADR 0167): once per settled change,
   // nothing at mount, nothing while a drag holds. Told what is drawn; kept
   // only what the reviewer or the host changed.
-  const opened = panesOf(opening);
-  let told = opened;
+  let told = panesOf(opening);
   let viewportWidth = opening.viewportWidth;
-  const panesWatch = changeWatcher(opened, samePanes, (panes) => {
-    keepPanes(panesKey, opened, told, panes, viewportWidth);
+  const panesWatch = changeWatcher(told, samePanes, (panes) => {
+    keepPanes(panesKey, told, panes, viewportWidth);
     told = panes;
     listeners().onPanesChange?.(panes);
   });

@@ -52,7 +52,8 @@ host, so a host that holds it to a shorter frame there keeps its own rule.
 **feat:** a mount that passes `panesKey` keeps its panes (tree, stack, stack
 width) in the browser under `yarramate-visual.panes.<key>`, and opens on them
 next time: on the next visit and on a remount. Only what the reviewer or the
-host set is kept, pane by pane, at the moments `onPanesChange` is told: a window
+host set is kept, pane by pane, at the moments `onPanesChange` is told; a pane
+never set opens on the editor's default each time, and a window
 resize that clamps the width is drawn but not kept, so a width dragged on a wide
 screen survives a visit on a narrow one. Two tabs on one key write only the
 panes each changes, so neither undoes the other. Widths are kept in whole
