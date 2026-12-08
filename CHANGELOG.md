@@ -25,6 +25,21 @@ merge, now takes the first row with a non-empty cell as the header. That also
 fixes an import which dropped every edit, with exit 0, when a formatted empty
 row sat above the header.
 
+### The architecture-states guide names states the way the engine does (#605)
+
+`docs/ARCHITECTURE-STATES.md` showed states as `roadmap#target` in a
+projection's `query.states` and in `ask --compare`. Nothing accepts that
+form: a subject id has been flat and unique across the workspace since 1.0
+(ADR 0099), so the projection schema refuses it and the comparison answers
+that the state does not exist. A state is named by its id alone: `target`.
+
+The guide, the state examples in `docs/PROJECTIONS.md`,
+`docs/ADAPTER-MAPPINGS.md` and `docs/NATIVE-DOCUMENT.md`, and the state
+projection example in the skill's authoring reference now show the form that
+works. This repository's own `pnpm self:compare` script carried the old form
+too and failed with it; it runs again, and a test now holds it to states the
+model declares.
+
 ## 1.41.1
 
 ### `yarramate/adapter/visual-graph` loads again (1.41.0 regression)
