@@ -10,11 +10,14 @@
  * on Workers, in browsers and in Node 18+ - and resolves shared strings as
  * well as the inline ones this repository writes.
  *
- * Two details that are easy to miss and silently corrupt a row:
+ * Three details that are easy to miss and silently corrupt a read:
  *
  * - **Excel omits empty cells entirely.** A row is not a dense list, so a
  *   cell's column comes from its `r` reference (`C7`) and nowhere else.
  *   Reading positionally shifts every value after the first blank.
+ * - **Excel omits empty rows too.** A row's index comes from its `r` number
+ *   (`<row r="7">`), with the gap read as empty rows. Reading positionally
+ *   misnumbers every row below the first blank one (#613).
  * - **A zip carries directory entries** with zero length. They are not parts.
  */
 
@@ -236,9 +239,33 @@ const sharedStringsOf = (xml: string): readonly string[] => {
   return strings
 }
 
+/**
+ * The blank rows one sheet may be padded with, in total. A few bytes of XML can
+ * name row 1048576, and a host may be reading in a small isolate. A gap that
+ * would pass this is not padded: that row follows the previous one, so rows from
+ * there can be numbered as 1.41.1 numbered every row, which is wrong but loses
+ * nothing.
+ */
+const PADDED_ROWS_BUDGET = 100_000
+
 const rowsOf = (xml: string, shared: readonly string[]): readonly (readonly string[])[] => {
-  const rows: string[][] = []
+  const rows: (readonly string[])[] = []
+  // One array stands for every gap row, so writing to it has to fail.
+  const blank: readonly string[] = Object.freeze([])
   let row: string[] | undefined
+  let rowNumber = 0
+  let padded = 0
+  // A row sits at `r - 1`. An `r` that is missing, unusable or already passed
+  // pads nothing, so the row follows the previous one: losing or overwriting a
+  // row silently is worse than misnumbering a malformed one.
+  const place = (placed: string[]): void => {
+    const gap = rowNumber - 1 - rows.length
+    if (gap > 0 && padded + gap <= PADDED_ROWS_BUDGET) {
+      padded += gap
+      while (rows.length < rowNumber - 1) rows.push(blank)
+    }
+    rows.push(placed)
+  }
   let column = 0
   let type = ''
   let inValue = false
@@ -250,12 +277,15 @@ const rowsOf = (xml: string, shared: readonly string[]): readonly (readonly stri
       const name = localName(tag.name)
       if (name === 'row') {
         if (tag.closing) {
-          if (row !== undefined) rows.push(row)
+          if (row !== undefined) place(row)
           row = undefined
         } else {
           row = []
+          // Digits only: `Number` would also place "1e3" and "0x10".
+          const reference = tag.attributes.r ?? ''
+          rowNumber = /^\s*\d+\s*$/.test(reference) ? Number(reference) : 0
           if (tag.selfClosing) {
-            rows.push(row)
+            place(row)
             row = undefined
           }
         }

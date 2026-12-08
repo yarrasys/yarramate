@@ -263,6 +263,15 @@ export interface VisualKindOption {
    * and can put a `YM404` one click away. Equal to `label` for a core kind.
    */
   readonly coreLabel: string;
+  /**
+   * The documents that can author this kind, spelled as the model's
+   * `documents` spells them: those whose profile declares it or extends the
+   * profile that does (#611). Concept kinds only.
+   *
+   * ABSENT is a host that did not say, and a form offers every document. EMPTY
+   * is an answer, that no document can, and a form offers none.
+   */
+  readonly authorIn?: readonly string[];
 }
 
 export interface VisualFilterQueryPayload {

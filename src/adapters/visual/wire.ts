@@ -116,6 +116,11 @@ export interface VisualRenderedModel {
   readonly interrogation?: VisualInterrogationOverlay
   /** Manifest-relative document paths — the add-concept target dropdown. */
   readonly documents: readonly string[]
+  /**
+   * The document a new subject opens on when no selected subject's document
+   * can hold it (#611). Absent, the first that can.
+   */
+  readonly defaultDocument?: string
   readonly vocabulary: {
     readonly conceptKinds: readonly VisualKindOption[]
     readonly relationshipKinds: readonly VisualKindOption[]

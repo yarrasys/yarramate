@@ -26,7 +26,13 @@ import profileSchema from '../schema/yarramate-profile.schema.json' with {
 import patternSchema from '../schema/yarramate-pattern.schema.json' with {
   type: 'json',
 }
-import { ATTESTATION_PREDICATE_PREFIX, attestationClaimValue } from './graph-claims.js'
+import {
+  ATTESTATION_PREDICATE_PREFIX,
+  attestationClaimValue,
+  successionScope,
+  successionSubject,
+} from './graph-claims.js'
+import type { NativeSuccession } from './operations.js'
 import { shippedProfileOf } from './shipped-profile.js'
 import { validateDocument, validateProfile, validatePattern } from './schema-validation.js'
 
@@ -451,6 +457,13 @@ export interface ResolvedProfileContext {
    */
   readonly conceptKindNames?: ReadonlyMap<string, string>
   /**
+   * Model document path -> the identities of the concept kinds its profile
+   * holds, declared or inherited: the set `YM401` tests each of that
+   * document's concepts against (#611). Optional for the reason `patterns` is;
+   * absent, a host does not know where a kind can be authored.
+   */
+  readonly documentConceptKinds?: ReadonlyMap<string, ReadonlySet<string>>
+  /**
    * The core relationship kinds the ArchiMate table permits between two
    * concept kind identities, resolved through lineage; undefined when either
    * identity is unknown. An extension relationship kind's own narrowing is
@@ -660,28 +673,8 @@ const aliasClaimId = (subject: string, alias: string) =>
 const distinctFromClaimId = (subject: string, other: string) =>
   `${subject}~distinct-from-${utf8Hex(other)}`
 
-/**
- * A succession entry: a bare predecessor id, or one with the respect in which
- * it was superseded.
- *
- * The scope is load-bearing rather than decorative. A model claimed that Zoekt
- * superseded the Elasticsearch indexer, unqualified, while the source it was
- * built from says Zoekt "handles only code search and does not replace
- * Elasticsearch". The prose carried the qualifier and the field could not, and
- * `ask --compare` reads the field, so the declared target architecture became
- * the deletion of a component that is not being deleted (ADR 0109).
- */
-export type NativeSuccession =
-  | string
-  | { readonly subject: string; readonly inRespectOf: string }
-
-export const successionSubject = (entry: NativeSuccession): string =>
-  typeof entry === 'string' ? entry : entry.subject
-
-export const successionScope = (
-  entry: NativeSuccession,
-): string | undefined =>
-  typeof entry === 'string' ? undefined : entry.inRespectOf
+export type { NativeSuccession }
+export { successionScope, successionSubject }
 
 const supersedesClaimId = (subject: string, predecessor: string) =>
   `${subject}~supersedes-${utf8Hex(predecessor)}`
@@ -1887,6 +1880,7 @@ function compileWorkspaceResolved(
   // subject it declares, burying the one fault worth acting on under a
   // diagnostic per concept. It is walked for nothing else here.
   const documentIdsSeen = new Set<string>()
+  const documentConceptKinds = new Map<string, ReadonlySet<string>>()
   for (const { input, value, location } of documents) {
     const selectedProfile = profiles.get(value.profile)
     if (selectedProfile === undefined) {
@@ -1902,6 +1896,12 @@ function compileWorkspaceResolved(
       })
       continue
     }
+    documentConceptKinds.set(
+      input.path,
+      new Set(
+        [...selectedProfile.conceptKinds.values()].map(({ identity }) => identity),
+      ),
+    )
 
     const declarations = [
       ...(value.states ?? []).map((state, index) => ({
@@ -3813,6 +3813,11 @@ function compileWorkspaceResolved(
       // DECLARED them, because that is the order a form should ask for them.
       conceptKindNames: immutableMap(
         [...conceptKindNames].sort(([left], [right]) =>
+          left.localeCompare(right),
+        ),
+      ),
+      documentConceptKinds: immutableMap(
+        [...documentConceptKinds].sort(([left], [right]) =>
           left.localeCompare(right),
         ),
       ),
