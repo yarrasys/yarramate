@@ -2128,6 +2128,11 @@ function compileWorkspaceResolved(
           })
         }
       }
+      // Predecessor identity -> where the entry that named it first sits, as
+      // `line:column`. One predecessor named twice emits two claims with the
+      // same id, and a brief that reads "succeeds X and X"; a partial
+      // succession is one entry carrying its respect (ADR 0109), never two.
+      const predecessorsNamed = new Map<string, string>()
       for (const [supersedesIndex, predecessor] of (
         concept.supersedes ?? []
       ).entries()) {
@@ -2165,6 +2170,23 @@ function compileWorkspaceResolved(
             line: source.line,
             column: source.column,
           })
+        } else if (predecessorsNamed.has(predecessorIdentity)) {
+          // Anchored at the repeat and naming the first, as YM314 is. Only an
+          // entry that resolves to another subject counts: a name that does not
+          // resolve, or names the concept itself, is already its own fault.
+          const source = location(
+            ['concepts', index, 'supersedes', supersedesIndex],
+            pointer,
+          )
+          diagnostics.push({
+            severity: 'error',
+            code: 'YM316',
+            message: `Concept "${concept.id}" names "${successionSubject(predecessor)}" more than once in supersedes (first at ${predecessorsNamed.get(predecessorIdentity)}); name a predecessor once, with inRespectOf on that entry if the succession is partial`,
+            path: input.path,
+            pointer,
+            line: source.line,
+            column: source.column,
+          })
         } else if (participatesInSuccessionCycle(subjectIdentity)) {
           const source = location(
             ['concepts', index, 'supersedes', supersedesIndex],
@@ -2179,6 +2201,18 @@ function compileWorkspaceResolved(
             line: source.line,
             column: source.column,
           })
+        }
+        // The first entry only: an unresolved or self entry is recorded too,
+        // but its repeat is YM312 or YM313 above before it could be YM316.
+        if (!predecessorsNamed.has(predecessorIdentity)) {
+          const first = location(
+            ['concepts', index, 'supersedes', supersedesIndex],
+            pointer,
+          )
+          predecessorsNamed.set(
+            predecessorIdentity,
+            `${first.line}:${first.column}`,
+          )
         }
       }
       const seenConstraintIds = new Set<string>()
