@@ -277,6 +277,175 @@ relationships: []
     expect(result.diagnostics.map(({ code }) => code)).toContain('YM504')
   })
 
+  /**
+   * One predecessor named twice in one list (#606 follow-up). It compiled,
+   * emitted two claims with ONE id, and a brief read "succeeds X and X". A
+   * partial succession is one entry carrying its respect (ADR 0109).
+   */
+  describe('a predecessor named twice in one list is YM316', () => {
+    const doc = (supersedes: string) => `format: yarramate/v1
+id: main
+profile: yarramate/core@0.1
+concepts:
+  - id: zoekt
+    kind: applicationComponent
+    name: Zoekt
+${supersedes}
+  - id: es-indexer
+    kind: applicationComponent
+    name: ES indexer
+relationships: []
+`
+    const ym316 = (supersedes: string) => {
+      const result = compile(doc(supersedes))
+      expect(result.ok).toBe(false)
+      if (result.ok) return []
+      return result.diagnostics.filter(({ code }) => code === 'YM316')
+    }
+
+    it.each([
+      [
+        'bare then scoped, block list',
+        `    supersedes:
+      - es-indexer
+      - subject: es-indexer
+        inRespectOf: code search`,
+        { pointer: '/concepts/0/supersedes/1', line: 10, column: 9, first: 9 },
+      ],
+      [
+        'scoped then bare, block list',
+        `    supersedes:
+      - subject: es-indexer
+        inRespectOf: code search
+      - es-indexer`,
+        { pointer: '/concepts/0/supersedes/1', line: 11, column: 9, first: 9 },
+      ],
+      [
+        'scoped twice with different respects, block list',
+        `    supersedes:
+      - subject: es-indexer
+        inRespectOf: code search
+      - subject: es-indexer
+        inRespectOf: issue search`,
+        { pointer: '/concepts/0/supersedes/1', line: 11, column: 9, first: 9 },
+      ],
+      [
+        'bare then scoped, flow list',
+        `    supersedes: [es-indexer, { subject: es-indexer, inRespectOf: code search }]`,
+        { pointer: '/concepts/0/supersedes/1', line: 8, column: 30, first: 8 },
+      ],
+      [
+        'scoped twice, flow list',
+        `    supersedes: [{ subject: es-indexer, inRespectOf: a }, { subject: es-indexer, inRespectOf: b }]`,
+        { pointer: '/concepts/0/supersedes/1', line: 8, column: 59, first: 8 },
+      ],
+    ])('%s: at the second entry, naming the first', (_, supersedes, at) => {
+      const found = ym316(supersedes)
+      expect(found).toHaveLength(1)
+      expect(found[0]).toMatchObject({
+        severity: 'error',
+        path: 'main.yaml',
+        pointer: at.pointer,
+        line: at.line,
+        column: at.column,
+      })
+      expect(found[0]!.message).toBe(
+        `Concept "zoekt" names "es-indexer" twice in supersedes (first at line ${at.first}); name a predecessor once, with inRespectOf on that entry if the succession is partial`,
+      )
+    })
+
+    it('reports nothing else for the one mistake', () => {
+      const result = compile(
+        doc(`    supersedes:
+      - es-indexer
+      - subject: es-indexer
+        inRespectOf: code search`),
+      )
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      expect(result.diagnostics.map(({ code }) => code)).toEqual(['YM316'])
+    })
+
+    it('leaves a repeated unresolved name to YM312, once per entry', () => {
+      const result = compile(
+        doc(`    supersedes:
+      - nowhere
+      - subject: nowhere
+        inRespectOf: code search`),
+      )
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      expect(result.diagnostics.map(({ code }) => code)).toEqual([
+        'YM312',
+        'YM312',
+      ])
+    })
+
+    it('leaves a repeated self-reference to YM313, once per entry', () => {
+      const result = compile(
+        doc(`    supersedes:
+      - zoekt
+      - subject: zoekt
+        inRespectOf: code search`),
+      )
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      expect(result.diagnostics.map(({ code }) => code)).toEqual([
+        'YM313',
+        'YM313',
+      ])
+    })
+
+    it('still accepts a merge and a split, its legitimate neighbours', () => {
+      // Merge: two DIFFERENT predecessors on one successor.
+      expect(
+        compile(`format: yarramate/v1
+id: main
+profile: yarramate/core@0.1
+concepts:
+  - id: identity
+    kind: applicationComponent
+    name: Identity
+    supersedes:
+      - auth
+      - subject: session
+        inRespectOf: tokens
+  - id: auth
+    kind: applicationComponent
+    name: Auth
+  - id: session
+    kind: applicationComponent
+    name: Session
+relationships: []
+`).ok,
+      ).toBe(true)
+      // Split: one predecessor named by two DIFFERENT successors.
+      expect(
+        compile(`format: yarramate/v1
+id: main
+profile: yarramate/core@0.1
+concepts:
+  - id: invoicing
+    kind: applicationComponent
+    name: Invoicing
+    supersedes:
+      - subject: billing
+        inRespectOf: invoices
+  - id: payments
+    kind: applicationComponent
+    name: Payments
+    supersedes:
+      - subject: billing
+        inRespectOf: payments
+  - id: billing
+    kind: applicationComponent
+    name: Billing
+relationships: []
+`).ok,
+      ).toBe(true)
+    })
+  })
+
   it('accepts a long chain, which is history rather than a cycle', () => {
     const result = compile(`format: yarramate/v1
 id: main

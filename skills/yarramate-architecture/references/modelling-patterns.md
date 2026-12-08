@@ -223,6 +223,9 @@ document is not touched.
 
 **Prevents.** `YM312` when a lineage points at nothing, and the silent loss
 of the history that explains why the current model looks the way it does.
+Name each predecessor once per list: a second entry for the same one, bare
+or scoped, is `YM316`. A partial succession is one entry with its
+`inRespectOf`.
 
 **Do not retire the predecessor just because it has a successor.** The
 transition period during which both run is real, and both may be `planned`
