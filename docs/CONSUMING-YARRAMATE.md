@@ -627,7 +627,7 @@ const viewer = mountEditor(dialogBody, {
   panes: { tree: 'collapsed', stack: 'collapsed' },
 })
 
-viewer.panes() // { tree: 'collapsed', stack: 'collapsed', stackWidth: 380 }
+viewer.panes() // for example { tree: 'collapsed', stack: 'collapsed', stackWidth: 380 }
 viewer.setPanes({ stack: 'open' }) // the tree stays collapsed
 ```
 
@@ -643,8 +643,8 @@ viewer.setPanes({ stack: 'open' }) // the tree stays collapsed
   works in a viewer and before the first model, and answers `false` only before
   the shell's first render or after `unmount`.
 - `onPanesChange(panes)` hears every change that settles: the reviewer's own
-  hide and show, the end of a separator drag (once, when the pointer lets go,
-  not on every move), an arrow-key resize, a window resize that clamps the
+  hide and show, the end of a separator drag (when the pointer lets go, not on
+  every move; rarely twice, and the last is the settled width), an arrow-key resize, a window resize that clamps the
   width, and your own `setPanes`. It is not called for a change that changes
   nothing, nor at mount. After the reviewer's own click, `panes()` is current
   once the editor has rendered; read the value the callback is given, which is

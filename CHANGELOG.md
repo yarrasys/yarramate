@@ -11,7 +11,7 @@ that never draws the view tree or the section stack. The handle gains `panes()`,
 `setPanes(partial)` (merges; the width is clamped as the separator drag clamps
 it) and `stagedCount()`. Two callbacks, `onPanesChange` and `onStagedChange`,
 hear every pane change and every new staged count, the reviewer's and the
-host's alike. A drag is heard once, when it lets go. The staged count moves on
+host's alike. A drag is heard when it lets go, not on every move. The staged count moves on
 stage, unstage, discard, undo, redo and commit. `panes: null`, as a first
 visit's stored panes parse to, opens on the defaults.
 

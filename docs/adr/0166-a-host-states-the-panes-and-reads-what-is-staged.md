@@ -27,8 +27,8 @@ own names.
   left out keeps its value. A width goes through the separator drag's clamp,
   and a width set while the stack is collapsed is kept for the reopen.
 - `onPanesChange` hears every settled change, the reviewer's and the host's
-  alike, so one listener sees all of them. A drag is heard once, when the
-  pointer lets go.
+  alike, so one listener sees all of them. A drag is heard when the pointer
+  lets go, not on every move (rarely twice; the last is the settled width).
 - `stagedCount()` and `onStagedChange` read the number the Changes heading
   shows from state, so they answer with the panel hidden. The count moves on
   stage, unstage, discard, undo, redo and commit; a refresh never moves it, as
