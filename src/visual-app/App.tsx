@@ -67,7 +67,12 @@ import type { VisualAppRecord, VisualAppState } from "./state.js";
 import {
   conversationWidthBounds,
   createVisualWorkspaceState,
-  editorPointerFor,
+  panesAction,
+  shellPointerFor,
+  shellWatchers,
+  type ShellListeners,
+  stagedCountOf,
+  type EditorPanes,
   formatContextualQuestion,
   normalizeSelectedElement,
   normalizeSelectedRelationship,
@@ -1352,10 +1357,13 @@ const ConversationSeparator = ({
   width,
   viewportWidth,
   onResize,
+  onDrag,
 }: {
   readonly width: number;
   readonly viewportWidth: number;
   readonly onResize: (width: number) => void;
+  /** True when a pointer drag starts and false when it lets go (#619). */
+  readonly onDrag?: (dragging: boolean) => void;
 }) => {
   // From the state the reducer clamped against, never from `window`: a resize
   // that leaves the panel width alone still changes what this may be dragged
@@ -1378,6 +1386,7 @@ const ConversationSeparator = ({
       startWidth: width,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
+    onDrag?.(true);
   };
   const pointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (drag.current?.pointerId !== event.pointerId) return;
@@ -1385,6 +1394,7 @@ const ConversationSeparator = ({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    onDrag?.(false);
   };
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -1406,6 +1416,8 @@ const ConversationSeparator = ({
       onPointerMove={pointerMove}
       onPointerUp={pointerUp}
       onPointerCancel={pointerUp}
+      // A capture lost with no pointerup ends the drag as one would (#619).
+      onLostPointerCapture={pointerUp}
       onKeyDown={keyDown}
     />
   );
@@ -1436,8 +1448,20 @@ export const App = ({
   initialView,
   onFirstModel,
   branding,
+  initialPanes,
+  onPanesChange,
+  onStagedChange,
 }: {
   readonly host: EditorHost;
+  /**
+   * The panes the editor opens with (#619): applied to the state the first
+   * render draws, so a canvas-only mount never shows the tree or the stack.
+   */
+  readonly initialPanes?: Partial<EditorPanes>;
+  /** Told every pane change, the reviewer's and the host's (#619). */
+  readonly onPanesChange?: (panes: EditorPanes) => void;
+  /** Told when the staged count changes (#619). */
+  readonly onStagedChange?: (count: number) => void;
   readonly sections?: readonly RightSectionId[];
   readonly readOnly?: boolean;
   /** The host's branding (#546, ADR 0158). See `MountOptions.branding`. */
@@ -1506,7 +1530,14 @@ export const App = ({
     // sections' heights against the other, and a stack seeded with no height
     // clamps every splitter to its floor (#249).
     { width: window.innerWidth, height: window.innerHeight },
-    ({ width, height }) => createVisualWorkspaceState(width, height),
+    // The host's panes applied in the initializer, so the first render
+    // already draws them (#619): `openingWorkspaceState`'s two steps, spelled
+    // out here so the opening state stays the one seam the render tests bend.
+    ({ width, height }) =>
+      visualWorkspaceReducer(
+        createVisualWorkspaceState(width, height),
+        panesAction(initialPanes),
+      ),
   );
 
   const [layoutWaiting, setLayoutWaiting] = useState<string | null>(null);
@@ -1544,11 +1575,14 @@ export const App = ({
   // What the host's pointer reads at call time (#297, ADR 0118). Refreshed
   // every render rather than captured when the pointer was handed up, so a
   // method called after a commit answers for the graph that is on screen.
+  const stagedCount = readOnly ? 0 : stagedCountOf(state.pendingChangeset);
   const pointerContext = useRef<EditorPointerContext>({
     graph: null,
     readOnly,
     stagedPins: {},
     views: [],
+    workspace,
+    stagedCount: 0,
   });
   pointerContext.current = {
     graph: state.model?.graph ?? null,
@@ -1557,11 +1591,15 @@ export const App = ({
     // refresh sees what is staged now rather than at mount (#444).
     stagedPins: state.pendingChangeset.sourceDigests,
     views: state.views,
+    workspace,
+    stagedCount,
   };
+  // What the pointer dispatches also lands in its context at once, so a
+  // host's `setPanes` then `panes()` reads back before a render (#619).
   useEffect(() => {
     onReady?.(
-      editorPointerFor(
-        () => pointerContext.current,
+      shellPointerFor(
+        pointerContext,
         dispatchWorkspace,
         setDraftKind,
         setDecorations,
@@ -1569,6 +1607,18 @@ export const App = ({
       ),
     );
   }, [onReady, navigate]);
+
+  // The host hears every settled pane change and every new staged count
+  // (#619), through the latest callbacks it passed. A layout effect, so a
+  // pointerup cannot land between a render's commit and its observation.
+  const hostCallbacks = useRef<ShellListeners>({ onPanesChange, onStagedChange });
+  hostCallbacks.current = { onPanesChange, onStagedChange };
+  const [watchers] = useState(() =>
+    shellWatchers(workspace, stagedCount, () => hostCallbacks.current),
+  );
+  useLayoutEffect(() => {
+    watchers.observe(workspace, stagedCount);
+  }, [watchers, workspace, stagedCount]);
 
   // The first model, signalled once (#532, ADR 0155). Declared before the
   // opening view's effect so it runs first in the same commit; the view is
@@ -1694,9 +1744,6 @@ export const App = ({
         ? "Reading the session"
         : "No model to draw";
 
-  const stagedCount =
-    state.pendingChangeset.operations.length +
-    state.pendingChangeset.viewOperations.length;
   const sectionOpen = (section: RightSectionId) =>
     !workspace.conversation.collapsed.includes(section);
   // The interrogation overlay rides the model frame (#292); both change
@@ -2533,6 +2580,9 @@ export const App = ({
               onResize={(width) =>
                 dispatchWorkspace({ type: "conversation.resized", width })
               }
+              // Held while the pointer is down, so a host hears the width the
+              // reviewer let go at, not every move on the way (#619).
+              onDrag={watchers.dragging}
             />
             <aside className="section-stack" aria-label="Session">
               <div className="stack-rim">

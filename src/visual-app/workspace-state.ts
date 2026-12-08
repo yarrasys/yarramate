@@ -129,6 +129,14 @@ export interface EditorPointerContext {
   readonly graph: CanvasGraph | null;
   readonly readOnly: boolean;
   /**
+   * The workspace state as it stands, for the panes a host reads and sets
+   * (#619). Current as of the last dispatch through the pointer, not only the
+   * last render, so `setPanes` then `panes()` reads back what was set.
+   */
+  readonly workspace: VisualWorkspaceState;
+  /** What the Changes heading counts, read from state (#619). */
+  readonly stagedCount: number;
+  /**
    * What the staged changeset pinned: path -> the revision that path held when
    * the first edit against it was staged (#444). Empty when nothing is staged.
    *
@@ -179,6 +187,17 @@ export interface EditorPointer {
    * these revisions and is the only party that may compare them (ADR 0100).
    */
   readonly stagedPins: () => Readonly<Record<string, string>>;
+  /** The panes as they stand (#619): state, not what a breakpoint draws. */
+  readonly panes: () => EditorPanes;
+  /**
+   * Sets the panes the host names and keeps the rest (#619). Like
+   * `setDecorations` it needs no model and no pen, so it answers false only
+   * where every method does: before the shell's first render or after
+   * disposal.
+   */
+  readonly setPanes: (panes: Partial<EditorPanes>) => boolean;
+  /** The number the Changes heading shows; always 0 in a viewer (#619). */
+  readonly stagedCount: () => number;
 }
 
 /**
@@ -237,6 +256,15 @@ export const editorPointerFor = (
     return true;
   },
   stagedPins: () => context().stagedPins,
+  panes: () => panesOf(context().workspace),
+  setPanes: (panes) => {
+    dispatch(panesAction(panes));
+    return true;
+  },
+  stagedCount: () => {
+    const { readOnly, stagedCount } = context();
+    return readOnly ? 0 : stagedCount;
+  },
   setDecorations: (decorations) => {
     // No graph gate and no read-only gate, deliberately (#314, ADR 0119):
     // the marks are held client-side and rendered when a model is on screen,
@@ -468,6 +496,19 @@ export type VisualWorkspaceAction =
   | { readonly type: "conversation.resized"; readonly width: number }
   | { readonly type: "conversation.toggled" }
   | { readonly type: "rail.toggled" }
+  | {
+      /**
+       * A host stating the panes (#619). Its own action rather than the
+       * toggles and the drag's resize: it states an outcome rather than
+       * flipping one, and a width it sets while the stack is collapsed is kept
+       * for the reopen, where the drag's guard drops a resize against a hidden
+       * column as a stray.
+       */
+      readonly type: "panes.set";
+      readonly tree?: PaneState;
+      readonly stack?: PaneState;
+      readonly stackWidth?: number;
+    }
   | {
       readonly type: "viewport.resized";
       readonly viewportWidth: number;
@@ -727,6 +768,184 @@ const clampInitialConversationWidth = (
   );
 };
 
+/** Open or collapsed: the two states a pane has, in a host's words (#619). */
+export type PaneState = "open" | "collapsed";
+
+/**
+ * The editor's two side panes as a host sees them (#619): the view tree on the
+ * left and the section stack on the right. "tree" and "stack" are the host's
+ * words; the state underneath is `railHidden` and `conversation`.
+ */
+export interface EditorPanes {
+  readonly tree: PaneState;
+  readonly stack: PaneState;
+  /** The stack's width in CSS pixels, as the reviewer last dragged it. */
+  readonly stackWidth: number;
+}
+
+export const panesOf = (state: VisualWorkspaceState): EditorPanes => ({
+  tree: state.railHidden ? "collapsed" : "open",
+  stack: state.conversation.hidden ? "collapsed" : "open",
+  stackWidth: state.conversation.width,
+});
+
+export const samePanes = (left: EditorPanes, right: EditorPanes) =>
+  left.tree === right.tree &&
+  left.stack === right.stack &&
+  left.stackWidth === right.stackWidth;
+
+/**
+ * A host's partial panes as the action that sets them. Only the values a pane
+ * can take travel: anything else a caller passes at runtime is left out, which
+ * keeps that pane as it is. Anything that is not an object at all - `null`
+ * from `JSON.parse` of a key a first visit has not written, `undefined` - names
+ * no panes, and so changes none.
+ */
+export const panesAction = (panes: unknown): VisualWorkspaceAction => {
+  if (panes === null || typeof panes !== "object") return { type: "panes.set" };
+  return namedPanesAction(panes as Partial<EditorPanes>);
+};
+
+const namedPanesAction = (
+  panes: Partial<EditorPanes>,
+): VisualWorkspaceAction => ({
+  type: "panes.set",
+  ...(panes.tree === "open" || panes.tree === "collapsed"
+    ? { tree: panes.tree }
+    : {}),
+  ...(panes.stack === "open" || panes.stack === "collapsed"
+    ? { stack: panes.stack }
+    : {}),
+  ...(typeof panes.stackWidth === "number"
+    ? { stackWidth: panes.stackWidth }
+    : {}),
+});
+
+/**
+ * The state a mount opens in, with the host's panes already applied (#619):
+ * built before the first render, so a canvas-only viewer never draws the tree
+ * and the stack for a frame first.
+ */
+export const openingWorkspaceState = (
+  viewportWidth: number,
+  viewportHeight: number,
+  panes?: Partial<EditorPanes> | null,
+): VisualWorkspaceState =>
+  visualWorkspaceReducer(
+    createVisualWorkspaceState(viewportWidth, viewportHeight),
+    panesAction(panes),
+  );
+
+/** What the Changes heading counts: model rows plus view rows (#619). */
+export const stagedCountOf = (changeset: {
+  readonly operations: readonly unknown[];
+  readonly viewOperations: readonly unknown[];
+}): number => changeset.operations.length + changeset.viewOperations.length;
+
+/**
+ * Tells a host about a value only when it settles on a new one (#619): never
+ * the same value twice in a row, never the value it started at, and nothing
+ * while held. A drag holds it, so a host hears the width the reviewer let go
+ * at rather than every pointer move on the way there.
+ */
+export const changeWatcher = <T>(
+  initial: T,
+  same: (left: T, right: T) => boolean,
+  emit: (value: T) => void,
+) => {
+  let told = initial;
+  let latest = initial;
+  let held = false;
+  const flush = () => {
+    if (same(told, latest)) return;
+    told = latest;
+    emit(latest);
+  };
+  return {
+    observe: (value: T) => {
+      latest = value;
+      if (!held) flush();
+    },
+    hold: () => {
+      held = true;
+    },
+    release: () => {
+      held = false;
+      flush();
+    },
+  };
+};
+
+/**
+ * The pointer the shell hands its host (#619), over a context the shell
+ * refreshes every render. What the pointer dispatches is also reduced into
+ * that context at once, so a host's `setPanes` then `panes()` reads back what
+ * it set before React has rendered it; the next render overwrites the context
+ * with the reducer's own state, which is the same state.
+ */
+export const shellPointerFor = (
+  context: { current: EditorPointerContext },
+  dispatch: (action: VisualWorkspaceAction) => void,
+  seedDraftKind: (kind: string | undefined) => void,
+  replaceDecorations: (decorations: DecorationMap) => void,
+  navigate: (viewId: string) => void,
+): EditorPointer =>
+  editorPointerFor(
+    () => context.current,
+    (action) => {
+      context.current = {
+        ...context.current,
+        workspace: visualWorkspaceReducer(context.current.workspace, action),
+      };
+      dispatch(action);
+    },
+    seedDraftKind,
+    replaceDecorations,
+    navigate,
+  );
+
+/** The two callbacks a host passes to hear the shell (#619). */
+export interface ShellListeners {
+  readonly onPanesChange?: (panes: EditorPanes) => void;
+  readonly onStagedChange?: (count: number) => void;
+}
+
+/**
+ * What tells a host about the panes and the staged count (#619). The shell
+ * calls `observe` after every render it commits, and `dragging` from the
+ * separator. The listeners are read at call time, so a host that passes new
+ * callbacks is heard through the new ones.
+ *
+ * A drag holds the pane watcher, so a host hears the width the reviewer let go
+ * at. A hidden stack cannot be dragged, so a stack that hides releases any
+ * hold, which a host's `setPanes({ stack: 'collapsed' })` mid-drag would
+ * otherwise have left on for good. One edge stays: a move React has not yet
+ * rendered when the pointer lets go is told as a second event after the first.
+ */
+export const shellWatchers = (
+  opening: VisualWorkspaceState,
+  openingStaged: number,
+  listeners: () => ShellListeners,
+) => {
+  const panesWatch = changeWatcher(panesOf(opening), samePanes, (panes) =>
+    listeners().onPanesChange?.(panes),
+  );
+  const stagedWatch = changeWatcher(openingStaged, Object.is, (count) =>
+    listeners().onStagedChange?.(count),
+  );
+  return {
+    observe: (workspace: VisualWorkspaceState, stagedCount: number) => {
+      panesWatch.observe(panesOf(workspace));
+      if (workspace.conversation.hidden) panesWatch.release();
+      stagedWatch.observe(stagedCount);
+    },
+    dragging: (on: boolean) => {
+      if (on) panesWatch.hold();
+      else panesWatch.release();
+    },
+  };
+};
+
 export const createVisualWorkspaceState = (
   viewportWidth: number,
   viewportHeight = 0,
@@ -836,6 +1055,46 @@ export const visualWorkspaceReducer = (
       // Nothing to preserve on the way out and nothing to restore on the way
       // back: the rail is one fixed width, so hiding it is the whole state.
       return { ...state, railHidden: !state.railHidden };
+    case "panes.set": {
+      const railHidden =
+        action.tree === undefined
+          ? state.railHidden
+          : action.tree === "collapsed";
+      const hidden =
+        action.stack === undefined
+          ? state.conversation.hidden
+          : action.stack === "collapsed";
+      // The drag's clamp, so a host can set no width a reviewer could not
+      // drag to - and no guard on `hidden`, because this is not a stray.
+      const width =
+        action.stackWidth === undefined || !Number.isFinite(action.stackWidth)
+          ? state.conversation.width
+          : clampConversationWidth(action.stackWidth, state.viewportWidth);
+      if (
+        railHidden === state.railHidden &&
+        hidden === state.conversation.hidden &&
+        width === state.conversation.width
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        railHidden,
+        conversation: {
+          ...state.conversation,
+          hidden,
+          width,
+          // Reopening clears the unread count the way the reviewer's own
+          // reopen does, unless chat itself is shut.
+          unread:
+            state.conversation.hidden &&
+            !hidden &&
+            !state.conversation.collapsed.includes("chat")
+              ? 0
+              : state.conversation.unread,
+        },
+      };
+    }
     case "conversation.toggled": {
       const hidden = !state.conversation.hidden;
       return {

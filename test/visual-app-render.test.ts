@@ -1381,3 +1381,57 @@ describe('the strip under a host\'s branding (#546)', () => {
     expect(() => renderSession({}, { branding: { productName: ' ' } })).toThrow(/productName/)
   })
 })
+
+/**
+ * #619: a host's panes are applied to the state the FIRST render draws. Static
+ * markup is exactly one render with no effects, so a pane applied any later -
+ * from an effect, or through the handle once the shell is ready - would still
+ * be on this page, which is the flash a canvas-only viewer must not show.
+ */
+describe('the panes a host mounts with (#619)', () => {
+  const renderWith = (initialPanes?: {
+    readonly tree?: 'open' | 'collapsed'
+    readonly stack?: 'open' | 'collapsed'
+  }) => {
+    session.state = session.baseState
+    return renderToStaticMarkup(
+      createElement(App, {
+        host: idleHost,
+        ...(initialPanes === undefined ? {} : { initialPanes }),
+      }),
+    )
+  }
+
+  it('draws neither the tree nor the stack on the first render of a canvas-only mount', () => {
+    const markup = renderWith({ tree: 'collapsed', stack: 'collapsed' })
+    expect(markup).not.toContain('class="view-tree"')
+    expect(markup).not.toContain('class="section-stack"')
+    // The reopen affordances stand in for them, as after a reviewer's hide.
+    expect(markup).toContain('Show the view tree')
+    expect(markup).toContain('Show the session panel')
+  })
+
+  it('collapses only the pane named', () => {
+    const markup = renderWith({ stack: 'collapsed' })
+    expect(markup).toContain('class="view-tree"')
+    expect(markup).not.toContain('class="section-stack"')
+  })
+
+  it('draws both, without throwing, for panes a first visit stored as null', () => {
+    session.state = session.baseState
+    const markup = renderToStaticMarkup(
+      createElement(App, {
+        host: idleHost,
+        initialPanes: JSON.parse('null') as { tree?: 'open' },
+      }),
+    )
+    expect(markup).toContain('class="view-tree"')
+    expect(markup).toContain('class="section-stack"')
+  })
+
+  it('draws both when the host names none', () => {
+    const markup = renderWith()
+    expect(markup).toContain('class="view-tree"')
+    expect(markup).toContain('class="section-stack"')
+  })
+})

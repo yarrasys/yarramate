@@ -19,13 +19,29 @@ import { layoutWithElk } from '../src/visual-app/elk-layout.js'
 import type { SourceStore } from '../src/source-store.js'
 import type { ResolvedWorkspace } from '../src/workspace.js'
 import {
+  conversationWidthBounds,
+  createVisualWorkspaceState,
   editorPointerFor,
+  openingWorkspaceState,
+  panesOf,
+  shellPointerFor,
+  shellWatchers,
+  stagedCountOf,
+  visualWorkspaceReducer,
+  type EditorPanes,
   normalizeSelectedElement,
   normalizeSelectedRelationship,
   type EditorPointer,
   type EditorPointerContext,
   type VisualWorkspaceAction,
 } from '../src/visual-app/workspace-state.js'
+import {
+  initialVisualAppState,
+  visualAppReducer,
+  type VisualAppAction,
+  type VisualAppState,
+} from '../src/visual-app/state.js'
+import type { YarramateOperation } from '../src/operations.js'
 import type {
   CanvasEdge,
   CanvasGraph,
@@ -38,6 +54,11 @@ const host: EditorHost = {
 }
 
 const sections: readonly RightSectionId[] = ['properties', 'changes']
+
+const PANES = { tree: 'open', stack: 'open', stackWidth: 358 } as const
+
+/** The pane and staged-count half of a pointer context (#619). */
+const REST = { workspace: createVisualWorkspaceState(1280, 800), stagedCount: 0 }
 
 /** The `onReady` seam the mounted `App` element carries (#297). */
 const onReadyOf = (
@@ -144,6 +165,9 @@ describe('mountEditorWith', () => {
       showView: vi.fn(() => true),
       setDecorations: vi.fn(() => true),
       stagedPins: vi.fn(() => ({})),
+      panes: vi.fn(() => PANES),
+      setPanes: vi.fn(() => true),
+      stagedCount: vi.fn(() => 0),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -173,6 +197,9 @@ describe('mountEditorWith', () => {
       showView: vi.fn(() => true),
       setDecorations: vi.fn(() => true),
       stagedPins: vi.fn(() => pins),
+      panes: vi.fn(() => PANES),
+      setPanes: vi.fn(() => true),
+      stagedCount: vi.fn(() => 0),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -195,6 +222,9 @@ describe('mountEditorWith', () => {
       showView: vi.fn(() => true),
       setDecorations: vi.fn(() => true),
       stagedPins: vi.fn(() => ({ 'architecture/main.yaml': '1' })),
+      panes: vi.fn(() => PANES),
+      setPanes: vi.fn(() => true),
+      stagedCount: vi.fn(() => 0),
     })
 
     // The named documents are what a host puts in front of a reviewer, so
@@ -211,6 +241,9 @@ describe('mountEditorWith', () => {
       showView: vi.fn(() => true),
       setDecorations: vi.fn(() => true),
       stagedPins: vi.fn(() => ({})),
+      panes: vi.fn(() => PANES),
+      setPanes: vi.fn(() => true),
+      stagedCount: vi.fn(() => 0),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -239,6 +272,9 @@ describe('mountEditorWith', () => {
       showView: vi.fn(() => true),
       setDecorations: vi.fn(() => true),
       stagedPins: vi.fn(() => ({})),
+      panes: vi.fn(() => PANES),
+      setPanes: vi.fn(() => true),
+      stagedCount: vi.fn(() => 0),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -306,7 +342,14 @@ const graph: CanvasGraph = {
  * and answers false where nothing moved.
  */
 describe('editorPointerFor', () => {
-  const pointerOver = (context: EditorPointerContext) => {
+  const pointerOver = (
+    given: Omit<EditorPointerContext, 'workspace' | 'stagedCount'>,
+  ) => {
+    const context: EditorPointerContext = {
+      ...given,
+      workspace: createVisualWorkspaceState(1280, 800),
+      stagedCount: 0,
+    }
     const dispatched: VisualWorkspaceAction[] = []
     const seeded: (string | undefined)[] = []
     const decorated: DecorationMap[] = []
@@ -491,7 +534,7 @@ describe('editorPointerFor', () => {
   it('reads the model at call time, so the methods answer for the graph on screen', () => {
     // Before the host's first frame there is nothing to point at; the same
     // pointer starts answering true once the model arrives, with no re-bind.
-    let context: EditorPointerContext = { graph: null, readOnly: false, stagedPins: {}, views: [] }
+    let context: EditorPointerContext = { graph: null, readOnly: false, stagedPins: {}, views: [], ...REST }
     const dispatched: VisualWorkspaceAction[] = []
     const pointer = editorPointerFor(
       () => context,
@@ -506,7 +549,7 @@ describe('editorPointerFor', () => {
     expect(pointer.startConnection('app.checkout')).toBe(false)
     expect(dispatched).toEqual([])
 
-    context = { graph, readOnly: false, stagedPins: {}, views: [] }
+    context = { graph, readOnly: false, stagedPins: {}, views: [], ...REST }
     expect(pointer.select('app.checkout')).toBe(true)
     expect(pointer.openDraft()).toBe(true)
     expect(pointer.startConnection('app.checkout')).toBe(true)
@@ -658,5 +701,329 @@ describe('mountEditorWith, options form', () => {
     const before = posted.length
     await layoutWithElk({ id: 'root', children: [{ id: 'n', width: 170, height: 50 }] })
     expect(posted.length).toBe(before)
+  })
+})
+
+/**
+ * #619: a host states the panes and reads what is staged, through the handle.
+ *
+ * The shell's own wiring is driven here, not a copy of it: `shellPointerFor`
+ * is the pointer `App` hands its host and `shellWatchers` is what `App`
+ * observes after every commit, over the real workspace reducer and the real
+ * session reducer. React's part is modelled as it behaves: a dispatch only
+ * queues, and nothing is rendered or observed until `render()`. What is not
+ * here is a DOM: the repository has no DOM test environment, so that the
+ * shell's buttons dispatch these actions and that its layout effect calls
+ * `observe` is the browser pass's to show.
+ */
+describe('panes and the staged count, through the shell wiring (#619)', () => {
+  const VIEWPORT = 1440
+
+  const shell = (options: { readonly readOnly?: boolean } = {}) => {
+    const readOnly = options.readOnly ?? false
+    let workspace = createVisualWorkspaceState(VIEWPORT, 900)
+    let session: VisualAppState = initialVisualAppState
+    const queued: VisualWorkspaceAction[] = []
+    const told: EditorPanes[] = []
+    const counted: number[] = []
+    const stagedNow = () =>
+      readOnly ? 0 : stagedCountOf(session.pendingChangeset)
+    const context = {
+      current: {
+        graph: null,
+        readOnly,
+        stagedPins: {},
+        views: [],
+        workspace,
+        stagedCount: stagedNow(),
+      } as EditorPointerContext,
+    }
+    const listeners = { onPanesChange: (panes: EditorPanes) => told.push(panes), onStagedChange: (count: number) => counted.push(count) }
+    const watchers = shellWatchers(workspace, stagedNow(), () => listeners)
+    // A commit: the reducer catches up, the context is refreshed, the layout
+    // effect observes.
+    const render = () => {
+      for (const action of queued.splice(0)) {
+        workspace = visualWorkspaceReducer(workspace, action)
+      }
+      context.current = { ...context.current, workspace, stagedCount: stagedNow() }
+      watchers.observe(workspace, stagedNow())
+    }
+    const pointer = shellPointerFor(
+      context,
+      (action) => queued.push(action),
+      () => undefined,
+      () => undefined,
+      () => undefined,
+    )
+    // The reviewer's own click: a dispatch, then a render.
+    const click = (action: VisualWorkspaceAction) => {
+      queued.push(action)
+      render()
+    }
+    const session_ = (action: VisualAppAction) => {
+      session = visualAppReducer(session, action)
+      render()
+    }
+    let next = 0
+    const stage = () =>
+      session_({
+        type: 'changeset.staged',
+        operation: {
+          op: 'add-concept',
+          document: 'architecture/main.yaml',
+          concept: { id: `goal-${(next += 1)}`, kind: 'goal', name: 'Goal' },
+        } as YarramateOperation,
+      })
+    return { pointer, render, click, told, counted, stage, session: session_, drag: watchers.dragging }
+  }
+
+  const bounds = conversationWidthBounds(VIEWPORT)
+
+  it('reads back what setPanes set before the shell has rendered it', () => {
+    const { pointer, told } = shell()
+    expect(pointer.setPanes({ tree: 'collapsed', stack: 'collapsed', stackWidth: 400 })).toBe(true)
+    expect(pointer.panes()).toEqual({ tree: 'collapsed', stack: 'collapsed', stackWidth: 400 })
+    expect(told).toEqual([])
+  })
+
+  it('merges: a pane left out keeps its value', () => {
+    const { pointer } = shell()
+    pointer.setPanes({ tree: 'collapsed', stack: 'collapsed', stackWidth: 400 })
+    pointer.setPanes({ stack: 'open' })
+    expect(pointer.panes()).toEqual({ tree: 'collapsed', stack: 'open', stackWidth: 400 })
+    pointer.setPanes({ stackWidth: 360 })
+    expect(pointer.panes()).toEqual({ tree: 'collapsed', stack: 'open', stackWidth: 360 })
+  })
+
+  it('clamps a width the way the separator drag does, and reports the clamped one', () => {
+    const { pointer } = shell()
+    pointer.setPanes({ stackWidth: 5000 })
+    expect(pointer.panes().stackWidth).toBe(bounds.max)
+    pointer.setPanes({ stackWidth: 10 })
+    expect(pointer.panes().stackWidth).toBe(bounds.min)
+  })
+
+  it('keeps a width set while the stack is collapsed for the reopen', () => {
+    const { pointer, render, click } = shell()
+    pointer.setPanes({ stack: 'collapsed' })
+    pointer.setPanes({ stackWidth: 500 })
+    render()
+    expect(pointer.panes().stackWidth).toBe(500)
+    // The drag's own guard still drops a resize against a hidden column.
+    click({ type: 'conversation.resized', width: 340 })
+    expect(pointer.panes().stackWidth).toBe(500)
+    pointer.setPanes({ stack: 'open' })
+    expect(pointer.panes()).toMatchObject({ stack: 'open', stackWidth: 500 })
+  })
+
+  it('names no panes for null, undefined or a non-object, and changes nothing', () => {
+    const { pointer, render, told } = shell()
+    const before = pointer.panes()
+    for (const junk of [null, undefined, 'x', 42]) {
+      expect(pointer.setPanes(junk as unknown as Partial<EditorPanes>)).toBe(true)
+      render()
+    }
+    expect(pointer.panes()).toEqual(before)
+    expect(told).toEqual([])
+  })
+
+  it("follows the reviewer's own hide and show, and tells the host once each", () => {
+    const { pointer, click, told } = shell()
+    click({ type: 'rail.toggled' })
+    expect(pointer.panes().tree).toBe('collapsed')
+    click({ type: 'conversation.toggled' })
+    expect(pointer.panes().stack).toBe('collapsed')
+    click({ type: 'conversation.toggled' })
+    expect(told.map(({ tree, stack }) => `${tree}/${stack}`)).toEqual([
+      'collapsed/open',
+      'collapsed/collapsed',
+      'collapsed/open',
+    ])
+  })
+
+  it('tells the host of its own setPanes once rendered, and not of one that changes nothing', () => {
+    const { pointer, render, told } = shell()
+    pointer.setPanes({ tree: 'collapsed' })
+    render()
+    pointer.setPanes({ tree: 'collapsed' })
+    render()
+    pointer.setPanes({})
+    render()
+    expect(told).toEqual([pointer.panes()])
+  })
+
+  it('tells the host the width a drag settles on, once, when it lets go', () => {
+    const { pointer, click, told, drag } = shell()
+    drag(true)
+    for (const width of [380, 400, 420, 440]) {
+      click({ type: 'conversation.resized', width })
+    }
+    expect(told).toEqual([])
+    drag(false)
+    expect(told).toEqual([pointer.panes()])
+    expect(told[0]?.stackWidth).toBe(440)
+  })
+
+  it('is not silenced by a drag that never lets go once the stack hides', () => {
+    // The separator unmounts with the stack, so its pointerup never comes.
+    const { pointer, render, click, told, drag } = shell()
+    drag(true)
+    click({ type: 'conversation.resized', width: 420 })
+    pointer.setPanes({ stack: 'collapsed' })
+    render()
+    expect(told.at(-1)).toMatchObject({ stack: 'collapsed', stackWidth: 420 })
+    click({ type: 'rail.toggled' })
+    expect(told.at(-1)).toMatchObject({ tree: 'collapsed' })
+    expect(told).toHaveLength(2)
+  })
+
+  it('tells the host nothing at mount', () => {
+    const { render, told, counted } = shell()
+    render()
+    expect(told).toEqual([])
+    expect(counted).toEqual([])
+  })
+
+  it('counts what is staged with the stack hidden, across stage, discard, undo, redo, clear and commit, once per change', () => {
+    const { pointer, stage, session, counted } = shell()
+    pointer.setPanes({ stack: 'collapsed' })
+    expect(pointer.stagedCount()).toBe(0)
+    stage()
+    stage()
+    expect(pointer.stagedCount()).toBe(2)
+    session({ type: 'changeset.discarded', index: 1 })
+    expect(pointer.stagedCount()).toBe(1)
+    session({ type: 'changeset.undone' })
+    expect(pointer.stagedCount()).toBe(2)
+    session({ type: 'changeset.redone' })
+    expect(pointer.stagedCount()).toBe(1)
+    session({ type: 'changeset.cleared' })
+    session({ type: 'changeset.undone' })
+    expect(pointer.stagedCount()).toBe(1)
+    session({ type: 'changeset.committed', documents: ['architecture/main.yaml'] })
+    session({ type: 'changeset.committed', documents: [] })
+    expect(pointer.stagedCount()).toBe(0)
+    expect(counted).toEqual([1, 2, 1, 2, 1, 0, 1, 0])
+    expect(pointer.panes().stack).toBe('collapsed')
+  })
+
+  it('counts nothing in a viewer, and its panes work the same', () => {
+    const { pointer, stage, counted } = shell({ readOnly: true })
+    stage()
+    expect(pointer.stagedCount()).toBe(0)
+    expect(counted).toEqual([])
+    expect(pointer.setPanes({ tree: 'collapsed' })).toBe(true)
+    expect(pointer.panes().tree).toBe('collapsed')
+  })
+})
+
+describe('the opening panes, whatever a host stored (#619)', () => {
+  it('opens with defaults for null, undefined or a non-object, and does not throw', () => {
+    const defaults = panesOf(createVisualWorkspaceState(1440, 900))
+    for (const junk of [null, undefined, 'x', 42]) {
+      expect(
+        panesOf(openingWorkspaceState(1440, 900, junk as unknown as Partial<EditorPanes>)),
+      ).toEqual(defaults)
+    }
+  })
+
+  it('mounts with panes: null, as JSON.parse of a key a first visit has not written gives', () => {
+    const editor = mountEditorWith({} as Element, host, {
+      panes: JSON.parse('null') as Partial<EditorPanes>,
+    })
+    expect(editor.panes()).toMatchObject({ tree: 'open', stack: 'open' })
+  })
+})
+
+describe('the pane and staged half of the handle (#619)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const appProps = (index: number) =>
+    (
+      root.render.mock.calls[index]![0] as {
+        props: {
+          initialPanes?: Partial<EditorPanes>
+          onPanesChange?: (panes: EditorPanes) => void
+          onStagedChange?: (count: number) => void
+        }
+      }
+    ).props
+
+  const pointerWith = (panes: EditorPanes, staged = 0) => ({
+    select: vi.fn(() => true),
+    openDraft: vi.fn(() => true),
+    startConnection: vi.fn(() => true),
+    showView: vi.fn(() => true),
+    setDecorations: vi.fn(() => true),
+    stagedPins: vi.fn(() => ({})),
+    panes: vi.fn(() => panes),
+    setPanes: vi.fn(() => true),
+    stagedCount: vi.fn(() => staged),
+  })
+
+  it('threads the panes and both callbacks to the shell, from either options form', () => {
+    const onPanesChange = vi.fn()
+    const onStagedChange = vi.fn()
+    const panes = { tree: 'collapsed', stack: 'collapsed' } as const
+    mountEditorWith({} as Element, host, { panes, onPanesChange, onStagedChange })
+    mountEditor({} as Element, {
+      store: { read: () => undefined, writeAll: () => ({ ok: true, revisions: new Map() }) } as unknown as SourceStore,
+      workspace: { id: 'w', documents: [], profiles: [], projections: [], adapterMappings: [], patterns: [], evidence: [], contracts: [] } as unknown as ResolvedWorkspace,
+      panes,
+      onPanesChange,
+      onStagedChange,
+    })
+    for (const index of [0, 1]) {
+      expect(appProps(index).initialPanes).toEqual(panes)
+      expect(appProps(index).onPanesChange).toBe(onPanesChange)
+      expect(appProps(index).onStagedChange).toBe(onStagedChange)
+    }
+  })
+
+  it('answers the opening panes and nothing staged before the shell is ready', () => {
+    const editor = mountEditorWith({} as Element, host, {
+      panes: { tree: 'collapsed', stack: 'collapsed' },
+    })
+    expect(editor.panes()).toMatchObject({ tree: 'collapsed', stack: 'collapsed' })
+    expect(editor.stagedCount()).toBe(0)
+    // The not-there window `setDecorations` answers false in.
+    expect(editor.setPanes({ tree: 'open' })).toBe(false)
+  })
+
+  it('delegates to the pointer once ready, and after unmount keeps the last panes', () => {
+    const editor = mountEditorWith({} as Element, host, sections)
+    const last: EditorPanes = { tree: 'open', stack: 'collapsed', stackWidth: 420 }
+    const pointer = pointerWith(last, 3)
+    onReadyOf(root.render.mock.calls[0]!)(pointer)
+
+    expect(editor.setPanes({ stack: 'collapsed' })).toBe(true)
+    expect(pointer.setPanes).toHaveBeenCalledWith({ stack: 'collapsed' })
+    expect(editor.panes()).toEqual(last)
+    expect(editor.stagedCount()).toBe(3)
+
+    editor.unmount()
+    expect(editor.panes()).toEqual(last)
+    expect(editor.setPanes({ tree: 'collapsed' })).toBe(false)
+    expect(editor.stagedCount()).toBe(0)
+  })
+
+  it('gives two mounts on one page panes of their own', () => {
+    const first = mountEditorWith({} as Element, host, { panes: { tree: 'collapsed' } })
+    const second = mountEditorWith({} as Element, host, { panes: { stack: 'collapsed' } })
+    expect(appProps(0).initialPanes).toEqual({ tree: 'collapsed' })
+    expect(appProps(1).initialPanes).toEqual({ stack: 'collapsed' })
+    expect(first.panes()).toMatchObject({ tree: 'collapsed', stack: 'open' })
+    expect(second.panes()).toMatchObject({ tree: 'open', stack: 'collapsed' })
+
+    const one = pointerWith({ tree: 'collapsed', stack: 'open', stackWidth: 400 })
+    const two = pointerWith({ tree: 'open', stack: 'collapsed', stackWidth: 400 })
+    onReadyOf(root.render.mock.calls[0]!)(one)
+    onReadyOf(root.render.mock.calls[1]!)(two)
+    first.setPanes({ stackWidth: 380 })
+    expect(one.setPanes).toHaveBeenCalledOnce()
+    expect(two.setPanes).not.toHaveBeenCalled()
   })
 })

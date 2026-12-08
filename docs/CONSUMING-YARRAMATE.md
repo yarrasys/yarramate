@@ -639,6 +639,77 @@ model frame, and ids the model does not name are silently inert. It shares the
 pointer methods' one false window: before the shell's first render, or after
 unmount.
 
+A host can state the editor's panes and read what is staged (#619, ADR 0166).
+The "tree" is the view tree on the left, the "stack" the section stack on the
+right:
+
+```ts
+// A canvas-only viewer, in a dialog: neither pane is ever drawn.
+const viewer = mountEditor(dialogBody, {
+  store,
+  workspace,
+  readOnly: true,
+  panes: { tree: 'collapsed', stack: 'collapsed' },
+})
+
+viewer.panes() // for example { tree: 'collapsed', stack: 'collapsed', stackWidth: 380 }
+viewer.setPanes({ stack: 'open' }) // the tree stays collapsed
+```
+
+- `panes` at mount is applied before the first paint. Keys you leave out take
+  the editor's defaults, and a value that is not an object at all (`null`,
+  `undefined`) names no panes, so the editor opens on its defaults rather than
+  throwing.
+- `setPanes(partial)` merges, and `stackWidth` goes through the clamp the
+  separator drag uses (`panes()` reports the clamped width). A width set while
+  the stack is collapsed is kept for when it reopens. A width given on a narrow
+  window is clamped to that window and stays clamped when the window widens,
+  as the reviewer's own width does. Like `setDecorations`, it
+  works in a viewer and before the first model, and answers `false` only before
+  the shell's first render or after `unmount`.
+- `onPanesChange(panes)` hears every change that settles: the reviewer's own
+  hide and show, the end of a separator drag (when the pointer lets go, not on
+  every move; rarely twice, and the last is the settled width), an arrow-key resize, a window resize that clamps the
+  width, and your own `setPanes`. It is not called for a change that changes
+  nothing, nor at mount. After the reviewer's own click, `panes()` is current
+  once the editor has rendered; read the value the callback is given, which is
+  always the new one.
+- `panes()` reports the state, not what is drawn. Below 900px (the window's
+  width) the editor stacks its panes in rows: the tree across the top, the
+  canvas, the stack across the foot. A collapsed pane is drawn there as its
+  thin reopen strip, and the canvas takes the height it gave up.
+
+`stagedCount()` is the number the Changes heading shows, read from state, so it
+answers with the session panel hidden. `onStagedChange(count)` is called when
+it changes (stage, unstage, discard, undo, redo, commit), never with the same
+number twice in a row and not at mount. `refresh()` never moves it: a clean
+refresh keeps the staged rows and one over moved content refuses. A viewer
+never stages, so its count is 0. A host that warns before discarding staged
+work:
+
+```ts
+let staged = 0
+const editor = mountEditor(element, {
+  store,
+  workspace,
+  onStagedChange: (count) => {
+    staged = count
+  },
+})
+addEventListener('beforeunload', (event) => {
+  if (staged > 0) {
+    event.preventDefault()
+    event.returnValue = true // older Chromium, as some embedded hosts run
+  }
+})
+
+// Nothing is called at unmount, and the staged rows go with the editor.
+const close = () => {
+  editor.unmount()
+  staged = 0
+}
+```
+
 `refresh()` follows a model that moved under an open canvas. An agent writing
 to the same store a reviewer is watching is the case it exists for: before it,
 the only way to show new content was `unmount` plus mounting again, which
