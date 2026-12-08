@@ -26,7 +26,13 @@ import profileSchema from '../schema/yarramate-profile.schema.json' with {
 import patternSchema from '../schema/yarramate-pattern.schema.json' with {
   type: 'json',
 }
-import { ATTESTATION_PREDICATE_PREFIX, attestationClaimValue } from './graph-claims.js'
+import {
+  ATTESTATION_PREDICATE_PREFIX,
+  attestationClaimValue,
+  successionScope,
+  successionSubject,
+} from './graph-claims.js'
+import type { NativeSuccession } from './operations.js'
 import { shippedProfileOf } from './shipped-profile.js'
 import { validateDocument, validateProfile, validatePattern } from './schema-validation.js'
 
@@ -667,28 +673,8 @@ const aliasClaimId = (subject: string, alias: string) =>
 const distinctFromClaimId = (subject: string, other: string) =>
   `${subject}~distinct-from-${utf8Hex(other)}`
 
-/**
- * A succession entry: a bare predecessor id, or one with the respect in which
- * it was superseded.
- *
- * The scope is load-bearing rather than decorative. A model claimed that Zoekt
- * superseded the Elasticsearch indexer, unqualified, while the source it was
- * built from says Zoekt "handles only code search and does not replace
- * Elasticsearch". The prose carried the qualifier and the field could not, and
- * `ask --compare` reads the field, so the declared target architecture became
- * the deletion of a component that is not being deleted (ADR 0109).
- */
-export type NativeSuccession =
-  | string
-  | { readonly subject: string; readonly inRespectOf: string }
-
-export const successionSubject = (entry: NativeSuccession): string =>
-  typeof entry === 'string' ? entry : entry.subject
-
-export const successionScope = (
-  entry: NativeSuccession,
-): string | undefined =>
-  typeof entry === 'string' ? undefined : entry.inRespectOf
+export type { NativeSuccession }
+export { successionScope, successionSubject }
 
 const supersedesClaimId = (subject: string, predecessor: string) =>
   `${subject}~supersedes-${utf8Hex(predecessor)}`

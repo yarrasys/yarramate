@@ -29,6 +29,63 @@ gains the optional `documentConceptKinds` the local host and session server read
 forms' `defaultDocument` prop is now optional, and the instance form takes the
 concept `kinds`; a host mounting either panel itself passes them.
 
+### Operations can write a scoped succession (#606)
+
+**fix:** `add-concept` and `update-concept` now take `supersedes` entries in
+both shapes the document format takes, a subject id or
+`{ subject, inRespectOf }` (ADR 0109). The operations schema typed them as
+strings, so the scoped form was refused with `YM201 must be string`, and a
+client that writes only through operations could not answer
+`succession-unscoped`.
+
+`update-concept` still appends. To record the respect on a bare entry already
+written, send two updates in one batch: the first with
+`remove: ["supersedes"]`, the second with the whole list again. One update
+that both removes and sets the field is refused (`YM912`).
+
+The type of `ConceptFields.supersedes` widens from strings to
+`NativeSuccession`. Code that constructs it is unaffected; code that reads it
+has to handle both shapes. The canvas now lists a proposed scoped entry by the
+predecessor it names.
+
+### A row read from a workbook keeps its spreadsheet row number (#613)
+
+**fix:** `readWorkbook` now places each row by its `<row r="N">` number, so a
+row's index is the row number Excel shows, minus one. Excel leaves a wholly
+empty row out of the file, and the reader appended rows one after another, so
+every row below a blank gap was read too high up and a host reporting
+"spreadsheet row N" named the wrong one.
+
+A blank row now reads as an empty row (`[]`) where it used to be absent, and
+`WorkbookRead` is otherwise unchanged. A row whose number is missing, repeated,
+out of order or not a row number follows the previous row, and is never dropped.
+
+A sheet pads at most 100,000 blank rows in total, so that a small file cannot ask
+a host for a million of them. A row whose gap would pass that follows the
+previous row, and from there rows are no longer at their row number minus one.
+Every blank row a sheet pads is one frozen array: writing to it throws.
+
+Blank rows above the header now read as `[]` too, so a host that takes `rows[0]`
+as a header should skip blank rows to find it. `keySheet`, and with it the
+merge, now takes the first row with a non-empty cell as the header. That also
+fixes an import which dropped every edit, with exit 0, when a formatted empty
+row sat above the header.
+
+### The architecture-states guide names states the way the engine does (#605)
+
+`docs/ARCHITECTURE-STATES.md` showed states as `roadmap#target` in a
+projection's `query.states` and in `ask --compare`. Nothing accepts that
+form: a subject id has been flat and unique across the workspace since 1.0
+(ADR 0099), so the projection schema refuses it and the comparison answers
+that the state does not exist. A state is named by its id alone: `target`.
+
+The guide, the state examples in `docs/PROJECTIONS.md`,
+`docs/ADAPTER-MAPPINGS.md` and `docs/NATIVE-DOCUMENT.md`, and the state
+projection example in the skill's authoring reference now show the form that
+works. This repository's own `pnpm self:compare` script carried the old form
+too and failed with it; it runs again, and a test now holds it to states the
+model declares.
+
 ## 1.41.1
 
 ### `yarramate/adapter/visual-graph` loads again (1.41.0 regression)
