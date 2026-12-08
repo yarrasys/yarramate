@@ -12,22 +12,40 @@ slice. This is that slice.
 
 A mount that passes `panesKey` keeps its panes in the browser's storage under
 `yarramate-visual.panes.<key>`, as JSON `{ tree, stack, stackWidth }`. A mount
-without one keeps nothing.
+without one, or with `''` or a key that is not a string, keeps nothing.
 
-- **Read** once, when the editor opens, by the one function the shell's first
-  render and the handle's `panes()` both use, so the two cannot disagree.
-- **Written** at the moments `onPanesChange` is told, by the same watcher: once
-  per settled change, never at mount, never during a drag, and when a stack
-  hidden mid-drag releases the hold. The reviewer's own changes and the host's
-  `setPanes` are kept alike.
+**Storage keeps what the reviewer or the host set, key by key. The window's
+clamp changes what is drawn, never what is kept.**
+
+- **Read** when the editor opens, by the same function at both places that need
+  it: `mountEditor`, for the handle's `panes()` before the first render, and the
+  shell's first render. They read the key at two moments, so a write between
+  them (another tab, say) can make `panes()` before the first render briefly
+  answer something the shell does not draw.
+- **Written** at the moments `onPanesChange` is told, by the same watcher: never
+  at mount, never during a drag, and when a stack hidden mid-drag releases the
+  hold. Only the panes that changed are written, over what is kept at that
+  moment; if that changes nothing kept, nothing is written. The reviewer's own
+  changes and the host's `setPanes` are kept alike. The first write, with
+  nothing kept yet, keeps all three, from the panes the mount opened on.
+- **The window is not kept.** A window resize that clamps the width is drawn and
+  told to `onPanesChange`, and not kept: a width counts as set only when neither
+  the clamp of the width before nor the clamp of the kept width explains it. A
+  reviewer who drags on a narrow window to a width below the clamp keeps that
+  width; it is theirs. The width is kept rounded to a whole pixel, and the clamp
+  comparisons round both sides.
+- **Two tabs, or two mounts on one key,** each read the key when they open and
+  write only the panes they change, so neither undoes the other's choice. Neither
+  follows the other live: there is no `storage` listener, because moving a
+  reviewer's panes under them while they work is worse than a stale tab.
 - **Precedence**, key by key: the editor's defaults, then what is kept, then the
   host's `panes`. A host that says `panes: { stack: 'collapsed' }` gets that on
   every open, and the kept tree and width still apply.
 - **Read as host input.** What comes back goes through the validation
   `setPanes` applies: text that is not JSON, `null`, wrong types and keys that
   are not panes are dropped key by key, never thrown. A kept width is clamped to
-  the window it opens in, and the kept value is left alone until the panes next
-  change.
+  the window it opens in, for drawing; what is kept changes only when the
+  reviewer or the host changes that pane.
 - **Guarded** as the style preset is: no storage, a sandboxed frame that refuses
   it, a private window that throws on write or a full quota leave an editor that
   works and keeps nothing.
@@ -35,7 +53,8 @@ without one keeps nothing.
   not depend on whether they may change it.
 
 The session server's own page passes `session`, so the standalone editor keeps
-its panes as it keeps its style.
+its panes as it keeps its style. Storage is per origin, and that page is served
+from the session server's own, so no embedder's mount shares its key.
 
 ## Why a key and not a default
 

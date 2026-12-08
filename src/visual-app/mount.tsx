@@ -15,7 +15,7 @@ import {
   type LayoutWorker,
 } from './elk-layout.js'
 import {
-  openingWorkspaceState,
+  shellOpening,
   panesOf,
   RIGHT_SECTIONS,
   type EditorPanes,
@@ -139,10 +139,10 @@ export interface MountOptions extends LocalHostOptions {
    * Where this mount keeps its panes between visits (#619, ADR 0167). Absent:
    * it keeps nothing. With `'canvas-tab'` the editor reads
    * `yarramate-visual.panes.canvas-tab` from the browser's storage when it
-   * opens and writes it whenever the panes settle, at the moments
-   * `onPanesChange` is told. Opening, `panes` wins over what is kept, key by
-   * key. There is no default: two mounts on one page share panes only when
-   * the host gives them one key.
+   * opens and, at the moments `onPanesChange` is told, writes the panes the
+   * reviewer or the host changed; a window's clamp of the width is not kept.
+   * Opening, `panes` wins over what is kept, key by key. There is no default:
+   * two mounts on one page share panes only when the host gives them one key.
    */
   readonly panesKey?: string
   /**
@@ -421,12 +421,12 @@ const renderShell = (
   // in, built the way the shell builds it. Replaced by the last real panes at
   // unmount.
   let lastPanes = panesOf(
-    openingWorkspaceState(
+    shellOpening(
       typeof window === 'undefined' ? 0 : window.innerWidth,
       typeof window === 'undefined' ? 0 : window.innerHeight,
       panes.panes,
       panes.panesKey,
-    ),
+    ).state,
   )
   // No StrictMode: its double mount would open the host twice, and a host with
   // a socket behind it would open two.

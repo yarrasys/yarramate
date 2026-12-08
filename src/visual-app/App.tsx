@@ -67,9 +67,8 @@ import type { VisualAppRecord, VisualAppState } from "./state.js";
 import {
   conversationWidthBounds,
   createVisualWorkspaceState,
-  openingWorkspaceState,
+  shellOpening,
   shellPointerFor,
-  shellWatchers,
   type ShellListeners,
   stagedCountOf,
   type EditorPanes,
@@ -1530,24 +1529,25 @@ export const App = ({
   // which is where a host's configuration error belongs.
   const brand = useMemo(() => resolveBranding(branding), [branding]);
 
+  // The opening, once: the state the first render draws, with the kept and
+  // the host's panes applied (#619), and the watchers that keep them, both
+  // under the one key. Both dimensions: the column's width is clamped against
+  // one and the sections' heights against the other, and a stack seeded with
+  // no height clamps every splitter to its floor (#249). This module's own
+  // `createVisualWorkspaceState` is passed in, so the opening state stays the
+  // seam the render tests bend.
+  const [opening] = useState(() =>
+    shellOpening(
+      window.innerWidth,
+      window.innerHeight,
+      initialPanes,
+      panesKey,
+      createVisualWorkspaceState,
+    ),
+  );
   const [workspace, dispatchWorkspace] = useReducer(
     visualWorkspaceReducer,
-    // Both dimensions: the column's width is clamped against one and the
-    // sections' heights against the other, and a stack seeded with no height
-    // clamps every splitter to its floor (#249).
-    { width: window.innerWidth, height: window.innerHeight },
-    // The kept and the host's panes applied in the initializer, so the first
-    // render already draws them (#619), by the one function the handle's
-    // `panes()` uses. This module's own `createVisualWorkspaceState` is
-    // passed in, so the opening state stays the seam the render tests bend.
-    ({ width, height }) =>
-      openingWorkspaceState(
-        width,
-        height,
-        initialPanes,
-        panesKey,
-        createVisualWorkspaceState,
-      ),
+    opening.state,
   );
 
   const [layoutWaiting, setLayoutWaiting] = useState<string | null>(null);
@@ -1624,12 +1624,7 @@ export const App = ({
   const hostCallbacks = useRef<ShellListeners>({ onPanesChange, onStagedChange });
   hostCallbacks.current = { onPanesChange, onStagedChange };
   const [watchers] = useState(() =>
-    shellWatchers(
-      workspace,
-      stagedCount,
-      () => hostCallbacks.current,
-      panesKey,
-    ),
+    opening.watchers(stagedCount, () => hostCallbacks.current),
   );
   useLayoutEffect(() => {
     watchers.observe(workspace, stagedCount);

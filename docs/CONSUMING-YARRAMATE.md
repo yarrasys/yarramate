@@ -695,10 +695,22 @@ const viewer = mountEditor(dialogBody, {
 
 - With `panesKey: 'canvas-tab'` the editor reads
   `yarramate-visual.panes.canvas-tab` from `localStorage` when it opens, and
-  writes it whenever the panes settle: the moments `onPanesChange` is told, so
+  writes it when the panes settle: the moments `onPanesChange` is told, so
   never at mount and never during a drag. The reviewer's changes and your
   `setPanes` are kept alike.
-- **No key, nothing kept.** There is no default key, because a page can hold
+- What is kept is what the reviewer or you set, pane by pane. A window resize
+  that clamps the stack's width is drawn and told to `onPanesChange`, but not
+  kept: a reviewer who dragged to 600 on a wide screen still has 600 there after
+  a visit on a narrow one. A width they drag to on the narrow window is kept.
+  Widths are kept rounded to whole pixels.
+- Two tabs, or two mounts on one key, each read the key when they open and write
+  only the panes they change, so one tab hiding the tree and another setting a
+  width keep both. Neither follows the other live.
+- `panes()` before the first render and the first render read the key at two
+  moments, so a write between them can make the first briefly answer what is
+  not drawn.
+- **No key, nothing kept**, and `''` or a key that is not a string counts as no
+  key. There is no default key, because a page can hold
   two editors: one key for a tab and a dialog would open each the way the other
   was left. Give two mounts the same key only when they are one place for the
   reviewer.
@@ -706,12 +718,13 @@ const viewer = mountEditor(dialogBody, {
   `panes`. The viewer above opens canvas-only every time, and keeps the width the
   reviewer dragged its stack to when they opened it.
 - A kept value is read the way `setPanes` input is: junk is dropped key by key,
-  and a kept width is clamped to the window it opens in.
+  and a kept width is clamped to the window it opens in, for drawing only.
 - A browser with no storage, or one that refuses it, gives an editor that works
   and keeps nothing. A viewer keeps its panes too. Only the panes are kept, not
   section heights, folded branches or the bottom panel.
 - The session server's own page keeps its panes under
-  `yarramate-visual.panes.session`.
+  `yarramate-visual.panes.session`. Storage is per origin and that page is on
+  the session server's own, so no embedder shares it.
 
 `stagedCount()` is the number the Changes heading shows, read from state, so it
 answers with the session panel hidden. `onStagedChange(count)` is called when

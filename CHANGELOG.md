@@ -51,13 +51,17 @@ host, so a host that holds it to a shorter frame there keeps its own rule.
 
 **feat:** a mount that passes `panesKey` keeps its panes (tree, stack, stack
 width) in the browser under `yarramate-visual.panes.<key>`, and opens on them
-next time: on the next visit and on a remount. They are written when the panes
-settle, at the moments `onPanesChange` is told. Opening, a host's `panes` wins
-over what is kept, key by key. A mount without a key keeps nothing, so two
-editors on one page share panes only when given one key. What is kept is read
-like `setPanes` input (junk dropped, the width clamped to the window), and a
-browser that refuses storage gives an editor that keeps nothing. The session
-server's own page keeps its panes under `session`. ADR 0167.
+next time: on the next visit and on a remount. Only what the reviewer or the
+host set is kept, pane by pane, at the moments `onPanesChange` is told: a window
+resize that clamps the width is drawn but not kept, so a width dragged on a wide
+screen survives a visit on a narrow one. Two tabs on one key write only the
+panes each changes, so neither undoes the other. Widths are kept in whole
+pixels. Opening, a host's `panes` wins over what is kept, key by key. A mount
+without a key (or with `''`) keeps nothing, so two editors on one page share
+panes only when given one key. What is kept is read like `setPanes` input (junk
+dropped, the width clamped to the window for drawing), and a browser that
+refuses storage gives an editor that keeps nothing. The session server's own
+page keeps its panes under `session`, on its own origin. ADR 0167.
 
 ## 1.42.0
 

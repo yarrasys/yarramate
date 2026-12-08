@@ -852,17 +852,97 @@ export const readStoredPanes = (key: string | undefined): unknown => {
   }
 };
 
-/** Keeps a mount's panes under its key; a refusal keeps nothing, silently. */
-export const storePanes = (key: string | undefined, panes: EditorPanes) => {
+/** What is kept, validated as host input: only the panes it names (ADR 0167). */
+export const keptPanesOf = (raw: unknown): Partial<EditorPanes> => {
+  const action = panesAction(raw) as Partial<EditorPanes>;
+  return {
+    ...(action.tree === undefined ? {} : { tree: action.tree }),
+    ...(action.stack === undefined ? {} : { stack: action.stack }),
+    ...(action.stackWidth !== undefined && Number.isFinite(action.stackWidth)
+      ? { stackWidth: action.stackWidth }
+      : {}),
+  };
+};
+
+const samePartialPanes = (
+  left: Partial<EditorPanes>,
+  right: Partial<EditorPanes>,
+) =>
+  left.tree === right.tree &&
+  left.stack === right.stack &&
+  left.stackWidth === right.stackWidth;
+
+/**
+ * What is kept once the panes settle from `previous` to `next` (#619, ADR
+ * 0167), or `null` when that changes nothing kept. Storage keeps what the
+ * reviewer or the host set, key by key; the window's clamp changes what is
+ * drawn, never what is kept. So only the panes that changed are written over
+ * what is kept now - a second tab on the same key keeps its own choices - and a
+ * width the window's clamp explains is not a change: neither the clamp of the
+ * width before (the window narrowed) nor the clamp of the kept one (it was
+ * opened narrow). Widths are kept rounded and compared rounded on both sides.
+ * Nothing kept yet, the first write starts from the panes the mount opened on.
+ */
+export const keptAfter = (
+  kept: Partial<EditorPanes>,
+  opened: EditorPanes,
+  previous: EditorPanes,
+  next: EditorPanes,
+  viewportWidth: number,
+): Partial<EditorPanes> | null => {
+  const changed: { -readonly [K in keyof EditorPanes]?: EditorPanes[K] } = {};
+  if (next.tree !== previous.tree) changed.tree = next.tree;
+  if (next.stack !== previous.stack) changed.stack = next.stack;
+  const width = Math.round(next.stackWidth);
+  const clamped = (value: number) =>
+    Math.round(clampConversationWidth(value, viewportWidth));
+  const fromWindow =
+    clamped(previous.stackWidth) === width ||
+    (kept.stackWidth !== undefined && clamped(kept.stackWidth) === width);
+  if (width !== Math.round(previous.stackWidth) && !fromWindow) {
+    changed.stackWidth = width;
+  }
+  if (Object.keys(changed).length === 0) return null;
+  const nothingKept =
+    kept.tree === undefined &&
+    kept.stack === undefined &&
+    kept.stackWidth === undefined;
+  const base: Partial<EditorPanes> = nothingKept
+    ? { ...opened, stackWidth: Math.round(opened.stackWidth) }
+    : kept;
+  const after = { ...base, ...changed };
+  return samePartialPanes(after, kept) ? null : after;
+};
+
+/**
+ * Keeps what changed under a mount's key: reads what is kept now, through the
+ * same guarded read and validation as opening, and writes only if `keptAfter`
+ * says something changed. No key touches nothing; a refusal keeps nothing.
+ */
+const keepPanes = (
+  key: string | undefined,
+  opened: EditorPanes,
+  previous: EditorPanes,
+  next: EditorPanes,
+  viewportWidth: number,
+) => {
   const storageKey = panesStorageKey(key);
   if (storageKey === null) return;
+  const after = keptAfter(
+    keptPanesOf(readStoredPanes(key)),
+    opened,
+    previous,
+    next,
+    viewportWidth,
+  );
+  if (after === null) return;
   try {
     globalThis.localStorage?.setItem(
       storageKey,
       JSON.stringify({
-        tree: panes.tree,
-        stack: panes.stack,
-        stackWidth: panes.stackWidth,
+        tree: after.tree,
+        stack: after.stack,
+        stackWidth: after.stackWidth,
       }),
     );
   } catch {
@@ -986,9 +1066,14 @@ export const shellWatchers = (
   panesKey?: string,
 ) => {
   // Kept and told at the same moments (ADR 0167): once per settled change,
-  // nothing at mount, nothing while a drag holds.
-  const panesWatch = changeWatcher(panesOf(opening), samePanes, (panes) => {
-    storePanes(panesKey, panes);
+  // nothing at mount, nothing while a drag holds. Told what is drawn; kept
+  // only what the reviewer or the host changed.
+  const opened = panesOf(opening);
+  let told = opened;
+  let viewportWidth = opening.viewportWidth;
+  const panesWatch = changeWatcher(opened, samePanes, (panes) => {
+    keepPanes(panesKey, opened, told, panes, viewportWidth);
+    told = panes;
     listeners().onPanesChange?.(panes);
   });
   const stagedWatch = changeWatcher(openingStaged, Object.is, (count) =>
@@ -996,6 +1081,7 @@ export const shellWatchers = (
   );
   return {
     observe: (workspace: VisualWorkspaceState, stagedCount: number) => {
+      viewportWidth = workspace.viewportWidth;
       panesWatch.observe(panesOf(workspace));
       if (workspace.conversation.hidden) panesWatch.release();
       stagedWatch.observe(stagedCount);
@@ -1004,6 +1090,33 @@ export const shellWatchers = (
       if (on) panesWatch.hold();
       else panesWatch.release();
     },
+  };
+};
+
+/**
+ * A shell's opening, in one value (#619, ADR 0167): the state its first render
+ * draws and the watchers that keep and tell its panes, both under the one key
+ * given here, so the key cannot reach the one and miss the other. The handle's
+ * `panes()` before the first render reads `state` from the same function.
+ */
+export const shellOpening = (
+  viewportWidth: number,
+  viewportHeight: number,
+  panes?: Partial<EditorPanes> | null,
+  panesKey?: string,
+  create: typeof createVisualWorkspaceState = createVisualWorkspaceState,
+) => {
+  const state = openingWorkspaceState(
+    viewportWidth,
+    viewportHeight,
+    panes,
+    panesKey,
+    create,
+  );
+  return {
+    state,
+    watchers: (openingStaged: number, listeners: () => ShellListeners) =>
+      shellWatchers(state, openingStaged, listeners, panesKey),
   };
 };
 

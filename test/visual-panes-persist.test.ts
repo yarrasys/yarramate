@@ -8,6 +8,7 @@ import {
   panesOf,
   readStoredPanes,
   SESSION_PAGE_PANES_KEY,
+  shellOpening,
   shellWatchers,
   visualWorkspaceReducer,
   type EditorPanes,
@@ -25,6 +26,8 @@ import {
 const VIEWPORT = 1440
 const defaults = panesOf(createVisualWorkspaceState(VIEWPORT, 900))
 const bounds = conversationWidthBounds(VIEWPORT)
+/** The defaults as they are kept: the width rounded (the default is 403.2). */
+const rounded = { ...defaults, stackWidth: Math.round(defaults.stackWidth) }
 
 interface FakeStorage {
   readonly held: Map<string, string>
@@ -192,13 +195,14 @@ describe('a mount keeps its panes under its key as they settle (#619)', () => {
     expect(storage.writes).toEqual([])
     act({ type: 'rail.toggled' })
     expect(storage.writes).toHaveLength(1)
-    expect(kept('canvas-tab')).toEqual(panes())
+    // The first write: every pane, the width rounded.
+    expect(kept('canvas-tab')).toEqual({ ...panes(), stackWidth: Math.round(panes().stackWidth) })
     act({ type: 'panes.set', tree: 'collapsed' })
     act({ type: 'panes.set' })
     expect(storage.writes).toHaveLength(1)
     act({ type: 'conversation.toggled' })
     expect(storage.writes).toHaveLength(2)
-    expect(kept('canvas-tab')).toEqual({ ...defaults, tree: 'collapsed', stack: 'collapsed' })
+    expect(kept('canvas-tab')).toEqual({ ...rounded, tree: 'collapsed', stack: 'collapsed' })
   })
 
   it('writes nothing while a drag holds, and the width it lets go at once', () => {
@@ -220,10 +224,22 @@ describe('a mount keeps its panes under its key as they settle (#619)', () => {
     expect(kept('canvas-tab')).toMatchObject({ stack: 'collapsed', stackWidth: 420 })
   })
 
-  it('opens on what it wrote, as a remount does', () => {
+  it('opens on what it wrote, as a remount does, and writes nothing for having reopened', () => {
     const first = watched('canvas-tab')
     first.act({ type: 'panes.set', tree: 'collapsed', stackWidth: 410 })
     expect(opening(undefined, 'canvas-tab')).toEqual(first.panes())
+    // The default width, rounded when kept, reopens as the rounded value: not
+    // a change, so the reopened shell neither writes nor tells.
+    install(fakeStorage())
+    const tab = watched('canvas-tab')
+    tab.act({ type: 'rail.toggled' })
+    expect(storage.writes).toHaveLength(1)
+    const reopened = watched('canvas-tab')
+    expect(reopened.panes().stackWidth).toBe(Math.round(defaults.stackWidth))
+    reopened.act({ type: 'panes.set' })
+    reopened.act({ type: 'viewport.resized', viewportWidth: VIEWPORT, viewportHeight: 900 })
+    expect(storage.writes).toHaveLength(1)
+    expect(reopened.told).toEqual([])
   })
 
   it('touches no storage at all without a key', () => {
@@ -242,10 +258,10 @@ describe('a mount keeps its panes under its key as they settle (#619)', () => {
     const dialog = watched('publish-dialog')
     tab.act({ type: 'rail.toggled' })
     dialog.act({ type: 'conversation.toggled' })
-    expect(kept('canvas-tab')).toEqual({ ...defaults, tree: 'collapsed' })
-    expect(kept('publish-dialog')).toEqual({ ...defaults, stack: 'collapsed' })
-    expect(opening(undefined, 'canvas-tab')).toEqual({ ...defaults, tree: 'collapsed' })
-    expect(opening(undefined, 'publish-dialog')).toEqual({ ...defaults, stack: 'collapsed' })
+    expect(kept('canvas-tab')).toEqual({ ...rounded, tree: 'collapsed' })
+    expect(kept('publish-dialog')).toEqual({ ...rounded, stack: 'collapsed' })
+    expect(opening(undefined, 'canvas-tab')).toEqual({ ...rounded, tree: 'collapsed' })
+    expect(opening(undefined, 'publish-dialog')).toEqual({ ...rounded, stack: 'collapsed' })
   })
 
   it('still tells the host and holds the panes when storage refuses the write', () => {
@@ -268,5 +284,118 @@ describe("the session server's own page (#619)", () => {
     )
     expect(entry).toMatch(/<App\s[^>]*panesKey=\{SESSION_PAGE_PANES_KEY\}/)
     expect(PANES_STORAGE_PREFIX + SESSION_PAGE_PANES_KEY).toBe('yarramate-visual.panes.session')
+  })
+})
+
+/**
+ * The rule (ADR 0167): storage keeps what the reviewer or the host set, key by
+ * key. The window's clamp changes what is drawn, never what is kept.
+ */
+describe('what is kept is what was set, not what the window clamped (#619)', () => {
+  const kept = (key = 'canvas-tab') => {
+    const raw = storage.held.get(PANES_STORAGE_PREFIX + key)
+    return raw === undefined ? undefined : (JSON.parse(raw) as unknown)
+  }
+  const resize = (viewportWidth: number): VisualWorkspaceAction => ({
+    type: 'viewport.resized',
+    viewportWidth,
+    viewportHeight: 900,
+  })
+  const narrowMax = Math.round(conversationWidthBounds(760).max)
+
+  it('keeps a wide width through a narrow window, a change made there, and the way back', () => {
+    keep('canvas-tab', { tree: 'open', stack: 'open', stackWidth: 600 })
+    const { act, told, panes } = watched('canvas-tab')
+    act(resize(760))
+    // Drawn and told at the clamp, not kept.
+    expect(panes().stackWidth).toBeCloseTo(conversationWidthBounds(760).max)
+    expect(told).toHaveLength(1)
+    expect(storage.writes).toEqual([])
+    expect(kept()).toEqual({ tree: 'open', stack: 'open', stackWidth: 600 })
+    act({ type: 'rail.toggled' })
+    expect(kept()).toEqual({ tree: 'collapsed', stack: 'open', stackWidth: 600 })
+    act(resize(1440))
+    expect(opening(undefined, 'canvas-tab')).toEqual({ tree: 'collapsed', stack: 'open', stackWidth: 600 })
+  })
+
+  it('keeps a width the reviewer drags to on a narrow window', () => {
+    keep('canvas-tab', { tree: 'open', stack: 'open', stackWidth: 600 })
+    const narrow = openingWorkspaceState(760, 900, undefined, 'canvas-tab')
+    expect(panesOf(narrow).stackWidth).toBeCloseTo(conversationWidthBounds(760).max)
+    const { act, drag } = watched('canvas-tab', narrow)
+    drag(true)
+    act({ type: 'conversation.resized', width: 330 })
+    drag(false)
+    expect(kept()).toMatchObject({ stackWidth: 330 })
+  })
+
+  it('keeps a width dragged to exactly the narrow window’s bound, and not a clamp that lands there', () => {
+    keep('canvas-tab', { tree: 'open', stack: 'open', stackWidth: 330 })
+    const narrow = openingWorkspaceState(760, 900, undefined, 'canvas-tab')
+    const { act } = watched('canvas-tab', narrow)
+    act({ type: 'conversation.resized', width: 5000 })
+    expect(kept()).toMatchObject({ stackWidth: narrowMax })
+    // Now kept at the bound; a wide window and back draws the same and keeps it.
+    act(resize(1440))
+    act(resize(760))
+    expect(storage.writes).toHaveLength(1)
+  })
+
+  it('writes nothing for a clamp when nothing is kept yet, and the opened width on the first real change', () => {
+    const { act } = watched('canvas-tab')
+    act(resize(760))
+    expect(storage.writes).toEqual([])
+    act({ type: 'conversation.toggled' })
+    expect(kept()).toEqual({ ...rounded, stack: 'collapsed' })
+  })
+
+  it('reads a fractional clamp as the window, comparing rounded with rounded', () => {
+    // The bound at 1001 is 450.45, drawn as is and kept as 450: the window's.
+    keep('canvas-tab', { tree: 'open', stack: 'open', stackWidth: 600 })
+    const { act, panes } = watched('canvas-tab')
+    act(resize(1001))
+    expect(panes().stackWidth).toBeCloseTo(450.45)
+    expect(storage.writes).toEqual([])
+    expect(kept()).toMatchObject({ stackWidth: 600 })
+  })
+
+  it('writes all three keys the first time, nothing kept', () => {
+    const { act } = watched('canvas-tab')
+    act({ type: 'rail.toggled' })
+    expect(Object.keys(kept() as object).sort()).toEqual(['stack', 'stackWidth', 'tree'])
+  })
+
+  it('lets two shells on one key keep each one’s own change', () => {
+    const first = watched('canvas-tab')
+    const second = watched('canvas-tab')
+    first.act({ type: 'rail.toggled' })
+    second.act({ type: 'panes.set', stackWidth: 500 })
+    expect(kept()).toEqual({ tree: 'collapsed', stack: 'open', stackWidth: 500 })
+    second.act({ type: 'conversation.toggled' })
+    first.act({ type: 'panes.set', stackWidth: 450 })
+    expect(kept()).toEqual({ tree: 'collapsed', stack: 'collapsed', stackWidth: 450 })
+  })
+
+  it('keeps the width rounded, and compares rounded with rounded', () => {
+    const { act } = watched('canvas-tab')
+    act({ type: 'panes.set', stackWidth: 412.6 })
+    expect(kept()).toMatchObject({ stackWidth: 413 })
+    // 412.6 kept as 413 is the same width: a clamp check against it must not
+    // read the drawn 412.6 as a change of its own.
+    act({ type: 'rail.toggled' })
+    expect(storage.writes).toHaveLength(2)
+    expect(kept()).toMatchObject({ tree: 'collapsed', stackWidth: 413 })
+  })
+})
+
+describe('one opening for the state and the watchers (#619)', () => {
+  it('gives the watchers the key it opened with', () => {
+    keep('canvas-tab', { tree: 'collapsed' })
+    const opened = shellOpening(VIEWPORT, 900, undefined, 'canvas-tab')
+    expect(panesOf(opened.state).tree).toBe('collapsed')
+    const watchers = opened.watchers(0, () => ({}))
+    watchers.observe(visualWorkspaceReducer(opened.state, { type: 'conversation.toggled' }), 0)
+    expect(storage.writes).toHaveLength(1)
+    expect(storage.writes[0]?.[0]).toBe(`${PANES_STORAGE_PREFIX}canvas-tab`)
   })
 })
