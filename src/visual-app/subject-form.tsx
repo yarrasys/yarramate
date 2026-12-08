@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { successionSubject } from '../graph-claims.js'
 import { kindLabelOf, kindOptionText } from '../kind-label.js'
 import { relationshipKindOffer } from './relationship-kind-options.js'
 import type { CanvasEdge, CanvasNode } from '../graph-projection.js'
@@ -10,7 +11,7 @@ import type {
   RelationshipFields,
   YarramateOperation,
 } from '../operations.js'
-import type { ConceptFields } from '../operations.js'
+import type { ConceptFields, NativeSuccession } from '../operations.js'
 
 /**
  * The editable twin of the read-only inspector: every field `apply-command.ts`
@@ -295,7 +296,13 @@ const applyConceptOperation = (
   for (const field of CONCEPT_LIST_FIELDS) {
     const additions = payload[field] as readonly unknown[] | undefined
     if (additions !== undefined && additions.length > 0) {
-      draft[field] = [...(draft[field] as readonly unknown[]), ...additions]
+      // A node lists predecessors by id, and a proposed operation may write
+      // one scoped (ADR 0109).
+      const written =
+        field === 'supersedes'
+          ? (additions as readonly NativeSuccession[]).map(successionSubject)
+          : additions
+      draft[field] = [...(draft[field] as readonly unknown[]), ...written]
     }
   }
   for (const field of op.remove ?? []) {

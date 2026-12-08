@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Operations can write a scoped succession (#606)
+
+**fix:** `add-concept` and `update-concept` now take `supersedes` entries in
+both shapes the document format takes, a subject id or
+`{ subject, inRespectOf }` (ADR 0109). The operations schema typed them as
+strings, so the scoped form was refused with `YM201 must be string`, and a
+client that writes only through operations could not answer
+`succession-unscoped`.
+
+`update-concept` still appends. To record the respect on a bare entry already
+written, send two updates in one batch: the first with
+`remove: ["supersedes"]`, the second with the whole list again. One update
+that both removes and sets the field is refused (`YM912`).
+
+The type of `ConceptFields.supersedes` widens from strings to
+`NativeSuccession`. Code that constructs it is unaffected; code that reads it
+has to handle both shapes. The canvas now lists a proposed scoped entry by the
+predecessor it names.
+
 ### A row read from a workbook keeps its spreadsheet row number (#613)
 
 **fix:** `readWorkbook` now places each row by its `<row r="N">` number, so a

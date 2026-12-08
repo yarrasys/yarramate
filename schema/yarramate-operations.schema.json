@@ -26,6 +26,29 @@
       "type": "string",
       "pattern": "\\S"
     },
+    "succession": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/nonEmptyText"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "subject",
+            "inRespectOf"
+          ],
+          "properties": {
+            "subject": {
+              "$ref": "#/$defs/nonEmptyText"
+            },
+            "inRespectOf": {
+              "$ref": "#/$defs/nonEmptyText"
+            }
+          }
+        }
+      ]
+    },
     "identifiedReference": {
       "type": "object",
       "additionalProperties": false,
@@ -149,10 +172,10 @@
           }
         },
         "supersedes": {
-          "description": "Subjects whose responsibility this one took over, recording a rename, split, or merge (ADR 0080).",
+          "description": "Subjects whose responsibility this one took over, recording a rename, split, or merge (ADR 0080). An entry is a subject id, or { subject, inRespectOf } where the succession is partial (ADR 0109).",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/nonEmptyText"
+            "$ref": "#/$defs/succession"
           }
         },
         "constraints": {
