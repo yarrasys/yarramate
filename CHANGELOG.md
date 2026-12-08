@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.43.0
 
 ### Sizes inside the editor follow its shell, not the window (#627, #618)
 
@@ -76,16 +76,15 @@ shorter than the window (a tab, a dialog) ran the viewport's height and spilled
 past its host's bottom, over whatever came next. The shell is now held to its
 host's height whenever the host has a definite one. A host without one, such as
 a full-page mount or the session server's own page, still gets the viewport's
-height, so those look as they did. Below 900px wide the stacked layout keeps the
-viewport's height as before.
+height, so those look as they did. Below 900px wide the editor is held to its host
+too, by the #627 change above.
 
 For hosts: give the element you mount into a definite height and the editor is
 as tall as its content box, up to the viewport. A flex item needs
 `min-height: 0` and a grid row `minmax(0, 1fr)`, or the cell grows to the
 viewport. CONSUMING-YARRAMATE.md lists what counts. A host that overrides
-`.visual-shell`'s height to `100%` can drop the override from 900px up. Below
-900px (the window's width) the editor takes the viewport's height whatever the
-host, so a host that holds it to a shorter frame there keeps its own rule.
+`.visual-shell`'s height to `100%` can drop the override at every width: with
+the #627 change above the editor is held to its host below 900px as well.
 
 ### The editor keeps its panes where the host names a key (#619)
 
