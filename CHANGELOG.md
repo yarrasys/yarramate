@@ -12,9 +12,13 @@ a full-page mount or the session server's own page, still gets the viewport's
 height, so those look as they did. Below 900px wide the stacked layout keeps the
 viewport's height as before.
 
-For hosts: give the element you mount into a height and the editor is that tall,
-up to the viewport. A host that overrides `.visual-shell`'s height to `100%` to
-work around this can drop the override; it keeps working until then.
+For hosts: give the element you mount into a definite height and the editor is
+as tall as its content box, up to the viewport. A flex item needs
+`min-height: 0` and a grid row `minmax(0, 1fr)`, or the cell grows to the
+viewport. CONSUMING-YARRAMATE.md lists what counts. A host that overrides
+`.visual-shell`'s height to `100%` can drop the override from 900px up. Below
+900px (the window's width) the editor takes the viewport's height whatever the
+host, so a host that holds it to a shorter frame there keeps its own rule.
 
 ## 1.42.0
 

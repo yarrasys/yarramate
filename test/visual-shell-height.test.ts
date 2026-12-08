@@ -2,9 +2,11 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 /**
- * #618: the shell fills its host. jsdom does not lay out, so no height can be
- * asserted here; this pins the rules that decide it, read off the stylesheet.
- * The browser pass is what shows the rules do what they say.
+ * #618: the shell fills its host. There is no layout engine here, so these
+ * tests pin the declarations' text, read off the stylesheet; the browser pass
+ * is the proof of behaviour. Every rule for `.visual-shell` in a scope is read,
+ * not only the first, so a later rule or a second declaration that undoes the
+ * cap is caught.
  */
 const styles = readFileSync(
   new URL('../src/visual-app/styles.css', import.meta.url),
@@ -12,38 +14,68 @@ const styles = readFileSync(
 )
 const withoutComments = styles.replace(/\/\*[\s\S]*?\*\//g, '')
 
-/** Declarations of a rule at the top level or in the given media block. */
-const declarations = (selector: string, media?: string): string => {
-  let scope = withoutComments
-  if (media !== undefined) {
-    const at = scope.indexOf(`@media ${media} {`)
-    expect(at, `no ${media} block`).toBeGreaterThan(-1)
-    scope = scope.slice(at)
-  } else {
-    // Top level only: stop at the first media block.
-    scope = scope.slice(0, scope.indexOf('@media'))
+/** The text between the brace at `open` and the brace that closes it. */
+const blockAt = (text: string, open: number): string => {
+  let depth = 0
+  for (let index = open; index < text.length; index += 1) {
+    if (text[index] === '{') depth += 1
+    else if (text[index] === '}') {
+      depth -= 1
+      if (depth === 0) return text.slice(open + 1, index)
+    }
   }
-  const at = scope.search(new RegExp(`(^|\\n)\\s*${selector.replace('.', '\\.')} \\{`))
-  expect(at, `${selector} has no rule there`).toBeGreaterThan(-1)
-  const open = scope.indexOf('{', at)
-  return scope.slice(open + 1, scope.indexOf('}', open))
+  throw new Error('unbalanced braces in styles.css')
 }
 
-describe('the shell takes the height its host gives it (#618)', () => {
-  it('is capped at its host, not pinned to the viewport unconditionally', () => {
-    const shell = declarations('.visual-shell')
-    expect(shell).toMatch(/max-height:\s*100%;/)
+/** The top level of the sheet: every at-rule block cut out. */
+const topLevel = (): string => {
+  let text = withoutComments
+  for (let at = text.indexOf('@'); at > -1; at = text.indexOf('@')) {
+    const open = text.indexOf('{', at)
+    const body = blockAt(text, open)
+    text = text.slice(0, at) + text.slice(open + body.length + 2)
+  }
+  return text
+}
+
+/** The body of the one `@media <query>` block, bounded by its closing brace. */
+const mediaBlock = (query: string): string => {
+  const at = withoutComments.indexOf(`@media ${query} {`)
+  expect(at, `no @media ${query} block`).toBeGreaterThan(-1)
+  expect(
+    withoutComments.indexOf(`@media ${query} {`, at + 1),
+    `more than one @media ${query} block`,
+  ).toBe(-1)
+  return blockAt(withoutComments, withoutComments.indexOf('{', at))
+}
+
+/** Every declaration of `property` in rules whose selector is exactly `.visual-shell`. */
+const shellDeclarations = (scope: string, property: string): string[] => {
+  const values: string[] = []
+  const rule = /(?:^|[}\s;])\.visual-shell\s*\{([^{}]*)\}/g
+  for (const match of scope.matchAll(rule)) {
+    for (const declaration of match[1]!.split(';')) {
+      const [name, ...value] = declaration.split(':')
+      if (name?.trim() === property) values.push(value.join(':').trim())
+    }
+  }
+  return values
+}
+
+describe('the shell height declarations (#618)', () => {
+  it('declares max-height: 100% exactly once at the top level, across every .visual-shell rule', () => {
+    expect(shellDeclarations(topLevel(), 'max-height')).toEqual(['100%'])
   })
 
-  it('still asks for the viewport where a host has no height to give', () => {
+  it('declares height: 100dvh exactly once at the top level', () => {
     // A percentage max-height against an indefinite height is `none`, so this
     // is what a full-page mount and the session page get.
-    expect(declarations('.visual-shell')).toMatch(/(^|\s)height:\s*100dvh;/)
+    expect(shellDeclarations(topLevel(), 'height')).toEqual(['100dvh'])
   })
 
-  it('lifts the cap in the narrow layout, whose rows are sized to the viewport', () => {
-    expect(declarations('.visual-shell', '(max-width: 899px)')).toMatch(
-      /max-height:\s*none;/,
-    )
+  it('declares max-height: none exactly once inside the 899px block itself', () => {
+    expect(
+      shellDeclarations(mediaBlock('(max-width: 899px)'), 'max-height'),
+    ).toEqual(['none'])
   })
 })

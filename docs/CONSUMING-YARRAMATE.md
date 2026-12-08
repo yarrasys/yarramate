@@ -394,11 +394,30 @@ const editor = mountEditor(document.querySelector('#editor')!, {
 editor.unmount()
 ```
 
-The editor fills its host: give the element a height (a sized grid or flex
-cell, an absolutely placed frame, a dialog body with a height) and the editor is
-exactly that tall, up to the viewport's height. A host with no definite height
-gets the viewport's, which is what a full-page mount wants. Below 900px wide the
-editor stacks its panes and always takes the viewport's height (#618).
+The editor fills its host: give the element a definite height and the editor is
+as tall as the host's content box (its height less padding and border), up to
+the viewport's height. A host with no definite height gets the viewport's, which
+is what a full-page mount wants (#618).
+
+What counts as a definite height:
+
+- A fixed or viewport height (`height: 480px`, `height: 70dvh`), an absolutely
+  placed frame with `top` and `bottom` set, or a dialog body with a height.
+- A flex item that takes the remaining space, `flex: 1` **with `min-height: 0`**.
+- A grid row that takes the remaining space, **`minmax(0, 1fr)`** rather than
+  `1fr`.
+
+What does not:
+
+- A flex item with `flex: 1` alone, or a grid row of plain `1fr`. Their minimum
+  defaults to their content's, and the editor's content asks for the viewport's
+  height. The cell grows to the viewport before the cap can apply.
+- `min-height` alone, and `height: 100%` under a parent whose own height is
+  `auto`.
+
+Below 900px the editor stacks its panes and takes the viewport's height whatever
+the host. The 900px is the window's width, not the host's: a narrow host in a
+wide window gets the wide layout.
 
 A page whose engine runs on a server mounts over the socket host instead
 (ADR 0156): `createSocketHost({ session: 'session', socket: 'socket' })`
