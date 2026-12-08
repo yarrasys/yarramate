@@ -72,6 +72,13 @@ export interface LocalHostOptions {
   /** What the editor calls this model. Cosmetic; nothing is derived from it. */
   readonly title?: string
   readonly description?: string
+  /**
+   * The document a new subject opens on when the selected subject's document
+   * cannot hold the chosen kind (#611). One of `workspace.documents`, spelled
+   * as they are; any other value is never offered, so it is inert rather than
+   * refused. Absent, the form takes the first document that can hold the kind.
+   */
+  readonly defaultDocument?: string
   /** Told after every landed commit, so a host can persist what it was given. */
   readonly onCommit?: (documents: readonly string[]) => void
   /**
@@ -288,6 +295,9 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       authority: 'canonical',
       initialView: views[0]?.id ?? '',
       documents: workspace.documents,
+      ...(options.defaultDocument === undefined
+        ? {}
+        : { defaultDocument: options.defaultDocument }),
       layouts: model.layouts,
       // The fold state and the routes, carried across the recompile like the
       // positions are (#503); a commit is not a reason to forget them.

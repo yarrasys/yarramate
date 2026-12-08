@@ -457,6 +457,13 @@ export interface ResolvedProfileContext {
    */
   readonly conceptKindNames?: ReadonlyMap<string, string>
   /**
+   * Model document path -> the identities of the concept kinds its profile
+   * holds, declared or inherited: the set `YM401` tests each of that
+   * document's concepts against (#611). Optional for the reason `patterns` is;
+   * absent, a host does not know where a kind can be authored.
+   */
+  readonly documentConceptKinds?: ReadonlyMap<string, ReadonlySet<string>>
+  /**
    * The core relationship kinds the ArchiMate table permits between two
    * concept kind identities, resolved through lineage; undefined when either
    * identity is unknown. An extension relationship kind's own narrowing is
@@ -1873,6 +1880,7 @@ function compileWorkspaceResolved(
   // subject it declares, burying the one fault worth acting on under a
   // diagnostic per concept. It is walked for nothing else here.
   const documentIdsSeen = new Set<string>()
+  const documentConceptKinds = new Map<string, ReadonlySet<string>>()
   for (const { input, value, location } of documents) {
     const selectedProfile = profiles.get(value.profile)
     if (selectedProfile === undefined) {
@@ -1888,6 +1896,12 @@ function compileWorkspaceResolved(
       })
       continue
     }
+    documentConceptKinds.set(
+      input.path,
+      new Set(
+        [...selectedProfile.conceptKinds.values()].map(({ identity }) => identity),
+      ),
+    )
 
     const declarations = [
       ...(value.states ?? []).map((state, index) => ({
@@ -3765,6 +3779,11 @@ function compileWorkspaceResolved(
       // DECLARED them, because that is the order a form should ask for them.
       conceptKindNames: immutableMap(
         [...conceptKindNames].sort(([left], [right]) =>
+          left.localeCompare(right),
+        ),
+      ),
+      documentConceptKinds: immutableMap(
+        [...documentConceptKinds].sort(([left], [right]) =>
           left.localeCompare(right),
         ),
       ),

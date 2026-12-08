@@ -451,6 +451,42 @@ Resolving that family needs the lineage map, which the frame does not carry, so
 a host building a picker should use `admits` rather than the slot's declared
 kind: the declared kind alone refuses subjects the compiler accepts.
 
+### Which document a new subject can go in (#611)
+
+A workspace's documents can sit on different profiles, and a kind one profile
+declares is `YM401 Unknown concept kind` in a document on another. The "Add a
+subject" and pattern forms therefore offer only the documents that can hold the
+chosen kind, and they read that from two optional fields on the frame a host
+supplies:
+
+- `VisualKindOption.authorIn` on each entry of `vocabulary.conceptKinds`: the
+  documents that can author that kind, spelled exactly as
+  `VisualRenderedModel.documents` spells them. A document counts when its profile
+  declares the kind or extends the profile that does.
+- `VisualRenderedModel.defaultDocument`: the document a form opens on when the
+  selected subject's document cannot hold the kind. A host mounting with
+  `mountEditor` (or `createLocalHost`) sets it as an option beside `store` and
+  `workspace`: `mountEditor(element, { store, workspace, defaultDocument:
+  'architecture/main.yaml' })`, spelled as `workspace.documents` spells it. A
+  value that is not a listed document, or cannot hold the kind, is never
+  offered. The session server (`yarramate-visual`) has no such option, and
+  there document order decides: the first listed document that can hold the
+  kind.
+
+Both are optional, and the two ends of `authorIn` mean different things.
+**Absent** is a host that did not say, and the forms offer every document, as
+they did before. **Present and empty** is an answer: no document can author the
+kind, the form says so, and it cannot stage. A host that constructs these types
+by hand is unaffected until it adds the fields.
+
+`createLocalHost` and the session server fill `authorIn` for you. A host that
+builds its own frame can read the same answer from the compile:
+`ResolvedProfileContext.documentConceptKinds` maps each model document path to
+the concept kind identities its profile holds, the set `YM401` tests against.
+A document whose profile does not resolve has no entry, and fails the compile.
+A document the host lists but gave the compile no source for is unknown rather
+than unable: `authorIn` offers it for every kind, and filters the others.
+
 ### The questions are yours
 
 The questions section evaluates the shipped `core-enrichment` catalogue by

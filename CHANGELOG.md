@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### "Add a subject" offers only the documents that can hold the kind (#611)
+
+**fix:** when a workspace's documents sit on different profiles, the "Add a
+subject" form and the pattern form offered every document for every kind, and
+opened on the selected subject's document. A kind only the second profile
+declares, added to the first document, was refused on commit with
+`YM401 Unknown concept kind`.
+
+Both forms now list only the documents whose profile declares the chosen kind or
+extends the profile that does. A kind only one document can hold selects that
+document. Otherwise the form opens on the selected subject's document, then the
+host's default, then the first that can. Changing the kind moves the document
+only when the one showing cannot hold the new kind, so a document picked by hand
+is kept. A kind no document can hold says so and cannot be staged.
+
+For hosts: `VisualKindOption` gains optional `authorIn`, and
+`VisualRenderedModel` gains optional `defaultDocument`. Absent `authorIn` means
+the host did not say and every document is offered, as before; present and empty
+means no document can hold the kind. A document the host lists but gave the
+compile no source for is offered for every kind. `createLocalHost` and
+`mountEditor` take an optional `defaultDocument` that lands on the frame, for a
+host that wants a form to open on a particular document. `ResolvedProfileContext`
+gains the optional `documentConceptKinds` the local host and session server read
+`authorIn` from. The
+forms' `defaultDocument` prop is now optional, and the instance form takes the
+concept `kinds`; a host mounting either panel itself passes them.
+
 ### Operations can write a scoped succession (#606)
 
 **fix:** `add-concept` and `update-concept` now take `supersedes` entries in
