@@ -268,7 +268,7 @@ Where the successor took over only part of the work, write the entry as
 add the respect to a bare entry already recorded, send two updates in one
 batch: the first retracts the list with `remove: ["supersedes"]`, the second
 writes it again. One update cannot do both (`YM912`), and an update that only
-adds appends, which would leave the predecessor named twice.
+adds appends, which would name the predecessor twice and is refused (`YM316`).
 
 Briefs read the claims in both directions, so the replacement reads
 "Succeeds ..." and the original reads "Superseded by ...", which is how a

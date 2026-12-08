@@ -9,8 +9,7 @@ import { loadWorkspaceManifest } from '../src/workspace.js'
 /**
  * YM316 at apply's compile gate. `update-concept` APPENDS to `supersedes`, so
  * an agent appending a predecessor the list already names produced the
- * duplicate this refuses (#606). On this base an operation can append only the
- * bare form; appending the scoped object form arrives with #616.
+ * duplicate this refuses (#606), whichever form the appended entry takes.
  */
 const MANIFEST = 'workspace.yaml'
 const DOCUMENT = 'architecture/main.yaml'
@@ -87,6 +86,16 @@ describe('apply refuses appending a predecessor already named (YM316)', () => {
 
   it('refuses a bare entry for a predecessor named scoped, and writes nothing', () => {
     const landed = apply(appending('es-indexer'))
+    expect(landed.ok).toBe(false)
+    if (landed.ok) return
+    expect(JSON.stringify(landed)).toContain('YM316')
+    expect(onDisk()).toBe(original)
+  })
+
+  it('refuses a scoped entry for a predecessor already named, and writes nothing', () => {
+    const landed = apply(
+      appending('{ subject: es-indexer, inRespectOf: commit search }'),
+    )
     expect(landed.ok).toBe(false)
     if (landed.ok) return
     expect(JSON.stringify(landed)).toContain('YM316')

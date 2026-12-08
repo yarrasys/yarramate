@@ -523,7 +523,8 @@ delete optional fields it previously asserted.
 
 A `supersedes` entry takes either document form through operations, a subject
 id or `{ subject, inRespectOf }`. Because lists append, writing the scoped
-entry beside a bare one for the same predecessor leaves both. To record the
+entry beside a bare one for the same predecessor would name it twice, and is
+refused with `YM316`, leaving the file unchanged. To record the
 respect on a succession already written, send two updates in one batch: first
 `remove: ["supersedes"]`, then the whole list again, with every other
 predecessor it held.
