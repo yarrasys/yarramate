@@ -2343,18 +2343,32 @@ a.brand:focus-visible {
     max-height: calc(var(--shell-height, 100dvh) * 0.24);
   }
 
-  /* A height, not a ceiling (#627): with only a ceiling the stack shrank to
-     what its sections asked for, so the questions, which ask for nothing
-     (basis 0), got no more than their floor, and shutting a section shrank
-     the stack instead of giving the questions its room. */
+  /* A ceiling, so the stack is as tall as its sections ask and a stack of
+     shut sections gives the canvas the rest (#627). */
   .section-stack {
-    height: calc(var(--shell-height, 100dvh) * 0.55);
+    max-height: calc(var(--shell-height, 100dvh) * 0.55);
     /* A narrow stack that cannot hold every floor scrolls anyway, so the
        questions keep one row (76px, a question at a phone's width) rather
        than their heading alone: reachable, at the cost of scrolling. */
     --questions-least: calc(var(--section-head) + 76px);
     border-top: 1px solid var(--rule);
     border-left: 0;
+  }
+
+  /* Here the questions ask for their content, not for nothing (basis 0 in
+     the wide column, which has a height to share out): under a ceiling a
+     section that asks for nothing gets nothing beyond its floor. They still
+     shrink to their floor when the stack is full (#627). */
+  .stack-section-questions {
+    flex: 0 1 auto;
+    max-height: none;
+  }
+
+  /* A shut section is its heading and asks for nothing more: under a
+     ceiling there is no slack to share out, and a shut section that took
+     some was a blank band where the canvas could have been. */
+  .stack-section:has(> .section-body[hidden]) {
+    flex: 0 0 auto;
   }
 
   /* The stack lies across the foot here, so its reopen strip does too. */

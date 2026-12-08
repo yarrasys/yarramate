@@ -428,8 +428,11 @@ Below 900px the editor stacks its panes: the tree across the top, the canvas,
 the stack across the foot, all within the host's height. The 900px is still the
 window's width, not the host's: a narrow host in a wide window gets the wide
 layout. With both panes open the tree takes up to 17% of the editor's height
-and the stack 55%, so the map keeps about a quarter. Both scroll inside their
-rows, and shutting a section in the stack gives the open questions its room. A
+and the stack up to 55%, so the canvas keeps 171px of a 900px page; with the
+bottom panel open the narrow canvas is 0px, the panel taking its place. Both
+panes scroll inside their rows. Shutting a section in the stack gives the open
+questions its room, and shutting every section leaves a stack of headings and
+gives the canvas the rest. A
 host under 900px wide and shorter than the window keeps a scrolling stack, the
 chat's input a scroll away, until the narrow layout is redesigned (#537);
 collapse a pane there for more room.

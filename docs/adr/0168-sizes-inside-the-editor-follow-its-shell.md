@@ -27,9 +27,17 @@ clamp against the shell's measured box. The shell is measured, not contained.**
   writes its measured height onto the shell element as `--shell-height`, in
   the observer's callback, so it lands before the frame paints rather than a
   render later, and dispatches the same box to the state. The first render
-  writes it from the opening box, so the first paint is right too. The
-  shell's own height is explicit (`100dvh`, capped at `100%` of the host) and
-  reads none of the lengths below, so nothing feeds back.
+  writes it from the opening box, and the first paint is right too: the
+  observer is registered in a layout effect, which also writes the shell's
+  own `clientHeight` once, before anything paints. The opening box is the
+  host's, and a host that sizes to its content (a "Loading" line the mount
+  replaces, a `min-height`) measures shorter than the shell it then holds;
+  the shell's own box is right from its first layout, because its height is
+  explicit. Sampled after every painted frame in Chromium and WebKit, such a
+  host shows no stale frame (it showed one or two with the observer in a
+  plain effect, and one with either half of the fix alone). The shell's own
+  height (`100dvh`, capped at `100%` of the host) reads none of the lengths
+  below, so nothing feeds back.
 - **The shares:** `calc(var(--shell-height, 100dvh) * share)`: open bottom
   panel 0.42, query document 0.22, and in the narrow layout tree 0.17, open
   panel 0.24, stack 0.55. The fallback is the viewport, which is what these
@@ -56,16 +64,24 @@ clamp against the shell's measured box. The shell is measured, not contained.**
   definite height, before the first render) falls back to the window in that
   dimension, which is what the shell's `100dvh` will draw; a host taller than
   the window is held to the window's height.
-- **The narrow shares** (#537): tree 17% (was 34), stack 55% (was up to 56, and
-  now a height rather than a ceiling), open bottom panel 24% (was 30). With the
-  old shares inside a shell, both panes open left the map 56px on a 900px page
-  and 2px in a 500px host. At 760x900 the map now has 204px, the tree four
-  full rows, the questions 77px of body, and the composer is in view.
-- **The narrow stack is a height, not a ceiling.** With only a ceiling it
-  shrank to what its sections asked for, and the questions, which ask for
-  nothing (flex basis 0), got no more than their floor: 0 to 5px of body in
-  every state, with nothing the reviewer did making it taller. As a height,
-  shutting a section gives the questions its room.
+- **The narrow shares** (#537): tree 17% (was 34), stack up to 55% (was up to
+  56), open bottom panel 24% (was 30). With the old shares inside a shell,
+  both panes open left the canvas 23px on a 900px page and nothing in a 500px
+  host. At 760x900 the canvas now has 171px (the diagram cell 204, less the
+  bottom panel's 33px heading), the tree four full rows, the questions 77px of
+  body, and the composer is in view. With the bottom panel open the narrow
+  canvas is 0px, as it is on main: the panel takes the cell.
+- **The narrow stack is a ceiling its sections fill as they ask.** In the
+  narrow layout the questions ask for their content (`flex: 0 1 auto`, no cap
+  of their own) rather than for nothing (basis 0, which the wide column uses
+  to share out a height it has): under a ceiling, a section that asks for
+  nothing gets no more than its floor, which left the questions 0 to 5px of
+  body in every state. A shut section asks for its heading only and never
+  takes slack. So shutting other sections gives the questions the room up to
+  the ceiling, shutting every section leaves a stack of headings (202px) and
+  gives the canvas the rest, and nothing stretches blank. A first fix made the
+  stack a fixed height instead; that kept the questions' room but left a
+  mostly blank stack when every section was shut.
 - **The stack keeps the composer, the questions and every heading in reach.**
   Its floors are custom properties declared once on `.section-stack` and used
   by the rules they floor: the rim (23px), a section's heading (33px), a

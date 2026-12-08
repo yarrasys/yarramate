@@ -1675,10 +1675,18 @@ export const App = ({
   // The height is also written straight onto the shell as `--shell-height`,
   // the length the panels and the narrow rows are shares of: in the observer's
   // callback, so it lands before the frame paints rather than a render later.
-  // Where there is no ResizeObserver, the window stands in, as it always did.
+  // A layout effect, not an effect, and the shell's own height written once
+  // before anything paints: the opening box is the host's, and a host that
+  // sizes to its content (a "Loading" line, a min-height) measures shorter
+  // than the shell it then holds. The shell's height is explicit, so its own
+  // box is right from the first layout. Where there is no ResizeObserver, the
+  // window stands in, as it always did.
   const shellRef = useRef<HTMLElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const shell = shellRef.current;
+    if (shell !== null && shell.clientHeight > 0) {
+      shell.style.setProperty("--shell-height", `${shell.clientHeight}px`);
+    }
     const dispatchBox = (box: ShellBox) => {
       const action = shellResized(box);
       if (action === null) return;

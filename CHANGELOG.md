@@ -23,11 +23,12 @@ a host that sizes to its content (an inline-block, a table cell): the editor
 still takes its content's width there.
 
 Below 900px wide, with both panes open, the tree now takes up to 17% of the
-height and the stack 55% (they were 34% and up to 56%), so the map keeps about
-a quarter instead of a strip (204px at 760x900, where it had 56), with four
-rows of the tree and the open questions in view; the open bottom panel takes
-24% (was 30%). This changes the full-page narrow layout on purpose. Shutting a
-section in the narrow stack gives the open questions its room.
+height and the stack up to 55% (they were 34% and 56%), so the canvas keeps
+171px at 760x900 instead of a strip (it had 23), with four rows of the tree
+and the open questions in view; the open bottom panel takes 24% (was 30%), and
+with it open the narrow canvas is 0px, as before. This changes the full-page
+narrow layout on purpose. Shutting a section in the narrow stack gives the open
+questions its room, and shutting them all gives the canvas the rest.
 
 The chat's input stays at the foot of its section with the conversation
 scrolling above it; a long conversation used to push the input out of sight.

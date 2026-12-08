@@ -6,7 +6,9 @@ import { describe, expect, it } from 'vitest'
  * shell. There is no layout engine here, so these tests pin the declarations'
  * text, read off the stylesheet: they catch a rule changed or undone, not a
  * layout that is wrong. The browser pass (`.scratch/measure.html` and its
- * drivers) is the proof of behaviour. Every rule for `.visual-shell` in a scope is read,
+ * drivers) is the proof of behaviour, and the only proof for the shell's
+ * observer effect (it writes `--shell-height`), which no test here can run.
+ * Every rule for `.visual-shell` in a scope is read,
  * not only the first, so a later rule or a second declaration that undoes the
  * cap is caught.
  */
@@ -119,17 +121,25 @@ describe('sizes inside the editor follow its shell (#627)', () => {
       '.query-document -> max-height: calc(var(--shell-height, 100dvh) * 0.22)',
       '.view-tree -> max-height: calc(var(--shell-height, 100dvh) * 0.17)',
       '.bottom-panel-body -> max-height: calc(var(--shell-height, 100dvh) * 0.24)',
-      '.section-stack -> height: calc(var(--shell-height, 100dvh) * 0.55)',
+      '.section-stack -> max-height: calc(var(--shell-height, 100dvh) * 0.55)',
       '.context-menu -> max-height: 70vh',
     ])
   })
 
-  it('puts the narrow shares inside the 899px block, the stack as a height rather than a ceiling', () => {
+  it('puts the narrow shares inside the 899px block, the stack as a ceiling it fills only as its sections ask', () => {
     const narrow = mediaBlock('(max-width: 899px)')
     expect(declarationsIn(narrow, '.view-tree', 'max-height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.17)'])
     expect(declarationsIn(narrow, '.bottom-panel-body', 'max-height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.24)'])
-    expect(declarationsIn(narrow, '.section-stack', 'height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.55)'])
-    expect(declarationsIn(narrow, '.section-stack', 'max-height')).toEqual([])
+    expect(declarationsIn(narrow, '.section-stack', 'max-height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.55)'])
+    expect(declarationsIn(narrow, '.section-stack', 'height')).toEqual([])
+    // Under a ceiling the questions ask for their content (a section asking
+    // for nothing gets nothing past its floor), with no cap of their own, and
+    // a shut section asks for its heading only, so nothing stretches blank.
+    expect(declarationsIn(narrow, '.stack-section-questions', 'flex')).toEqual(['0 1 auto'])
+    expect(declarationsIn(narrow, '.stack-section-questions', 'max-height')).toEqual(['none'])
+    expect(declarationsIn(narrow, '.stack-section:has(> .section-body[hidden])', 'flex')).toEqual(['0 0 auto'])
+    // None of that beside a wide diagram, whose column has a height to share.
+    expect(declarationsIn(topLevel(), '.stack-section:has(> .section-body[hidden])', 'flex')).toEqual([])
   })
 })
 
