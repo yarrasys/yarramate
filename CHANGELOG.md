@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### The editor fills its host, not the viewport (#618)
+
+**fix:** `.visual-shell` was `height: 100dvh`, so an editor mounted in anything
+shorter than the window (a tab, a dialog) ran the viewport's height and spilled
+past its host's bottom, over whatever came next. The shell is now held to its
+host's height whenever the host has a definite one. A host without one, such as
+a full-page mount or the session server's own page, still gets the viewport's
+height, so those look as they did. Below 900px wide the stacked layout keeps the
+viewport's height as before.
+
+For hosts: give the element you mount into a definite height and the editor is
+as tall as its content box, up to the viewport. A flex item needs
+`min-height: 0` and a grid row `minmax(0, 1fr)`, or the cell grows to the
+viewport. CONSUMING-YARRAMATE.md lists what counts. A host that overrides
+`.visual-shell`'s height to `100%` can drop the override from 900px up. Below
+900px (the window's width) the editor takes the viewport's height whatever the
+host, so a host that holds it to a shorter frame there keeps its own rule.
+
 ## 1.42.0
 
 ### A `supersedes` list names each predecessor once (YM316)
