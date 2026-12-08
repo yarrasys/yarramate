@@ -15,7 +15,7 @@ import {
   type LayoutWorker,
 } from './elk-layout.js'
 import {
-  openingWorkspaceState,
+  shellOpening,
   panesOf,
   RIGHT_SECTIONS,
   type EditorPanes,
@@ -135,6 +135,17 @@ export interface MountOptions extends LocalHostOptions {
    * names none; the width goes through the clamp the separator drag uses.
    */
   readonly panes?: Partial<EditorPanes>
+  /**
+   * Where this mount keeps its panes between visits (#619, ADR 0167). Absent:
+   * it keeps nothing. With `'canvas-tab'` the editor reads
+   * `yarramate-visual.panes.canvas-tab` from the browser's storage when it
+   * opens and, at the moments `onPanesChange` is told, writes the panes the
+   * reviewer or the host changed; a window's clamp of the width is not kept,
+   * and a pane never set opens on the default each time.
+   * Opening, `panes` wins over what is kept, key by key. There is no default:
+   * two mounts on one page share panes only when the host gives them one key.
+   */
+  readonly panesKey?: string
   /**
    * Told every time the panes settle on something new (#619): the reviewer's
    * hide and show, the end of their separator drag, an arrow-key resize, a
@@ -376,6 +387,7 @@ const mountOver = (
     options.branding,
     {
       panes: options.panes,
+      panesKey: options.panesKey,
       onPanesChange: options.onPanesChange,
       onStagedChange: options.onStagedChange,
     },
@@ -401,17 +413,21 @@ const renderShell = (
   view?: string,
   onFirstModel?: () => void,
   branding?: Branding,
-  panes: Pick<MountOptions, 'panes' | 'onPanesChange' | 'onStagedChange'> = {},
+  panes: Pick<
+    MountOptions,
+    'panes' | 'panesKey' | 'onPanesChange' | 'onStagedChange'
+  > = {},
 ): MountedEditor => {
   // What `panes()` answers before the shell has rendered: the state it opens
   // in, built the way the shell builds it. Replaced by the last real panes at
   // unmount.
   let lastPanes = panesOf(
-    openingWorkspaceState(
+    shellOpening(
       typeof window === 'undefined' ? 0 : window.innerWidth,
       typeof window === 'undefined' ? 0 : window.innerHeight,
       panes.panes,
-    ),
+      panes.panesKey,
+    ).state,
   )
   // No StrictMode: its double mount would open the host twice, and a host with
   // a socket behind it would open two.
@@ -433,6 +449,7 @@ const renderShell = (
       onFirstModel={onFirstModel}
       branding={branding}
       initialPanes={panes.panes}
+      panesKey={panes.panesKey}
       onPanesChange={panes.onPanesChange}
       onStagedChange={panes.onStagedChange}
       onReady={(pointer) => {

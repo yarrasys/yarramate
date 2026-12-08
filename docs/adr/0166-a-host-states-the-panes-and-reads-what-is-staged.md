@@ -61,7 +61,8 @@ because the panel that would carry the answer is not on the page.
   visit has not written is `null`. So `panes` and `setPanes` take anything that
   is not an object as naming no panes, and drop any value a pane cannot take,
   rather than throwing. Whether the engine should persist itself is the next
-  slice's question.
+  slice's question. It now does, under a key the host names:
+  [ADR 0167](0167-the-editor-keeps-its-panes-where-the-host-names-a-key.md).
 - **Container queries** in place of the 899px viewport breakpoint. Below it the
   editor stacks its panes in rows; the state is kept and drawn that way, a
   collapsed pane as its reopen strip, and `panes()` reports the state, not the

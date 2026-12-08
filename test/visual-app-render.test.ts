@@ -1435,3 +1435,50 @@ describe('the panes a host mounts with (#619)', () => {
     expect(markup).toContain('class="section-stack"')
   })
 })
+
+/**
+ * #619 item 1, ADR 0167: the shell's first render draws the panes kept under
+ * its key, a viewer's as much as an author's, and nothing kept without one.
+ */
+describe('the panes a mount kept under its key (#619)', () => {
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  beforeAll(() => {
+    const held = new Map([
+      ['yarramate-visual.panes.canvas-tab', JSON.stringify({ tree: 'collapsed', stack: 'collapsed' })],
+    ])
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: { getItem: (key: string) => held.get(key) ?? null, setItem: () => undefined },
+    })
+  })
+  afterAll(() => {
+    if (previousStorage === undefined) Reflect.deleteProperty(globalThis, 'localStorage')
+    else Object.defineProperty(globalThis, 'localStorage', previousStorage)
+  })
+  const render = (props: { panesKey?: string; readOnly?: boolean; initialPanes?: { tree?: 'open' } }) => {
+    session.state = session.baseState
+    return renderToStaticMarkup(createElement(App, { host: idleHost, ...props }))
+  }
+
+  it('draws neither pane on the first render when both were kept collapsed', () => {
+    const markup = render({ panesKey: 'canvas-tab' })
+    expect(markup).not.toContain('class="view-tree"')
+    expect(markup).not.toContain('class="section-stack"')
+  })
+
+  it('keeps a viewer’s panes as well', () => {
+    expect(render({ panesKey: 'canvas-tab', readOnly: true })).not.toContain('class="view-tree"')
+  })
+
+  it("lets the host's panes win over what was kept", () => {
+    const markup = render({ panesKey: 'canvas-tab', initialPanes: { tree: 'open' } })
+    expect(markup).toContain('class="view-tree"')
+    expect(markup).not.toContain('class="section-stack"')
+  })
+
+  it('draws both with no key, whatever was kept', () => {
+    const markup = render({})
+    expect(markup).toContain('class="view-tree"')
+    expect(markup).toContain('class="section-stack"')
+  })
+})
