@@ -292,10 +292,10 @@ id: delivery-target
 version: "1.0"
 query:
   subjects:
-    - delivery#delivery-api
-    - delivery#delivery-data
+    - delivery-api
+    - delivery-data
   states:
-    - delivery#target
+    - target
   relationships: between
 presentation:
   title: Delivery target

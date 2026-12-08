@@ -289,9 +289,9 @@ concepts:
     presentIn: [target]
 ```
 
-State IDs share the document-local identity namespace with concepts and
-relationships. State and presence references resolve locally or through
-`document#state`. Ordering must be acyclic, and an explicitly scoped
+State IDs share one workspace-wide id namespace with concepts and
+relationships (ADR 0099). State and presence references name a state by its
+id. Ordering must be acyclic, and an explicitly scoped
 relationship cannot be present where either endpoint is absent. Unscoped
 concepts apply to every state; unscoped relationships follow their endpoints.
 Lifecycle status remains independent of planning state. The complete contract
