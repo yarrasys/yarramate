@@ -310,7 +310,7 @@ relationships: []
       - es-indexer
       - subject: es-indexer
         inRespectOf: code search`,
-        { pointer: '/concepts/0/supersedes/1', line: 10, column: 9, first: 9 },
+        { pointer: '/concepts/0/supersedes/1', line: 10, column: 9, first: '9:9' },
       ],
       [
         'scoped then bare, block list',
@@ -318,7 +318,7 @@ relationships: []
       - subject: es-indexer
         inRespectOf: code search
       - es-indexer`,
-        { pointer: '/concepts/0/supersedes/1', line: 11, column: 9, first: 9 },
+        { pointer: '/concepts/0/supersedes/1', line: 11, column: 9, first: '9:9' },
       ],
       [
         'scoped twice with different respects, block list',
@@ -327,17 +327,17 @@ relationships: []
         inRespectOf: code search
       - subject: es-indexer
         inRespectOf: issue search`,
-        { pointer: '/concepts/0/supersedes/1', line: 11, column: 9, first: 9 },
+        { pointer: '/concepts/0/supersedes/1', line: 11, column: 9, first: '9:9' },
       ],
       [
         'bare then scoped, flow list',
         `    supersedes: [es-indexer, { subject: es-indexer, inRespectOf: code search }]`,
-        { pointer: '/concepts/0/supersedes/1', line: 8, column: 30, first: 8 },
+        { pointer: '/concepts/0/supersedes/1', line: 8, column: 30, first: '8:18' },
       ],
       [
         'scoped twice, flow list',
         `    supersedes: [{ subject: es-indexer, inRespectOf: a }, { subject: es-indexer, inRespectOf: b }]`,
-        { pointer: '/concepts/0/supersedes/1', line: 8, column: 59, first: 8 },
+        { pointer: '/concepts/0/supersedes/1', line: 8, column: 59, first: '8:18' },
       ],
     ])('%s: at the second entry, naming the first', (_, supersedes, at) => {
       const found = ym316(supersedes)
@@ -350,8 +350,24 @@ relationships: []
         column: at.column,
       })
       expect(found[0]!.message).toBe(
-        `Concept "zoekt" names "es-indexer" twice in supersedes (first at line ${at.first}); name a predecessor once, with inRespectOf on that entry if the succession is partial`,
+        `Concept "zoekt" names "es-indexer" more than once in supersedes (first at ${at.first}); name a predecessor once, with inRespectOf on that entry if the succession is partial`,
       )
+    })
+
+    it('names the FIRST entry from every repeat, not the one before it', () => {
+      const found = ym316(`    supersedes:
+      - es-indexer
+      - subject: es-indexer
+        inRespectOf: code search
+      - subject: es-indexer
+        inRespectOf: issue search`)
+      expect(found.map(({ pointer }) => pointer)).toEqual([
+        '/concepts/0/supersedes/1',
+        '/concepts/0/supersedes/2',
+      ])
+      for (const diagnostic of found) {
+        expect(diagnostic.message).toContain('(first at 9:9)')
+      }
     })
 
     it('reports nothing else for the one mistake', () => {

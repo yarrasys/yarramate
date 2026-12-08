@@ -2128,11 +2128,11 @@ function compileWorkspaceResolved(
           })
         }
       }
-      // Predecessor identity -> the line of the entry that named it first.
-      // One predecessor named twice emits two claims with the same id, and a
-      // brief that reads "succeeds X and X"; a partial succession is one entry
-      // carrying its respect (ADR 0109), never two.
-      const predecessorsNamed = new Map<string, number>()
+      // Predecessor identity -> where the entry that named it first sits, as
+      // `line:column`. One predecessor named twice emits two claims with the
+      // same id, and a brief that reads "succeeds X and X"; a partial
+      // succession is one entry carrying its respect (ADR 0109), never two.
+      const predecessorsNamed = new Map<string, string>()
       for (const [supersedesIndex, predecessor] of (
         concept.supersedes ?? []
       ).entries()) {
@@ -2181,7 +2181,7 @@ function compileWorkspaceResolved(
           diagnostics.push({
             severity: 'error',
             code: 'YM316',
-            message: `Concept "${concept.id}" names "${successionSubject(predecessor)}" twice in supersedes (first at line ${predecessorsNamed.get(predecessorIdentity)}); name a predecessor once, with inRespectOf on that entry if the succession is partial`,
+            message: `Concept "${concept.id}" names "${successionSubject(predecessor)}" more than once in supersedes (first at ${predecessorsNamed.get(predecessorIdentity)}); name a predecessor once, with inRespectOf on that entry if the succession is partial`,
             path: input.path,
             pointer,
             line: source.line,
@@ -2202,15 +2202,16 @@ function compileWorkspaceResolved(
             column: source.column,
           })
         }
-        if (
-          conceptByQualifiedId.has(predecessorIdentity) &&
-          predecessorIdentity !== subjectIdentity &&
-          !predecessorsNamed.has(predecessorIdentity)
-        ) {
+        // The first entry only: an unresolved or self entry is recorded too,
+        // but its repeat is YM312 or YM313 above before it could be YM316.
+        if (!predecessorsNamed.has(predecessorIdentity)) {
+          const first = location(
+            ['concepts', index, 'supersedes', supersedesIndex],
+            pointer,
+          )
           predecessorsNamed.set(
             predecessorIdentity,
-            location(['concepts', index, 'supersedes', supersedesIndex], pointer)
-              .line,
+            `${first.line}:${first.column}`,
           )
         }
       }

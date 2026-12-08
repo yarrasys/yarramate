@@ -9,9 +9,9 @@
 compiled with exit 0, emitted two succession claims with the same id, and a
 brief read `Succeeds "es-indexer" and "es-indexer"`. Found while fixing #606.
 
-The compiler now refuses the second entry with `YM316`, at its line and column,
-naming the line of the first. **A model that did this compiled before and does
-not now.** The fix is to keep one entry for that predecessor: the bare form if
+The compiler now refuses every repeat with `YM316`, at its line and column,
+naming the line and column of the first entry. **A model that did this compiled
+before and does not now.** The fix is to keep one entry for that predecessor: the bare form if
 the succession is total, or one `{ subject, inRespectOf }` entry if it is
 partial (ADR 0109). Two identical entries were already refused by the document
 schema (`YM201`) and still are. A name that does not resolve stays `YM312`, and

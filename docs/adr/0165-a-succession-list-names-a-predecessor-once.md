@@ -12,7 +12,9 @@ A concept could name one predecessor twice: bare and scoped, or scoped twice
 with different respects. The document schema's `uniqueItems` only refuses
 entries that are identical, so these passed. The compile then succeeded and
 emitted two succession claims with the same id, `check` reported no errors, and
-a brief read `Succeeds "es-indexer" and "es-indexer"`.
+a brief read `Succeeds "es-indexer" and "es-indexer"`. ADR 0080 reads the
+shape of a succession from how many claims exist, so the duplicate also made a
+rename count as two successions.
 
 It was reachable by hand from the day the scoped form shipped. Once operations
 could write the scoped form (#606) it became the natural first move of a client
@@ -56,5 +58,6 @@ accepted with a duplicate.
 
 **Upgrading in place**, so that appending a scoped entry replaces the bare one
 for the same predecessor. It reads well for that one case and gives `append` a
-second meaning for one field. ADR 0062's rule is that a write enriches and
-never silently replaces, and a refusal keeps that rule whole.
+second meaning for one field. It would also retract the total succession the
+bare entry recorded without a `remove`, and ADR 0062's rule is that a write
+never silently shrinks what is there. A refusal keeps that rule whole.
