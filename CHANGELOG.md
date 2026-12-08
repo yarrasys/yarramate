@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.42.0
 
 ### A `supersedes` list names each predecessor once (YM316)
 
