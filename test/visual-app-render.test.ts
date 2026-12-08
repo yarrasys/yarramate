@@ -113,6 +113,7 @@ vi.mock('../src/visual-app/workspace-state.js', async (importOriginal) => {
 
 import { App } from '../src/visual-app/App.js'
 import { KIND_MIME } from '../src/visual-app/kind-palette.js'
+import { panesOf, shellOpening } from '../src/visual-app/workspace-state.js'
 
 const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
 
@@ -1433,6 +1434,36 @@ describe('the panes a host mounts with (#619)', () => {
     const markup = renderWith()
     expect(markup).toContain('class="view-tree"')
     expect(markup).toContain('class="section-stack"')
+  })
+})
+
+/**
+ * #627, ADR 0168: the shell opens on the box its mount measured, so its first
+ * render draws what the handle's `panes()` answered before it, and the shares
+ * inside it read the host's height from the first paint.
+ */
+describe('the box a mount opens the shell on (#627)', () => {
+  const shellStyleOf = (markup: string) =>
+    /<main class="visual-shell" style="([^"]*)"/.exec(markup)?.[1] ?? ''
+
+  it('draws the stack clamped to a host narrower than the window, the width the handle answered', () => {
+    session.state = session.baseState
+    const markup = renderToStaticMarkup(
+      createElement(App, { host: idleHost, openingBox: { width: 620, height: 700 } }),
+    )
+    // The window here is 1280 wide, where the stack would open at 358.
+    const answered = panesOf(shellOpening(620, 700).state).stackWidth
+    expect(answered).toBe(320)
+    expect(shellStyleOf(markup)).toContain(`--conversation-width:${answered}px`)
+    expect(shellStyleOf(markup)).toContain('--shell-height:700px')
+  })
+
+  it('opens on the window where nobody measured, and leaves the height to the sheet', () => {
+    session.state = session.baseState
+    const markup = renderToStaticMarkup(createElement(App, { host: idleHost }))
+    expect(shellStyleOf(markup)).toMatch(/--conversation-width:358\.4\d*px/)
+    // This window reports no height, so the shares fall back to the viewport.
+    expect(shellStyleOf(markup)).not.toContain('--shell-height')
   })
 })
 

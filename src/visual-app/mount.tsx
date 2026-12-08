@@ -15,7 +15,10 @@ import {
   type LayoutWorker,
 } from './elk-layout.js'
 import {
+  contentBoxOf,
+  openingShellBox,
   shellOpening,
+  windowBox,
   panesOf,
   RIGHT_SECTIONS,
   type EditorPanes,
@@ -421,10 +424,14 @@ const renderShell = (
   // What `panes()` answers before the shell has rendered: the state it opens
   // in, built the way the shell builds it. Replaced by the last real panes at
   // unmount.
+  // The shell's opening size (#627): the host's content box where it has one,
+  // the window's where not. Measured once and handed to the shell, so the
+  // handle's opening panes and the shell's first render use the same box.
+  const openingBox = openingShellBox(contentBoxOf(element), windowBox())
   let lastPanes = panesOf(
     shellOpening(
-      typeof window === 'undefined' ? 0 : window.innerWidth,
-      typeof window === 'undefined' ? 0 : window.innerHeight,
+      openingBox.width,
+      openingBox.height,
       panes.panes,
       panes.panesKey,
     ).state,
@@ -450,6 +457,7 @@ const renderShell = (
       branding={branding}
       initialPanes={panes.panes}
       panesKey={panes.panesKey}
+      openingBox={openingBox}
       onPanesChange={panes.onPanesChange}
       onStagedChange={panes.onStagedChange}
       onReady={(pointer) => {

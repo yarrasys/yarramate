@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+### Sizes inside the editor follow its shell, not the window (#627, #618)
+
+**fix:** the open bottom panel, the query document and the narrow layout's rows
+were sized as shares of the window, and the separators' bounds clamped against
+it, so a short host's canvas shrank to a strip when the panel opened (41px in a
+500px host on a 900px window; 209px now). They are shares of the editor's own
+height now, and the bounds follow the editor's box. A host narrower than the
+window opens with the stack already fitted to it, measured by its layout size,
+so a dialog that scales in as it opens no longer opens clamped to its scaled
+box. Which layout a host gets is unchanged: the 900px is still the window's
+width.
+
+For hosts: **below 900px wide the editor is now held to its host.** This
+reverses #625's narrow rule. A narrow embedded host used to get an editor as
+tall as the window, spilling past the host's bottom; it now gets one inside its
+box, with the stack scrolling where it does not fit (#537). A host can drop any
+`.visual-shell` height override it kept for narrow windows. Nothing changes for
+a host that sizes to its content (an inline-block, a table cell): the editor
+still takes its content's width there.
+
+Below 900px wide, with both panes open, the tree now takes up to 17% of the
+height and the stack up to 55% (they were 34% and 56%), so the canvas keeps
+171px at 760x900 instead of a strip (it had 23), with four rows of the tree
+and the open questions in view; the open bottom panel takes 24% (was 30%), and
+with it open the narrow canvas is 0px, as before. This changes the full-page
+narrow layout on purpose. Shutting a section in the narrow stack gives the open
+questions its room, and shutting them all gives the canvas the rest.
+
+The chat's input stays at the foot of its section with the conversation
+scrolling above it; a long conversation used to push the input out of sight.
+In a short stack the questions give way first, then the chat (down to 248px),
+so the input stays in view in every wide host; a shut chat stops holding room
+for its input; a stack too short for all of that scrolls instead of cutting
+anything off.
+
+**fix:** every section in the stack keeps its heading in view, so a squeezed
+section can always be opened again. On a full page the Properties heading was
+clipped (to 13px of its 32 at 900px tall, 8px at 720); it is whole now, and
+the palette above it is 20 to 25px shorter. ADR 0168.
+
 ### A host states the editor's panes and reads what is staged (#619, #618)
 
 **feat:** `mountEditor` and the options form of `mountEditorWith` take `panes`

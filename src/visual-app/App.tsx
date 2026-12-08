@@ -67,7 +67,11 @@ import type { VisualAppRecord, VisualAppState } from "./state.js";
 import {
   conversationWidthBounds,
   createVisualWorkspaceState,
+  openingShellBox,
   shellOpening,
+  shellResized,
+  windowBox,
+  type ShellBox,
   shellPointerFor,
   type ShellListeners,
   stagedCountOf,
@@ -1449,6 +1453,7 @@ export const App = ({
   branding,
   initialPanes,
   panesKey,
+  openingBox,
   onPanesChange,
   onStagedChange,
 }: {
@@ -1463,6 +1468,12 @@ export const App = ({
    * 0167). Read when the editor opens; absent, nothing is kept.
    */
   readonly panesKey?: string;
+  /**
+   * The size the shell will open at, measured from its host before the first
+   * render (#627); absent, the window's. The mount measures it once so the
+   * handle's `panes()` before the first render opens on the same box.
+   */
+  readonly openingBox?: ShellBox;
   /** Told every pane change, the reviewer's and the host's (#619). */
   readonly onPanesChange?: (panes: EditorPanes) => void;
   /** Told when the staged count changes (#619). */
@@ -1535,16 +1546,19 @@ export const App = ({
   // one and the sections' heights against the other, and a stack seeded with
   // no height clamps every splitter to its floor (#249). This module's own
   // `createVisualWorkspaceState` is passed in, so the opening state stays the
-  // seam the render tests bend.
-  const [opening] = useState(() =>
-    shellOpening(
-      window.innerWidth,
-      window.innerHeight,
+  // seam the render tests bend. The size is the shell's, not the window's
+  // (#627): the box the mount measured its host at, or the window where
+  // nobody measured.
+  const [opening] = useState(() => {
+    const box = openingBox ?? openingShellBox(null, windowBox());
+    return shellOpening(
+      box.width,
+      box.height,
       initialPanes,
       panesKey,
       createVisualWorkspaceState,
-    ),
-  );
+    );
+  });
   const [workspace, dispatchWorkspace] = useReducer(
     visualWorkspaceReducer,
     opening.state,
@@ -1654,15 +1668,46 @@ export const App = ({
     }
   }, [initialView, state.model, state.views, navigate]);
 
-  useEffect(() => {
-    const resized = () =>
-      dispatchWorkspace({
-        type: "viewport.resized",
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
+  // The clamps follow the shell's own box (#627): a host shorter or narrower
+  // than the window bounds the sections and the stack, not the window. The
+  // shell's height is explicit (`100dvh`, capped at its host's), never what
+  // it holds, so the sizes this feeds cannot feed back into what it measures.
+  // The height is also written straight onto the shell as `--shell-height`,
+  // the length the panels and the narrow rows are shares of: in the observer's
+  // callback, so it lands before the frame paints rather than a render later.
+  // A layout effect, not an effect, and the shell's own height written once
+  // before anything paints: the opening box is the host's, and a host that
+  // sizes to its content (a "Loading" line, a min-height) measures shorter
+  // than the shell it then holds. The shell's height is explicit, so its own
+  // box is right from the first layout. Where there is no ResizeObserver, the
+  // window stands in, as it always did.
+  const shellRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    if (shell !== null && shell.clientHeight > 0) {
+      shell.style.setProperty("--shell-height", `${shell.clientHeight}px`);
+    }
+    const dispatchBox = (box: ShellBox) => {
+      const action = shellResized(box);
+      if (action === null) return;
+      shell?.style.setProperty("--shell-height", `${box.height}px`);
+      dispatchWorkspace(action);
+    };
+    if (shell === null || typeof ResizeObserver === "undefined") {
+      const resized = () => dispatchBox(windowBox());
+      window.addEventListener("resize", resized);
+      return () => window.removeEventListener("resize", resized);
+    }
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries.at(-1);
+      if (entry === undefined) return;
+      dispatchBox({
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
       });
-    window.addEventListener("resize", resized);
-    return () => window.removeEventListener("resize", resized);
+    });
+    observer.observe(shell);
+    return () => observer.disconnect();
   }, []);
 
   // Applying a view is one job with two triggers - the tree, and the view
@@ -1868,6 +1913,12 @@ export const App = ({
   );
   const conversationHidden = workspace.conversation.hidden;
   const shellStyle = {
+    // The shell's height, as the lengths inside it read it (#627): the opening
+    // box's on the first render, then what the observer measured. With none
+    // (no window to measure), the sheet falls back to the viewport's.
+    ...(workspace.viewportHeight > 0
+      ? { "--shell-height": `${workspace.viewportHeight}px` }
+      : {}),
     // A hidden column gives its grid track back to the canvas; the dragged
     // width stays in state, waiting for the reopen (#294).
     "--conversation-width": conversationHidden
@@ -2311,7 +2362,7 @@ export const App = ({
   ].join(", ");
 
   return (
-    <main className="visual-shell" style={shellStyle}>
+    <main className="visual-shell" style={shellStyle} ref={shellRef}>
       <CommandStrip
         state={state}
         connection={connectionOf(state, connected)}

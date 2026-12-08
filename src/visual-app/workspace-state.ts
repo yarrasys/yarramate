@@ -363,15 +363,17 @@ export interface VisualWorkspaceState {
     readonly chatHeight: number;
   };
   /**
-   * The viewport this state was last clamped against. Presentation reads its
-   * resize bounds from here rather than from `window`, so every viewport change
-   * reaches the separator's reported minimum and maximum.
+   * The SHELL's width this state was last clamped against (#627): the name is
+   * older than the shell being able to be narrower than the window, and is
+   * kept. Presentation reads its resize bounds from here rather than from
+   * `window`, so every change of the shell's size reaches the separator's
+   * reported minimum and maximum.
    */
   readonly viewportWidth: number;
-  /** The viewport the SECTION heights are clamped against, held for the same
-   * reason the width is: a shorter window changes what a splitter may be
-   * dragged to, and a render that read the live global would only say so by
-   * accident. */
+  /** The SHELL's height the section heights are clamped against (#627), held
+   * for the same reason the width is: a shorter shell changes what a splitter
+   * may be dragged to, and a render that read a live global would only say so
+   * by accident. */
   readonly viewportHeight: number;
   readonly selectedSubject: SelectedDiagramSubject | null;
   /** The relationship being drawn, or null when the tool is not in use. */
@@ -1079,6 +1081,82 @@ export const shellWatchers = (
     },
   };
 };
+
+/** A shell's size, as the clamps read it (#627). */
+export interface ShellBox {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * The size a shell will have, known before it renders (#627): its host's
+ * content box where the host gives one, the window's otherwise. A host with
+ * no definite height measures 0 tall before the first render, and its shell is
+ * then the window's height, which is what the shell's `100dvh` draws; a host
+ * taller than the window still caps the shell at the window's height. Both
+ * openings - the handle's `panes()` before the first render and the shell's
+ * own - start from the one box the mount measured, so they agree, and the
+ * first measurement of the rendered shell finds nothing to clamp.
+ */
+export const openingShellBox = (
+  host: ShellBox | null,
+  window: ShellBox,
+): ShellBox => ({
+  width: host !== null && host.width > 0 ? host.width : window.width,
+  height:
+    host !== null && host.height > 0
+      ? Math.min(host.height, window.height)
+      : window.height,
+});
+
+/**
+ * A host element's content box, the space its shell will fill, or `null`
+ * where there is no layout to ask (no DOM, or an object that is not an
+ * element, as in a test).
+ *
+ * Its layout size, not its painted box (#627): `clientWidth`/`clientHeight`
+ * (inside the border, outside any scrollbar) less the padding, which is what
+ * the shell's `ResizeObserver` reports as `contentRect`. A host under a
+ * transform, such as a dialog scaling in as it opens, paints smaller than it
+ * lays out; measured by its painted box it would open clamped to a size the
+ * observer never confirms, and a clamp does not come back.
+ */
+export const contentBoxOf = (element: unknown): ShellBox | null => {
+  const host = element as { clientWidth?: unknown; clientHeight?: unknown } | null;
+  if (
+    typeof globalThis.getComputedStyle !== "function" ||
+    typeof host?.clientWidth !== "number" ||
+    typeof host.clientHeight !== "number"
+  ) {
+    return null;
+  }
+  const style = globalThis.getComputedStyle(element as Element);
+  const px = (value: string | undefined) => Number.parseFloat(value ?? "") || 0;
+  return {
+    width: host.clientWidth - px(style.paddingLeft) - px(style.paddingRight),
+    height: host.clientHeight - px(style.paddingTop) - px(style.paddingBottom),
+  };
+};
+
+/** The window's size, or nothing where there is no window. */
+export const windowBox = (): ShellBox =>
+  typeof window === "undefined"
+    ? { width: 0, height: 0 }
+    : { width: window.innerWidth, height: window.innerHeight };
+
+/**
+ * The action a measured shell dispatches (#627), or `null` for a box with no
+ * size - a shell that is not laid out (hidden, detached) says nothing about
+ * what fits, and clamping to zero would throw the reviewer's widths away.
+ */
+export const shellResized = (box: ShellBox): VisualWorkspaceAction | null =>
+  box.width > 0 && box.height > 0
+    ? {
+        type: "viewport.resized",
+        viewportWidth: box.width,
+        viewportHeight: box.height,
+      }
+    : null;
 
 /**
  * A shell's opening, in one value (#619, ADR 0167): the state its first render

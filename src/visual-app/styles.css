@@ -85,7 +85,16 @@ body {
      shell at exactly that, so nothing spills past its bottom. A host without
      one, such as the session page's bare `<div>`, leaves the percentage
      unresolved, which CSS treats as `none`, and the shell fills the viewport
-     as it always has. The narrow layout lifts the cap below. */
+     as it always has. The cap holds at every width.
+
+     Panel and row heights inside are shares of the shell's measured height,
+     `--shell-height`, which the shell writes on itself (#627), so a short
+     host shortens them rather than squeezing the canvas to nothing. Not a
+     size container: containment gives the shell no width of its own, and a
+     host that sizes to its content (inline-block, a table cell, a flex item
+     that does not grow) then gets an editor 0px wide. Unmeasured (static
+     markup, the first frame without a window), the shares fall back to the
+     viewport's height, as they were before #627. */
   height: 100dvh;
   max-height: 100%;
   overflow: hidden;
@@ -903,9 +912,53 @@ a.brand:focus-visible {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  /* Scrolls, never clips (#627): in a stack shorter than every section's
+     floor (each heading, the open chat's composer) the rest is a scroll away,
+     not cut off. A stack with room has nothing to scroll. */
+  overflow-x: hidden;
+  overflow-y: auto;
   border-left: 1px solid var(--rule);
   background: var(--sheet);
+  /* The stack's floors (#627), each declared once here and used by the rule
+     it floors, and the two sums built from them, so a changed floor changes
+     the sums with it:
+     - the rim above the sections (the hide control's 22px and its rule);
+     - a section's heading, the least any section is;
+     - a splitter between two sections;
+     - the questions' floor while there is room (#515);
+     - the open chat's floor: its heading, a line of talk (29px) and the
+       composer (186px). */
+  --stack-rim: 23px;
+  --section-head: 33px;
+  --splitter: 7px;
+  --questions-floor: calc(var(--step) * 16);
+  /* The least the questions give way to: their heading here, a row more in
+     the narrow layout (below). */
+  --questions-least: var(--section-head);
+  --chat-floor: calc(var(--section-head) + 29px + 186px);
+  /* What the chat leaves the others: the rim, the palette's, properties' and
+     changes' headings, the questions' floor, and two splitters (264px). */
+  --chat-reserve: calc(
+    var(--stack-rim) + 3 * var(--section-head) + var(--questions-floor) +
+      2 * var(--splitter)
+  );
+  /* What the chat takes from the questions' room: its floor while open, its
+     heading while shut, nothing in a stack without one. */
+  --chat-share: var(--chat-floor);
+  /* What the questions leave the others: the same, with the chat's share in
+     place of the questions' own floor (384px with the chat open, 169px shut). */
+  --questions-reserve: calc(
+    var(--stack-rim) + 3 * var(--section-head) + var(--chat-share) +
+      2 * var(--splitter)
+  );
+}
+
+.section-stack:has(> .stack-section-chat > .section-body[hidden]) {
+  --chat-share: var(--section-head);
+}
+
+.section-stack:not(:has(> .stack-section-chat)) {
+  --chat-share: 0px;
 }
 
 /* The column's own rim: one slim row above the sections, holding the control
@@ -914,6 +967,7 @@ a.brand:focus-visible {
 .stack-rim {
   display: flex;
   flex: none;
+  min-height: var(--stack-rim);
   justify-content: flex-end;
   border-bottom: 1px solid var(--rule);
 }
@@ -971,7 +1025,10 @@ a.brand:focus-visible {
 .stack-section {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  min-height: 0;
+  /* Never less than its heading, however short the stack: the heading is how
+     a section is opened again (#627). A section with a floor of its own (the
+     questions, the open chat) keeps that instead. */
+  min-height: var(--section-head);
   overflow: hidden;
 }
 
@@ -985,8 +1042,30 @@ a.brand:focus-visible {
   flex: 0 0 var(--changes-height, 200px);
 }
 
+/* The chat keeps the height it was dragged to while the stack has room, and
+   gives way when it does not (#627): it may take no more than the stack less
+   what the other sections need to show their headings and the questions'
+   floor (`--chat-reserve`), and no less than its own floor while open
+   (`--chat-floor`, 248px). Below that the stack scrolls. */
 .stack-section-chat {
   flex: 0 0 var(--chat-height, 300px);
+  max-height: calc(100% - var(--chat-reserve));
+}
+
+.stack-section-chat:not(:has(> .section-body[hidden])) {
+  min-height: var(--chat-floor);
+}
+
+/* The composer is the one thing in the chat a reviewer cannot scroll to
+   find: it stays at the section's foot and the talk scrolls behind it. */
+.stack-section-chat > .section-body > .talk {
+  overflow: visible;
+}
+
+.stack-section-chat .composer {
+  position: sticky;
+  bottom: 0;
+  background: var(--sheet);
 }
 
 /* With properties absent there is no slack-taker, so the first section that
@@ -1026,7 +1105,15 @@ a.brand:focus-visible {
      shrunk to nothing first. From 0 the section grows into a share of the
      room and the floor below guarantees a row or two of it. */
   flex: 1 1 0;
-  min-height: calc(var(--step) * 16);
+  /* In a short stack the questions give way before the chat's composer does
+     (#627): their floor is what the stack has left once every other section
+     has its floor, never more than `--questions-floor`, never less than the
+     heading. */
+  min-height: clamp(
+    var(--questions-least),
+    100% - var(--questions-reserve),
+    var(--questions-floor)
+  );
   max-height: 50%;
 }
 
@@ -1266,8 +1353,8 @@ a.brand:focus-visible {
    separator, turned through ninety degrees. */
 .section-splitter {
   position: relative;
-  flex: 0 0 7px;
-  height: 7px;
+  flex: 0 0 var(--splitter);
+  height: var(--splitter);
   border: none;
   background: transparent;
   cursor: row-resize;
@@ -2037,7 +2124,7 @@ a.brand:focus-visible {
 
 .bottom-panel-body {
   min-height: 0;
-  max-height: 42dvh;
+  max-height: calc(var(--shell-height, 100dvh) * 0.42);
   overflow: auto;
   border-top: 1px solid var(--rule);
   background: var(--paper);
@@ -2150,7 +2237,7 @@ a.brand:focus-visible {
 .query-document {
   flex: 1;
   min-height: 0;
-  max-height: 22dvh;
+  max-height: calc(var(--shell-height, 100dvh) * 0.22);
   margin: 0;
   padding: var(--step);
   overflow: auto;
@@ -2194,13 +2281,6 @@ a.brand:focus-visible {
 }
 
 @media (max-width: 899px) {
-  /* The narrow layout stacks tree, canvas and stack in rows sized against the
-     viewport (34dvh, 30dvh, 56dvh), so it keeps the viewport's height: held to
-     a short host, those rows left the canvas row at 0px (#618). */
-  .visual-shell {
-    max-height: none;
-  }
-
   .command-strip {
     gap: calc(var(--step) * 0.5);
     padding-inline: var(--step);
@@ -2225,7 +2305,7 @@ a.brand:focus-visible {
   }
 
   /* The tree lies across the top here, so its reopen strip does too, and its
-     row is the strip's height, not the tree's 34dvh. */
+     row is the strip's height, not the tree's 17%. */
   .rail-reopen {
     flex-direction: row;
     justify-content: center;
@@ -2241,7 +2321,7 @@ a.brand:focus-visible {
      a saved view now that the strip has no picker, so a narrow window gets a
      shorter tree, not none. */
   .view-tree {
-    max-height: 34dvh;
+    max-height: calc(var(--shell-height, 100dvh) * 0.17);
     border-right: 0;
     border-bottom: 1px solid var(--rule);
   }
@@ -2260,13 +2340,35 @@ a.brand:focus-visible {
      panel at its full height would leave the canvas a strip. It gives up more
      of itself here than it does beside a wide diagram. */
   .bottom-panel-body {
-    max-height: 30dvh;
+    max-height: calc(var(--shell-height, 100dvh) * 0.24);
   }
 
+  /* A ceiling, so the stack is as tall as its sections ask and a stack of
+     shut sections gives the canvas the rest (#627). */
   .section-stack {
-    max-height: 56dvh;
+    max-height: calc(var(--shell-height, 100dvh) * 0.55);
+    /* A narrow stack that cannot hold every floor scrolls anyway, so the
+       questions keep one row (76px, a question at a phone's width) rather
+       than their heading alone: reachable, at the cost of scrolling. */
+    --questions-least: calc(var(--section-head) + 76px);
     border-top: 1px solid var(--rule);
     border-left: 0;
+  }
+
+  /* Here the questions ask for their content, not for nothing (basis 0 in
+     the wide column, which has a height to share out): under a ceiling a
+     section that asks for nothing gets nothing beyond its floor. They still
+     shrink to their floor when the stack is full (#627). */
+  .stack-section-questions {
+    flex: 0 1 auto;
+    max-height: none;
+  }
+
+  /* A shut section is its heading and asks for nothing more: under a
+     ceiling there is no slack to share out, and a shut section that took
+     some was a blank band where the canvas could have been. */
+  .stack-section:has(> .section-body[hidden]) {
+    flex: 0 0 auto;
   }
 
   /* The stack lies across the foot here, so its reopen strip does too. */
