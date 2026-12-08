@@ -2,9 +2,11 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 /**
- * #618: the shell fills its host. There is no layout engine here, so these
- * tests pin the declarations' text, read off the stylesheet; the browser pass
- * is the proof of behaviour. Every rule for `.visual-shell` in a scope is read,
+ * #618, #627: the shell fills its host, and the sizes inside it follow the
+ * shell. There is no layout engine here, so these tests pin the declarations'
+ * text, read off the stylesheet: they catch a rule changed or undone, not a
+ * layout that is wrong. The browser pass (`.scratch/measure.html` and its
+ * drivers) is the proof of behaviour. Every rule for `.visual-shell` in a scope is read,
  * not only the first, so a later rule or a second declaration that undoes the
  * cap is caught.
  */
@@ -97,40 +99,37 @@ const declarationsUsing = (unit: RegExp): string[] => {
 }
 
 describe('sizes inside the editor follow its shell (#627)', () => {
-  it('makes the shell a named size container, once', () => {
-    expect(shellDeclarations(topLevel(), 'container')).toEqual([
-      'visual-shell / size',
-    ])
+  it('measures the shell rather than containing it: no container, no container units', () => {
+    // Size containment gave the shell no width of its own, and a host that
+    // sizes to its content (inline-block, a table cell) an editor 0px wide.
+    expect(shellDeclarations(topLevel(), 'container')).toEqual([])
+    expect(shellDeclarations(topLevel(), 'container-type')).toEqual([])
+    expect(withoutComments).not.toMatch(/\bcontainer(?:-type|-name)?\s*:/)
+    expect(withoutComments).not.toMatch(/\dcq[hwib]\b|\dcqmin\b|\dcqmax\b/)
   })
 
-  it('leaves no viewport height unit but the shell\'s own and the context menu\'s', () => {
+  it('leaves no viewport height unit but the shell\'s own, the context menu\'s, and the fallback of each share', () => {
     // The shell's height is the viewport's by design (a host with no height
     // gets a full-screen editor); the context menu is a fixed overlay over the
-    // window, not a part of the shell.
+    // window, not a part of the shell; a share falls back to the viewport
+    // only where the shell has not been measured.
     expect(declarationsUsing(/\d(?:d|s|l)?vh\b/)).toEqual([
       '.visual-shell -> height: 100dvh',
+      '.bottom-panel-body -> max-height: calc(var(--shell-height, 100dvh) * 0.42)',
+      '.query-document -> max-height: calc(var(--shell-height, 100dvh) * 0.22)',
+      '.view-tree -> max-height: calc(var(--shell-height, 100dvh) * 0.17)',
+      '.bottom-panel-body -> max-height: calc(var(--shell-height, 100dvh) * 0.24)',
+      '.section-stack -> height: calc(var(--shell-height, 100dvh) * 0.55)',
       '.context-menu -> max-height: 70vh',
     ])
   })
 
-  it('sizes the panels and the narrow rows in shares of the shell', () => {
-    // Wide: the numbers the dvh had. Narrow: tree 17, panel 24, stack 47, so
-    // the map keeps about a third of the shell with both panes open (#537),
-    // the tree shows four rows at 900px and the stack holds every floor.
-    expect(declarationsUsing(/\dcqh\b/)).toEqual([
-      '.bottom-panel-body -> max-height: 42cqh',
-      '.query-document -> max-height: 22cqh',
-      '.view-tree -> max-height: 17cqh',
-      '.bottom-panel-body -> max-height: 24cqh',
-      '.section-stack -> max-height: 47cqh',
-    ])
-  })
-
-  it('puts the narrow shares inside the 899px block, and nowhere else', () => {
+  it('puts the narrow shares inside the 899px block, the stack as a height rather than a ceiling', () => {
     const narrow = mediaBlock('(max-width: 899px)')
-    expect(declarationsIn(narrow, '.view-tree', 'max-height')).toEqual(['17cqh'])
-    expect(declarationsIn(narrow, '.bottom-panel-body', 'max-height')).toEqual(['24cqh'])
-    expect(declarationsIn(narrow, '.section-stack', 'max-height')).toEqual(['47cqh'])
+    expect(declarationsIn(narrow, '.view-tree', 'max-height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.17)'])
+    expect(declarationsIn(narrow, '.bottom-panel-body', 'max-height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.24)'])
+    expect(declarationsIn(narrow, '.section-stack', 'height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.55)'])
+    expect(declarationsIn(narrow, '.section-stack', 'max-height')).toEqual([])
   })
 })
 
@@ -175,21 +174,41 @@ describe('the stack keeps the composer and every heading in reach (#627)', () =>
     expect(declarationsIn(topLevel(), '.section-splitter', 'height')).toEqual(['var(--splitter)'])
   })
 
-  it('lets the questions give way first in a short stack, down to their heading', () => {
+  it('lets the questions give way first in a short stack, down to their least', () => {
     // One rule, wide and narrow: a share of the stack's own height, so the
     // stack's border and the strip above it need no constant of their own.
     expect(declarationsIn(topLevel(), '.stack-section-questions', 'min-height')).toEqual([
-      'clamp( var(--section-head), 100% - var(--questions-reserve), var(--questions-floor) )',
+      'clamp( var(--questions-least), 100% - var(--questions-reserve), var(--questions-floor) )',
     ])
     expect(declarationsIn(mediaBlock('(max-width: 899px)'), '.stack-section-questions', 'min-height')).toEqual([])
+    // Their least is the heading beside a wide diagram, a row more in the
+    // narrow layout, where a stack too short scrolls anyway.
+    expect(declarationsIn(topLevel(), '.section-stack', '--questions-least')).toEqual(['var(--section-head)'])
+    expect(declarationsIn(mediaBlock('(max-width: 899px)'), '.section-stack', '--questions-least')).toEqual([
+      'calc(var(--section-head) + 76px)',
+    ])
+  })
+
+  it('reserves the chat\'s floor for the questions only while the chat is open', () => {
+    expect(declarationsIn(topLevel(), '.section-stack', '--chat-share')).toEqual(['var(--chat-floor)'])
+    expect(
+      declarationsIn(topLevel(), '.section-stack:has(> .stack-section-chat > .section-body[hidden])', '--chat-share'),
+    ).toEqual(['var(--section-head)'])
+    expect(
+      declarationsIn(topLevel(), '.section-stack:not(:has(> .stack-section-chat))', '--chat-share'),
+    ).toEqual(['0px'])
   })
 
   it('defines each floor once and builds the two reserves from them, so a changed floor cannot leave a sum stale', () => {
     const own = (property: string) => declarationsIn(topLevel(), '.section-stack', property)
+    /** Every rule, anywhere in the sheet, that declares `name`. */
+    const declaring = (name: string) =>
+      [...withoutComments.matchAll(/([^{};]+)\{([^{}]*)\}/g)]
+        .filter((match) => match[2]!.split(';').some((d) => d.split(':')[0]!.trim() === name))
+        .map((match) => match[1]!.trim().replace(/\s+/g, ' '))
     const parts = ['--stack-rim', '--section-head', '--splitter', '--questions-floor', '--chat-floor']
     for (const name of [...parts, '--chat-reserve', '--questions-reserve']) {
-      expect(own(name), name).toHaveLength(1)
-      expect(declarationsUsing(new RegExp(`^${name}$`)), `${name} defined elsewhere`).toEqual([])
+      expect(declaring(name), name).toEqual(['.section-stack'])
     }
     // The sums name their parts, not their values.
     const terms = (name: string) =>
@@ -200,22 +219,34 @@ describe('the stack keeps the composer and every heading in reach (#627)', () =>
       ['1x--stack-rim', '3x--section-head', '1x--questions-floor', '2x--splitter'].sort(),
     )
     expect(terms('--questions-reserve').sort()).toEqual(
-      ['1x--stack-rim', '3x--section-head', '1x--chat-floor', '2x--splitter'].sort(),
+      ['1x--stack-rim', '3x--section-head', '1x--chat-share', '2x--splitter'].sort(),
     )
-    // And they come to the numbers the report measured: 264 and 384.
-    const px = (name: string): number => {
-      const expression = own(name)[0]!
+    // And they come to the numbers measured, for every value the chat's
+    // share takes: open, shut, absent.
+    const px = (name: string, overrides: Record<string, string> = {}): number => {
+      const expression = (overrides[name] ?? own(name)[0]!)
         .replace(/var\((--[\w-]+)\)/g, (_, inner: string) =>
-          inner === '--step' ? '8' : `(${px(inner)})`,
+          inner === '--step' ? '8' : `(${px(inner, overrides)})`,
         )
         .replace(/calc\(/g, '(')
         .replace(/px/g, '')
       expect(expression, name).toMatch(/^[\d\s()+*.-]+$/)
       return Function(`return ${expression}`)() as number
     }
+    const share = (selector: string) => declarationsIn(topLevel(), selector, '--chat-share')[0]!
     expect(px('--chat-floor')).toBe(248)
     expect(px('--chat-reserve')).toBe(264)
     expect(px('--questions-reserve')).toBe(384)
+    expect(
+      px('--questions-reserve', {
+        '--chat-share': share('.section-stack:has(> .stack-section-chat > .section-body[hidden])'),
+      }),
+    ).toBe(169)
+    expect(
+      px('--questions-reserve', {
+        '--chat-share': share('.section-stack:not(:has(> .stack-section-chat))'),
+      }),
+    ).toBe(136)
   })
 
   it('scrolls the stack below the floors rather than clipping it', () => {

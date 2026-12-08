@@ -65,25 +65,34 @@ describe('contentBoxOf', () => {
 
   it('answers nothing where there is no layout to ask', () => {
     vi.stubGlobal('getComputedStyle', undefined)
-    expect(contentBoxOf({ getBoundingClientRect: () => ({ width: 1, height: 1 }) })).toBeNull()
+    expect(contentBoxOf({ clientWidth: 1, clientHeight: 1 })).toBeNull()
     vi.stubGlobal('getComputedStyle', () => ({}))
     expect(contentBoxOf({})).toBeNull()
     expect(contentBoxOf(null)).toBeNull()
   })
 
-  it('takes the padding and the border off the element’s box', () => {
+  it('takes the padding off the element’s client box (the border is already outside it)', () => {
     vi.stubGlobal('getComputedStyle', () => ({
       paddingLeft: '10px',
       paddingRight: '6px',
       paddingTop: '4px',
       paddingBottom: '',
       borderLeftWidth: '1px',
-      borderRightWidth: '1px',
       borderTopWidth: '2px',
-      borderBottomWidth: '2px',
     }))
-    const element = { getBoundingClientRect: () => ({ width: 640, height: 520 }) }
-    expect(contentBoxOf(element)).toEqual({ width: 622, height: 512 })
+    expect(contentBoxOf({ clientWidth: 638, clientHeight: 516 })).toEqual({ width: 622, height: 512 })
+  })
+
+  it('reads the layout size, not the painted box, as the observer does (#627)', () => {
+    // A host scaling in as a dialog opens paints at 80% of the size it lays
+    // out at; the observer will report the layout size, so the opening must.
+    vi.stubGlobal('getComputedStyle', () => ({}))
+    const scaled = {
+      clientWidth: 1000,
+      clientHeight: 500,
+      getBoundingClientRect: () => ({ width: 800, height: 400 }),
+    }
+    expect(contentBoxOf(scaled)).toEqual({ width: 1000, height: 500 })
   })
 })
 
@@ -148,7 +157,7 @@ describe('a shell narrower than the window (#627)', () => {
   })
 
   const element = (width: number, height: number) =>
-    ({ getBoundingClientRect: () => ({ width, height }) }) as unknown as Element
+    ({ clientWidth: width, clientHeight: height }) as unknown as Element
 
   it('opens already clamped to its host, and hands the shell the box it opened on', () => {
     const editor = mountEditorWith(element(620, 700), host, {})

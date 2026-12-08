@@ -1670,15 +1670,20 @@ export const App = ({
 
   // The clamps follow the shell's own box (#627): a host shorter or narrower
   // than the window bounds the sections and the stack, not the window. The
-  // shell's size does not depend on what it holds (it is a size container), so
-  // the widths this dispatches cannot feed back into what it measures. Where
-  // there is no ResizeObserver, the window stands in, as it always did.
+  // shell's height is explicit (`100dvh`, capped at its host's), never what
+  // it holds, so the sizes this feeds cannot feed back into what it measures.
+  // The height is also written straight onto the shell as `--shell-height`,
+  // the length the panels and the narrow rows are shares of: in the observer's
+  // callback, so it lands before the frame paints rather than a render later.
+  // Where there is no ResizeObserver, the window stands in, as it always did.
   const shellRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const shell = shellRef.current;
     const dispatchBox = (box: ShellBox) => {
       const action = shellResized(box);
-      if (action !== null) dispatchWorkspace(action);
+      if (action === null) return;
+      shell?.style.setProperty("--shell-height", `${box.height}px`);
+      dispatchWorkspace(action);
     };
     if (shell === null || typeof ResizeObserver === "undefined") {
       const resized = () => dispatchBox(windowBox());
@@ -1900,6 +1905,12 @@ export const App = ({
   );
   const conversationHidden = workspace.conversation.hidden;
   const shellStyle = {
+    // The shell's height, as the lengths inside it read it (#627): the opening
+    // box's on the first render, then what the observer measured. With none
+    // (no window to measure), the sheet falls back to the viewport's.
+    ...(workspace.viewportHeight > 0
+      ? { "--shell-height": `${workspace.viewportHeight}px` }
+      : {}),
     // A hidden column gives its grid track back to the canvas; the dragged
     // width stays in state, waiting for the reopen (#294).
     "--conversation-width": conversationHidden

@@ -1082,12 +1082,6 @@ export const shellWatchers = (
   };
 };
 
-/**
- * A shell's opening, in one value (#619, ADR 0167): the state its first render
- * draws and the watchers that keep and tell its panes, both under the one key
- * given here, so the key cannot reach the one and miss the other. The handle's
- * `panes()` before the first render reads `state` from the same function.
- */
 /** A shell's size, as the clamps read it (#627). */
 export interface ShellBox {
   readonly width: number;
@@ -1119,30 +1113,28 @@ export const openingShellBox = (
  * A host element's content box, the space its shell will fill, or `null`
  * where there is no layout to ask (no DOM, or an object that is not an
  * element, as in a test).
+ *
+ * Its layout size, not its painted box (#627): `clientWidth`/`clientHeight`
+ * (inside the border, outside any scrollbar) less the padding, which is what
+ * the shell's `ResizeObserver` reports as `contentRect`. A host under a
+ * transform, such as a dialog scaling in as it opens, paints smaller than it
+ * lays out; measured by its painted box it would open clamped to a size the
+ * observer never confirms, and a clamp does not come back.
  */
 export const contentBoxOf = (element: unknown): ShellBox | null => {
+  const host = element as { clientWidth?: unknown; clientHeight?: unknown } | null;
   if (
     typeof globalThis.getComputedStyle !== "function" ||
-    typeof (element as Element | null)?.getBoundingClientRect !== "function"
+    typeof host?.clientWidth !== "number" ||
+    typeof host.clientHeight !== "number"
   ) {
     return null;
   }
-  const box = (element as Element).getBoundingClientRect();
   const style = globalThis.getComputedStyle(element as Element);
-  const px = (value: string) => Number.parseFloat(value) || 0;
+  const px = (value: string | undefined) => Number.parseFloat(value ?? "") || 0;
   return {
-    width:
-      box.width -
-      px(style.paddingLeft) -
-      px(style.paddingRight) -
-      px(style.borderLeftWidth) -
-      px(style.borderRightWidth),
-    height:
-      box.height -
-      px(style.paddingTop) -
-      px(style.paddingBottom) -
-      px(style.borderTopWidth) -
-      px(style.borderBottomWidth),
+    width: host.clientWidth - px(style.paddingLeft) - px(style.paddingRight),
+    height: host.clientHeight - px(style.paddingTop) - px(style.paddingBottom),
   };
 };
 
@@ -1166,6 +1158,12 @@ export const shellResized = (box: ShellBox): VisualWorkspaceAction | null =>
       }
     : null;
 
+/**
+ * A shell's opening, in one value (#619, ADR 0167): the state its first render
+ * draws and the watchers that keep and tell its panes, both under the one key
+ * given here, so the key cannot reach the one and miss the other. The handle's
+ * `panes()` before the first render reads `state` from the same function.
+ */
 export const shellOpening = (
   viewportWidth: number,
   viewportHeight: number,
