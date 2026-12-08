@@ -47,6 +47,18 @@ viewport. CONSUMING-YARRAMATE.md lists what counts. A host that overrides
 900px (the window's width) the editor takes the viewport's height whatever the
 host, so a host that holds it to a shorter frame there keeps its own rule.
 
+### The editor keeps its panes where the host names a key (#619)
+
+**feat:** a mount that passes `panesKey` keeps its panes (tree, stack, stack
+width) in the browser under `yarramate-visual.panes.<key>`, and opens on them
+next time: on the next visit and on a remount. They are written when the panes
+settle, at the moments `onPanesChange` is told. Opening, a host's `panes` wins
+over what is kept, key by key. A mount without a key keeps nothing, so two
+editors on one page share panes only when given one key. What is kept is read
+like `setPanes` input (junk dropped, the width clamped to the window), and a
+browser that refuses storage gives an editor that keeps nothing. The session
+server's own page keeps its panes under `session`. ADR 0167.
+
 ## 1.42.0
 
 ### A `supersedes` list names each predecessor once (YM316)

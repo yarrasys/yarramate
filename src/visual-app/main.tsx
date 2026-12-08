@@ -3,6 +3,7 @@ import ElkWorker from 'elkjs/lib/elk-worker.min.js?worker'
 import { App } from './App.js'
 import { installLayoutEngine, workerLayoutEngine } from './elk-layout.js'
 import { createSocketHost } from './socket-host.js'
+import { SESSION_PAGE_PANES_KEY } from './workspace-state.js'
 import './styles.css'
 
 const mount = document.getElementById('visual-session')
@@ -29,4 +30,9 @@ installLayoutEngine(workerLayoutEngine(() => new ElkWorker()))
 
 // No StrictMode: its double mount would open the session socket twice, and this
 // bundle only ever runs as the production build the session server serves.
-createRoot(mount).render(<App host={createSocketHost()} />)
+//
+// The standalone editor keeps its panes as it keeps its style (#619, ADR 0167):
+// under `yarramate-visual.panes.session`, a key no embedder's mount shares.
+createRoot(mount).render(
+  <App host={createSocketHost()} panesKey={SESSION_PAGE_PANES_KEY} />,
+)

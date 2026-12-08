@@ -679,6 +679,40 @@ viewer.setPanes({ stack: 'open' }) // the tree stays collapsed
   canvas, the stack across the foot. A collapsed pane is drawn there as its
   thin reopen strip, and the canvas takes the height it gave up.
 
+The editor keeps its panes between visits where you name a key (ADR 0167):
+
+```ts
+// The Canvas tab keeps the reviewer's panes; the dialog's viewer keeps its own.
+const tab = mountEditor(tabBody, { store, workspace, panesKey: 'canvas-tab' })
+const viewer = mountEditor(dialogBody, {
+  store,
+  workspace,
+  readOnly: true,
+  panesKey: 'publish-dialog',
+  panes: { tree: 'collapsed', stack: 'collapsed' },
+})
+```
+
+- With `panesKey: 'canvas-tab'` the editor reads
+  `yarramate-visual.panes.canvas-tab` from `localStorage` when it opens, and
+  writes it whenever the panes settle: the moments `onPanesChange` is told, so
+  never at mount and never during a drag. The reviewer's changes and your
+  `setPanes` are kept alike.
+- **No key, nothing kept.** There is no default key, because a page can hold
+  two editors: one key for a tab and a dialog would open each the way the other
+  was left. Give two mounts the same key only when they are one place for the
+  reviewer.
+- Opening, key by key: the editor's defaults, then what is kept, then your
+  `panes`. The viewer above opens canvas-only every time, and keeps the width the
+  reviewer dragged its stack to when they opened it.
+- A kept value is read the way `setPanes` input is: junk is dropped key by key,
+  and a kept width is clamped to the window it opens in.
+- A browser with no storage, or one that refuses it, gives an editor that works
+  and keeps nothing. A viewer keeps its panes too. Only the panes are kept, not
+  section heights, folded branches or the bottom panel.
+- The session server's own page keeps its panes under
+  `yarramate-visual.panes.session`.
+
 `stagedCount()` is the number the Changes heading shows, read from state, so it
 answers with the session panel hidden. `onStagedChange(count)` is called when
 it changes (stage, unstage, discard, undo, redo, commit), never with the same

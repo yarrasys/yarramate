@@ -136,6 +136,16 @@ export interface MountOptions extends LocalHostOptions {
    */
   readonly panes?: Partial<EditorPanes>
   /**
+   * Where this mount keeps its panes between visits (#619, ADR 0167). Absent:
+   * it keeps nothing. With `'canvas-tab'` the editor reads
+   * `yarramate-visual.panes.canvas-tab` from the browser's storage when it
+   * opens and writes it whenever the panes settle, at the moments
+   * `onPanesChange` is told. Opening, `panes` wins over what is kept, key by
+   * key. There is no default: two mounts on one page share panes only when
+   * the host gives them one key.
+   */
+  readonly panesKey?: string
+  /**
    * Told every time the panes settle on something new (#619): the reviewer's
    * hide and show, the end of their separator drag, an arrow-key resize, a
    * viewport change that clamps the width, and the host's own `setPanes`, so
@@ -376,6 +386,7 @@ const mountOver = (
     options.branding,
     {
       panes: options.panes,
+      panesKey: options.panesKey,
       onPanesChange: options.onPanesChange,
       onStagedChange: options.onStagedChange,
     },
@@ -401,7 +412,10 @@ const renderShell = (
   view?: string,
   onFirstModel?: () => void,
   branding?: Branding,
-  panes: Pick<MountOptions, 'panes' | 'onPanesChange' | 'onStagedChange'> = {},
+  panes: Pick<
+    MountOptions,
+    'panes' | 'panesKey' | 'onPanesChange' | 'onStagedChange'
+  > = {},
 ): MountedEditor => {
   // What `panes()` answers before the shell has rendered: the state it opens
   // in, built the way the shell builds it. Replaced by the last real panes at
@@ -411,6 +425,7 @@ const renderShell = (
       typeof window === 'undefined' ? 0 : window.innerWidth,
       typeof window === 'undefined' ? 0 : window.innerHeight,
       panes.panes,
+      panes.panesKey,
     ),
   )
   // No StrictMode: its double mount would open the host twice, and a host with
@@ -433,6 +448,7 @@ const renderShell = (
       onFirstModel={onFirstModel}
       branding={branding}
       initialPanes={panes.panes}
+      panesKey={panes.panesKey}
       onPanesChange={panes.onPanesChange}
       onStagedChange={panes.onStagedChange}
       onReady={(pointer) => {

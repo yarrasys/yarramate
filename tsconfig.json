@@ -28,6 +28,7 @@
     "test/query-fields.test.ts",
     "test/visual-local-host.test.ts",
     "test/visual-mount.test.ts",
+    "test/visual-panes-persist.test.ts",
     "test/query-panel.test.ts",
     "test/save-view.test.ts",
     "test/graph-canvas-layout.test.ts",

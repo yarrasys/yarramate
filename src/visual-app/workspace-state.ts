@@ -822,17 +822,74 @@ const namedPanesAction = (
 });
 
 /**
- * The state a mount opens in, with the host's panes already applied (#619):
- * built before the first render, so a canvas-only viewer never draws the tree
- * and the stack for a frame first.
+ * Where the browser keeps a mount's panes (#619, ADR 0167): this prefix and
+ * the key the host names. A pane is the reviewer's, like the style preset, so
+ * it lives with the browser; but a page can hold two editors, so there is no
+ * default key, and a mount without one keeps nothing.
+ */
+export const PANES_STORAGE_PREFIX = "yarramate-visual.panes.";
+
+/** The key the session server's own page keeps its panes under (#619). */
+export const SESSION_PAGE_PANES_KEY = "session";
+
+const panesStorageKey = (key: string | undefined) =>
+  typeof key === "string" && key !== "" ? PANES_STORAGE_PREFIX + key : null;
+
+/**
+ * What the browser holds under a mount's key, parsed and nothing more: it is
+ * read through `panesAction` like any host input, so junk is dropped there key
+ * by key. No key, no storage, a refused read or text that is not JSON all
+ * answer `undefined`, which names no panes.
+ */
+export const readStoredPanes = (key: string | undefined): unknown => {
+  const storageKey = panesStorageKey(key);
+  if (storageKey === null) return undefined;
+  try {
+    const held = globalThis.localStorage?.getItem(storageKey);
+    return typeof held === "string" ? (JSON.parse(held) as unknown) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Keeps a mount's panes under its key; a refusal keeps nothing, silently. */
+export const storePanes = (key: string | undefined, panes: EditorPanes) => {
+  const storageKey = panesStorageKey(key);
+  if (storageKey === null) return;
+  try {
+    globalThis.localStorage?.setItem(
+      storageKey,
+      JSON.stringify({
+        tree: panes.tree,
+        stack: panes.stack,
+        stackWidth: panes.stackWidth,
+      }),
+    );
+  } catch {
+    // Private mode, a sandbox, a full quota: the panes hold for this visit.
+  }
+};
+
+/**
+ * The state a mount opens in, with its panes already applied (#619): built
+ * before the first render, so a canvas-only viewer never draws the tree and the
+ * stack for a frame first. Key by key, the editor's defaults, then what the
+ * browser kept under `panesKey`, then the host's `panes`. The handle's
+ * `panes()` before the first render and the shell's initializer both call
+ * this, so they cannot disagree; `create` lets the shell pass its own import.
  */
 export const openingWorkspaceState = (
   viewportWidth: number,
   viewportHeight: number,
   panes?: Partial<EditorPanes> | null,
+  panesKey?: string,
+  create: typeof createVisualWorkspaceState = createVisualWorkspaceState,
 ): VisualWorkspaceState =>
   visualWorkspaceReducer(
-    createVisualWorkspaceState(viewportWidth, viewportHeight),
+    visualWorkspaceReducer(
+      create(viewportWidth, viewportHeight),
+      panesAction(readStoredPanes(panesKey)),
+    ),
     panesAction(panes),
   );
 
@@ -926,10 +983,14 @@ export const shellWatchers = (
   opening: VisualWorkspaceState,
   openingStaged: number,
   listeners: () => ShellListeners,
+  panesKey?: string,
 ) => {
-  const panesWatch = changeWatcher(panesOf(opening), samePanes, (panes) =>
-    listeners().onPanesChange?.(panes),
-  );
+  // Kept and told at the same moments (ADR 0167): once per settled change,
+  // nothing at mount, nothing while a drag holds.
+  const panesWatch = changeWatcher(panesOf(opening), samePanes, (panes) => {
+    storePanes(panesKey, panes);
+    listeners().onPanesChange?.(panes);
+  });
   const stagedWatch = changeWatcher(openingStaged, Object.is, (count) =>
     listeners().onStagedChange?.(count),
   );

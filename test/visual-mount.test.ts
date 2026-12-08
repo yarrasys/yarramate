@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const root = vi.hoisted(() => ({
   render: vi.fn(),
@@ -1025,5 +1025,49 @@ describe('the pane and staged half of the handle (#619)', () => {
     first.setPanes({ stackWidth: 380 })
     expect(one.setPanes).toHaveBeenCalledOnce()
     expect(two.setPanes).not.toHaveBeenCalled()
+  })
+})
+
+// #619 item 1, ADR 0167: the handle's `panes()` before the first render is the
+// opening state the shell will draw, kept panes included.
+describe('a mount with a panesKey (#619)', () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const held = new Map<string, string>()
+  beforeEach(() => {
+    vi.clearAllMocks()
+    held.clear()
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => held.get(key) ?? null,
+        setItem: (key: string, value: string) => held.set(key, value),
+      },
+    })
+  })
+  afterAll(() => {
+    if (previous === undefined) Reflect.deleteProperty(globalThis, 'localStorage')
+    else Object.defineProperty(globalThis, 'localStorage', previous)
+  })
+
+  it('answers the kept panes, under the host’s own, before the shell has rendered', () => {
+    held.set(
+      'yarramate-visual.panes.canvas-tab',
+      JSON.stringify({ tree: 'collapsed', stack: 'collapsed', stackWidth: 400 }),
+    )
+    const editor = mountEditorWith({} as Element, host, {
+      panesKey: 'canvas-tab',
+      panes: { stack: 'open' },
+    })
+    // No window here, so the width clamps to the floor: the tree is what was
+    // kept, the stack what the host said.
+    expect(editor.panes()).toMatchObject({ tree: 'collapsed', stack: 'open' })
+    const props = (root.render.mock.calls[0]![0] as { props: { panesKey?: string } }).props
+    expect(props.panesKey).toBe('canvas-tab')
+  })
+
+  it('answers the defaults with no key, whatever is kept', () => {
+    held.set('yarramate-visual.panes.canvas-tab', JSON.stringify({ tree: 'collapsed' }))
+    const editor = mountEditorWith({} as Element, host, {})
+    expect(editor.panes()).toMatchObject({ tree: 'open', stack: 'open' })
   })
 })
