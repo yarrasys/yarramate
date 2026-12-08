@@ -394,6 +394,12 @@ const editor = mountEditor(document.querySelector('#editor')!, {
 editor.unmount()
 ```
 
+The editor fills its host: give the element a height (a sized grid or flex
+cell, an absolutely placed frame, a dialog body with a height) and the editor is
+exactly that tall, up to the viewport's height. A host with no definite height
+gets the viewport's, which is what a full-page mount wants. Below 900px wide the
+editor stacks its panes and always takes the viewport's height (#618).
+
 A page whose engine runs on a server mounts over the socket host instead
 (ADR 0156): `createSocketHost({ session: 'session', socket: 'socket' })`
 fetches the snapshot from the first route, connects the second with

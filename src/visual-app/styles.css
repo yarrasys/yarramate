@@ -80,7 +80,14 @@ body {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
+  /* The viewport's height, held to the host's (#618). A host with a definite
+     height (a sized tab, a dialog body, an absolutely placed frame) caps the
+     shell at exactly that, so nothing spills past its bottom. A host without
+     one, such as the session page's bare `<div>`, leaves the percentage
+     unresolved, which CSS treats as `none`, and the shell fills the viewport
+     as it always has. The narrow layout lifts the cap below. */
   height: 100dvh;
+  max-height: 100%;
   overflow: hidden;
   background: var(--paper);
   color: var(--ink);
@@ -2187,6 +2194,13 @@ a.brand:focus-visible {
 }
 
 @media (max-width: 899px) {
+  /* The narrow layout stacks tree, canvas and stack in rows sized against the
+     viewport (34dvh, 30dvh, 56dvh), so it keeps the viewport's height: held to
+     a short host, those rows left the canvas row at 0px (#618). */
+  .visual-shell {
+    max-height: none;
+  }
+
   .command-strip {
     gap: calc(var(--step) * 0.5);
     padding-inline: var(--step);

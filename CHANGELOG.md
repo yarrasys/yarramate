@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### The editor fills its host, not the viewport (#618)
+
+**fix:** `.visual-shell` was `height: 100dvh`, so an editor mounted in anything
+shorter than the window (a tab, a dialog) ran the viewport's height and spilled
+past its host's bottom, over whatever came next. The shell is now held to its
+host's height whenever the host has a definite one. A host without one, such as
+a full-page mount or the session server's own page, still gets the viewport's
+height, so those look as they did. Below 900px wide the stacked layout keeps the
+viewport's height as before.
+
+For hosts: give the element you mount into a height and the editor is that tall,
+up to the viewport. A host that overrides `.visual-shell`'s height to `100%` to
+work around this can drop the override; it keeps working until then.
+
 ## 1.42.0
 
 ### A `supersedes` list names each predecessor once (YM316)
