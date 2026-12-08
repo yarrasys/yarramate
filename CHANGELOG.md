@@ -11,13 +11,23 @@ that never draws the view tree or the section stack. The handle gains `panes()`,
 `setPanes(partial)` (merges; the width is clamped as the separator drag clamps
 it) and `stagedCount()`. Two callbacks, `onPanesChange` and `onStagedChange`,
 hear every pane change and every new staged count, the reviewer's and the
-host's alike. A drag is heard once, when it lets go.
+host's alike. A drag is heard once, when it lets go. The staged count moves on
+stage, unstage, discard, undo, redo and commit. `panes: null`, as a first
+visit's stored panes parse to, opens on the defaults.
 
 For hosts: stop pressing "Hide the view tree" and "Hide the session panel" by
 their labels, and stop reading "N staged" out of the Changes heading. Both
 answers are now on the handle, and the staged count holds with the session panel
 hidden. The positional `mountEditorWith(element, host, sections, ...)` form is
 unchanged and does not take these; use the options form. ADR 0166.
+
+**fix:** below 900px wide, hiding the view tree broke the layout. The wide
+four-column template for a hidden tree outranked the narrow single column, so
+the canvas came out a few pixels wide, or under 100px tall with the stack
+hidden too. This was old for the reviewer's own "Hide the view tree" click;
+the canvas-only mount above made it the default. The narrow layout now stays
+one column, the tree's reopen strip lies across the top as the stack's lies
+across the foot, and the canvas takes the height a hidden pane gives up.
 
 ## 1.42.0
 

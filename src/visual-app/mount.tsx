@@ -130,8 +130,9 @@ export interface MountOptions extends LocalHostOptions {
    * The panes the editor opens with (#619, ADR 0166): the view tree, the
    * section stack, and the stack's width. Applied before the first paint, so
    * `{ tree: 'collapsed', stack: 'collapsed' }` mounts a canvas-only editor
-   * that never shows either. A key left out takes the editor's default; the
-   * width goes through the clamp the separator drag uses.
+   * that never shows either. A key left out takes the editor's default, and a
+   * value that is not an object (`null` from a first visit's stored panes)
+   * names none; the width goes through the clamp the separator drag uses.
    */
   readonly panes?: Partial<EditorPanes>
   /**
@@ -144,7 +145,8 @@ export interface MountOptions extends LocalHostOptions {
   readonly onPanesChange?: (panes: EditorPanes) => void
   /**
    * Told when the number of staged changes changes (#619): stage, unstage,
-   * commit, discard, or a refresh that drops rows. Never the same number
+   * discard, undo, redo, commit. A refresh never moves it: a clean one keeps
+   * the staged rows and one over moved content refuses. Never the same number
    * twice in a row, and nothing at mount. Read from state, so it holds with
    * the session panel hidden. A viewer never stages, so it is never called.
    */

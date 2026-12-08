@@ -797,9 +797,16 @@ export const samePanes = (left: EditorPanes, right: EditorPanes) =>
 /**
  * A host's partial panes as the action that sets them. Only the values a pane
  * can take travel: anything else a caller passes at runtime is left out, which
- * keeps that pane as it is.
+ * keeps that pane as it is. Anything that is not an object at all - `null`
+ * from `JSON.parse` of a key a first visit has not written, `undefined` - names
+ * no panes, and so changes none.
  */
-export const panesAction = (
+export const panesAction = (panes: unknown): VisualWorkspaceAction => {
+  if (panes === null || typeof panes !== "object") return { type: "panes.set" };
+  return namedPanesAction(panes as Partial<EditorPanes>);
+};
+
+const namedPanesAction = (
   panes: Partial<EditorPanes>,
 ): VisualWorkspaceAction => ({
   type: "panes.set",
@@ -822,13 +829,12 @@ export const panesAction = (
 export const openingWorkspaceState = (
   viewportWidth: number,
   viewportHeight: number,
-  panes?: Partial<EditorPanes>,
-): VisualWorkspaceState => {
-  const created = createVisualWorkspaceState(viewportWidth, viewportHeight);
-  return panes === undefined
-    ? created
-    : visualWorkspaceReducer(created, panesAction(panes));
-};
+  panes?: Partial<EditorPanes> | null,
+): VisualWorkspaceState =>
+  visualWorkspaceReducer(
+    createVisualWorkspaceState(viewportWidth, viewportHeight),
+    panesAction(panes),
+  );
 
 /** What the Changes heading counts: model rows plus view rows (#619). */
 export const stagedCountOf = (changeset: {
@@ -866,6 +872,76 @@ export const changeWatcher = <T>(
     release: () => {
       held = false;
       flush();
+    },
+  };
+};
+
+/**
+ * The pointer the shell hands its host (#619), over a context the shell
+ * refreshes every render. What the pointer dispatches is also reduced into
+ * that context at once, so a host's `setPanes` then `panes()` reads back what
+ * it set before React has rendered it; the next render overwrites the context
+ * with the reducer's own state, which is the same state.
+ */
+export const shellPointerFor = (
+  context: { current: EditorPointerContext },
+  dispatch: (action: VisualWorkspaceAction) => void,
+  seedDraftKind: (kind: string | undefined) => void,
+  replaceDecorations: (decorations: DecorationMap) => void,
+  navigate: (viewId: string) => void,
+): EditorPointer =>
+  editorPointerFor(
+    () => context.current,
+    (action) => {
+      context.current = {
+        ...context.current,
+        workspace: visualWorkspaceReducer(context.current.workspace, action),
+      };
+      dispatch(action);
+    },
+    seedDraftKind,
+    replaceDecorations,
+    navigate,
+  );
+
+/** The two callbacks a host passes to hear the shell (#619). */
+export interface ShellListeners {
+  readonly onPanesChange?: (panes: EditorPanes) => void;
+  readonly onStagedChange?: (count: number) => void;
+}
+
+/**
+ * What tells a host about the panes and the staged count (#619). The shell
+ * calls `observe` after every render it commits, and `dragging` from the
+ * separator. The listeners are read at call time, so a host that passes new
+ * callbacks is heard through the new ones.
+ *
+ * A drag holds the pane watcher, so a host hears the width the reviewer let go
+ * at. A hidden stack cannot be dragged, so a stack that hides releases any
+ * hold, which a host's `setPanes({ stack: 'collapsed' })` mid-drag would
+ * otherwise have left on for good. One edge stays: a move React has not yet
+ * rendered when the pointer lets go is told as a second event after the first.
+ */
+export const shellWatchers = (
+  opening: VisualWorkspaceState,
+  openingStaged: number,
+  listeners: () => ShellListeners,
+) => {
+  const panesWatch = changeWatcher(panesOf(opening), samePanes, (panes) =>
+    listeners().onPanesChange?.(panes),
+  );
+  const stagedWatch = changeWatcher(openingStaged, Object.is, (count) =>
+    listeners().onStagedChange?.(count),
+  );
+  return {
+    observe: (workspace: VisualWorkspaceState, stagedCount: number) => {
+      panesWatch.observe(panesOf(workspace));
+      if (workspace.conversation.hidden) panesWatch.release();
+      stagedWatch.observe(stagedCount);
+    },
+    dragging: (on: boolean) => {
+      if (on) panesWatch.hold();
+      else panesWatch.release();
     },
   };
 };

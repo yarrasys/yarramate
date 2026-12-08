@@ -2203,6 +2203,26 @@ a.brand:focus-visible {
     min-height: 0;
   }
 
+  /* The wide rule for a put-away rail is more specific than the one above, so
+     without this its four columns outlived the narrow rows and the canvas came
+     out a few pixels wide (#619). One column here whatever the rail does. */
+  .workspace[data-rail="hidden"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The tree lies across the top here, so its reopen strip does too, and its
+     row is the strip's height, not the tree's 34dvh. */
+  .rail-reopen {
+    flex-direction: row;
+    justify-content: center;
+    width: auto;
+    height: auto;
+    min-height: 24px;
+    padding: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
   /* The rail lies down rather than disappearing: it is the only way to reach
      a saved view now that the strip has no picker, so a narrow window gets a
      shorter tree, not none. */

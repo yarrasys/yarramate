@@ -1417,6 +1417,18 @@ describe('the panes a host mounts with (#619)', () => {
     expect(markup).not.toContain('class="section-stack"')
   })
 
+  it('draws both, without throwing, for panes a first visit stored as null', () => {
+    session.state = session.baseState
+    const markup = renderToStaticMarkup(
+      createElement(App, {
+        host: idleHost,
+        initialPanes: JSON.parse('null') as { tree?: 'open' },
+      }),
+    )
+    expect(markup).toContain('class="view-tree"')
+    expect(markup).toContain('class="section-stack"')
+  })
+
   it('draws both when the host names none', () => {
     const markup = renderWith()
     expect(markup).toContain('class="view-tree"')

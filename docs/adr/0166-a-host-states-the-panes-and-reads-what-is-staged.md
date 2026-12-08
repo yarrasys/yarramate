@@ -30,7 +30,9 @@ own names.
   alike, so one listener sees all of them. A drag is heard once, when the
   pointer lets go.
 - `stagedCount()` and `onStagedChange` read the number the Changes heading
-  shows from state, so they answer with the panel hidden.
+  shows from state, so they answer with the panel hidden. The count moves on
+  stage, unstage, discard, undo, redo and commit; a refresh never moves it, as
+  a clean one keeps the staged rows and one over moved content refuses.
 
 These are a public seam onto state that already existed: the rail's hidden
 flag, the conversation column's hidden flag and width, and the changeset.
@@ -55,7 +57,12 @@ because the panel that would carry the answer is not on the page.
   and a shorthand would be a second name for one state.
 - **Persisting the panes** across visits, as the style preset is. A host that
   wants that can store what `onPanesChange` tells it and pass it back as
-  `panes`. Whether the engine should do it itself is the next slice's question.
+  `panes`. What it reads back may be anything: `JSON.parse` of a key a first
+  visit has not written is `null`. So `panes` and `setPanes` take anything that
+  is not an object as naming no panes, and drop any value a pane cannot take,
+  rather than throwing. Whether the engine should persist itself is the next
+  slice's question.
 - **Container queries** in place of the 899px viewport breakpoint. Below it the
-  editor stacks its panes in rows; the state is kept and drawn that way, and
-  `panes()` reports the state, not the drawing.
+  editor stacks its panes in rows; the state is kept and drawn that way, a
+  collapsed pane as its reopen strip, and `panes()` reports the state, not the
+  drawing.
