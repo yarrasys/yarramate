@@ -73,9 +73,153 @@ describe('the shell height declarations (#618)', () => {
     expect(shellDeclarations(topLevel(), 'height')).toEqual(['100dvh'])
   })
 
-  it('declares max-height: none exactly once inside the 899px block itself', () => {
+  it('keeps the cap at every width: the 899px block declares no max-height for the shell (#627)', () => {
+    // Until #627 the narrow block lifted the cap, because its rows were sized
+    // against the viewport; they are sized against the shell now.
     expect(
       shellDeclarations(mediaBlock('(max-width: 899px)'), 'max-height'),
-    ).toEqual(['none'])
+    ).toEqual([])
+  })
+})
+
+/** Every `selector -> property: value` whose value matches `unit`, in sheet order. */
+const declarationsUsing = (unit: RegExp): string[] => {
+  const found: string[] = []
+  for (const match of withoutComments.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    const selector = match[1]!.trim().replace(/\s+/g, ' ')
+    for (const declaration of match[2]!.split(';')) {
+      const [name, ...value] = declaration.split(':')
+      const text = value.join(':').trim()
+      if (unit.test(text)) found.push(`${selector} -> ${name!.trim()}: ${text}`)
+    }
+  }
+  return found
+}
+
+describe('sizes inside the editor follow its shell (#627)', () => {
+  it('makes the shell a named size container, once', () => {
+    expect(shellDeclarations(topLevel(), 'container')).toEqual([
+      'visual-shell / size',
+    ])
+  })
+
+  it('leaves no viewport height unit but the shell\'s own and the context menu\'s', () => {
+    // The shell's height is the viewport's by design (a host with no height
+    // gets a full-screen editor); the context menu is a fixed overlay over the
+    // window, not a part of the shell.
+    expect(declarationsUsing(/\d(?:d|s|l)?vh\b/)).toEqual([
+      '.visual-shell -> height: 100dvh',
+      '.context-menu -> max-height: 70vh',
+    ])
+  })
+
+  it('sizes the panels and the narrow rows in shares of the shell', () => {
+    // Wide: the numbers the dvh had. Narrow: tree 17, panel 24, stack 47, so
+    // the map keeps about a third of the shell with both panes open (#537),
+    // the tree shows four rows at 900px and the stack holds every floor.
+    expect(declarationsUsing(/\dcqh\b/)).toEqual([
+      '.bottom-panel-body -> max-height: 42cqh',
+      '.query-document -> max-height: 22cqh',
+      '.view-tree -> max-height: 17cqh',
+      '.bottom-panel-body -> max-height: 24cqh',
+      '.section-stack -> max-height: 47cqh',
+    ])
+  })
+
+  it('puts the narrow shares inside the 899px block, and nowhere else', () => {
+    const narrow = mediaBlock('(max-width: 899px)')
+    expect(declarationsIn(narrow, '.view-tree', 'max-height')).toEqual(['17cqh'])
+    expect(declarationsIn(narrow, '.bottom-panel-body', 'max-height')).toEqual(['24cqh'])
+    expect(declarationsIn(narrow, '.section-stack', 'max-height')).toEqual(['47cqh'])
+  })
+})
+
+/** Every `property` declared in rules whose selector is exactly `selector`, in `scope`. */
+const declarationsIn = (scope: string, selector: string, property: string): string[] => {
+  const values: string[] = []
+  for (const match of scope.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    if (match[1]!.trim().replace(/\s+/g, ' ') !== selector) continue
+    for (const declaration of match[2]!.split(';')) {
+      const [name, ...value] = declaration.split(':')
+      if (name?.trim() === property) values.push(value.join(':').trim().replace(/\s+/g, ' '))
+    }
+  }
+  return values
+}
+
+describe('the stack keeps the composer and every heading in reach (#627)', () => {
+  it('pins the chat\'s composer to the foot of the section, over the talk', () => {
+    expect(declarationsIn(topLevel(), '.stack-section-chat .composer', 'position')).toEqual(['sticky'])
+    expect(declarationsIn(topLevel(), '.stack-section-chat .composer', 'bottom')).toEqual(['0'])
+    // Sticky needs the talk not to be a scroll box of its own.
+    expect(declarationsIn(topLevel(), '.stack-section-chat > .section-body > .talk', 'overflow')).toEqual(['visible'])
+  })
+
+  it('keeps the dragged chat height while there is room, and gives way to the other sections when not', () => {
+    expect(declarationsIn(topLevel(), '.stack-section-chat', 'flex')).toEqual(['0 0 var(--chat-height, 300px)'])
+    expect(declarationsIn(topLevel(), '.stack-section-chat', 'max-height')).toEqual([
+      'calc(100% - var(--chat-reserve))',
+    ])
+  })
+
+  it('floors the open chat at its heading, a line of talk and the composer', () => {
+    expect(
+      declarationsIn(topLevel(), '.stack-section-chat:not(:has(> .section-body[hidden]))', 'min-height'),
+    ).toEqual(['var(--chat-floor)'])
+    expect(declarationsIn(topLevel(), '.stack-section-chat', 'min-height')).toEqual([])
+  })
+
+  it('floors every section at its heading, so a squeezed section can still be opened', () => {
+    expect(declarationsIn(topLevel(), '.stack-section', 'min-height')).toEqual(['var(--section-head)'])
+    expect(declarationsIn(topLevel(), '.stack-rim', 'min-height')).toEqual(['var(--stack-rim)'])
+    expect(declarationsIn(topLevel(), '.section-splitter', 'height')).toEqual(['var(--splitter)'])
+  })
+
+  it('lets the questions give way first in a short stack, down to their heading', () => {
+    // One rule, wide and narrow: a share of the stack's own height, so the
+    // stack's border and the strip above it need no constant of their own.
+    expect(declarationsIn(topLevel(), '.stack-section-questions', 'min-height')).toEqual([
+      'clamp( var(--section-head), 100% - var(--questions-reserve), var(--questions-floor) )',
+    ])
+    expect(declarationsIn(mediaBlock('(max-width: 899px)'), '.stack-section-questions', 'min-height')).toEqual([])
+  })
+
+  it('defines each floor once and builds the two reserves from them, so a changed floor cannot leave a sum stale', () => {
+    const own = (property: string) => declarationsIn(topLevel(), '.section-stack', property)
+    const parts = ['--stack-rim', '--section-head', '--splitter', '--questions-floor', '--chat-floor']
+    for (const name of [...parts, '--chat-reserve', '--questions-reserve']) {
+      expect(own(name), name).toHaveLength(1)
+      expect(declarationsUsing(new RegExp(`^${name}$`)), `${name} defined elsewhere`).toEqual([])
+    }
+    // The sums name their parts, not their values.
+    const terms = (name: string) =>
+      [...own(name)[0]!.matchAll(/(?:(\d+) \* )?var\((--[\w-]+)\)/g)].map(
+        (match) => `${match[1] ?? 1}x${match[2]}`,
+      )
+    expect(terms('--chat-reserve').sort()).toEqual(
+      ['1x--stack-rim', '3x--section-head', '1x--questions-floor', '2x--splitter'].sort(),
+    )
+    expect(terms('--questions-reserve').sort()).toEqual(
+      ['1x--stack-rim', '3x--section-head', '1x--chat-floor', '2x--splitter'].sort(),
+    )
+    // And they come to the numbers the report measured: 264 and 384.
+    const px = (name: string): number => {
+      const expression = own(name)[0]!
+        .replace(/var\((--[\w-]+)\)/g, (_, inner: string) =>
+          inner === '--step' ? '8' : `(${px(inner)})`,
+        )
+        .replace(/calc\(/g, '(')
+        .replace(/px/g, '')
+      expect(expression, name).toMatch(/^[\d\s()+*.-]+$/)
+      return Function(`return ${expression}`)() as number
+    }
+    expect(px('--chat-floor')).toBe(248)
+    expect(px('--chat-reserve')).toBe(264)
+    expect(px('--questions-reserve')).toBe(384)
+  })
+
+  it('scrolls the stack below the floors rather than clipping it', () => {
+    expect(declarationsIn(topLevel(), '.section-stack', 'overflow-y')).toEqual(['auto'])
+    expect(declarationsIn(topLevel(), '.section-stack', 'overflow')).toEqual([])
   })
 })

@@ -415,9 +415,29 @@ What does not:
 - `min-height` alone, and `height: 100%` under a parent whose own height is
   `auto`.
 
-Below 900px the editor stacks its panes and takes the viewport's height whatever
-the host. The 900px is the window's width, not the host's: a narrow host in a
-wide window gets the wide layout.
+Everything inside the editor is sized against the editor, not the window
+(#627): the open bottom panel, the stacked rows and the bounds a separator may
+be dragged to are shares of the editor's own box. A short or narrow host gets
+an editor laid out for its size, and the cap holds at every width, so a host
+can drop any `.visual-shell` height override it kept for narrow windows.
+
+Below 900px the editor stacks its panes: the tree across the top, the canvas,
+the stack across the foot, all within the host's height. The 900px is still the
+window's width, not the host's: a narrow host in a wide window gets the wide
+layout. With both panes open the tree takes up to 17% of the editor's height
+and the stack up to 47%, so the map keeps about a third. Both scroll inside
+their rows. A host under 900px wide and shorter than the window keeps a
+scrolling stack, the chat's input a scroll away, until the narrow layout is
+redesigned (#537); collapse a pane there for more room.
+
+In the stack, every section keeps its heading in view, so a squeezed section
+can always be opened again. The open chat keeps its input at its foot, with the
+conversation scrolling above it, and gives up the height it was dragged to
+before the other sections lose their headings. It never goes below 248px (its
+heading, a line of conversation and the input). In a short stack the questions
+give way first, from 128px down to their heading, so the input stays in view.
+Where the stack is too short for all of that, the stack scrolls; nothing is
+cut off.
 
 A page whose engine runs on a server mounts over the socket host instead
 (ADR 0156): `createSocketHost({ session: 'session', socket: 'socket' })`
@@ -669,8 +689,8 @@ viewer.setPanes({ stack: 'open' }) // the tree stays collapsed
   the shell's first render or after `unmount`.
 - `onPanesChange(panes)` hears every change that settles: the reviewer's own
   hide and show, the end of a separator drag (when the pointer lets go, not on
-  every move; rarely twice, and the last is the settled width), an arrow-key resize, a window resize that clamps the
-  width, and your own `setPanes`. It is not called for a change that changes
+  every move; rarely twice, and the last is the settled width), an arrow-key resize, a resize of the editor (the
+  window's, or the host's) that clamps the width, and your own `setPanes`. It is not called for a change that changes
   nothing, nor at mount. After the reviewer's own click, `panes()` is current
   once the editor has rendered; read the value the callback is given, which is
   always the new one.

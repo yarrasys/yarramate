@@ -3,7 +3,12 @@ import ElkWorker from 'elkjs/lib/elk-worker.min.js?worker'
 import { App } from './App.js'
 import { installLayoutEngine, workerLayoutEngine } from './elk-layout.js'
 import { createSocketHost } from './socket-host.js'
-import { SESSION_PAGE_PANES_KEY } from './workspace-state.js'
+import {
+  contentBoxOf,
+  openingShellBox,
+  SESSION_PAGE_PANES_KEY,
+  windowBox,
+} from './workspace-state.js'
 import './styles.css'
 
 const mount = document.getElementById('visual-session')
@@ -33,6 +38,12 @@ installLayoutEngine(workerLayoutEngine(() => new ElkWorker()))
 //
 // The standalone editor keeps its panes as it keeps its style (#619, ADR 0167):
 // under `yarramate-visual.panes.session`, a key no embedder's mount shares.
+// Its opening size is its mount point's, measured as an embedder's is (#627);
+// the bare div has no height of its own, so the window's stands in.
 createRoot(mount).render(
-  <App host={createSocketHost()} panesKey={SESSION_PAGE_PANES_KEY} />,
+  <App
+    host={createSocketHost()}
+    panesKey={SESSION_PAGE_PANES_KEY}
+    openingBox={openingShellBox(contentBoxOf(mount), windowBox())}
+  />,
 )

@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Sizes inside the editor follow its shell, not the window (#627, #618)
+
+**fix:** the open bottom panel, the query document and the narrow layout's rows
+were sized as shares of the window, and the separators' bounds clamped against
+it, so a short host's canvas shrank to a strip when the panel opened (41px in a
+500px host on a 900px window; 209px now). They are shares of the editor's own
+height now, and the bounds follow the editor's box. A host narrower than the
+window opens with the stack already fitted to it. Below 900px wide the editor
+no longer spills past a short host's bottom: the #618 cap holds at every width,
+so a host can drop a `.visual-shell` height override it kept for narrow windows.
+Which layout a host gets is unchanged: the 900px is still the window's width.
+
+Below 900px wide, with both panes open, the tree now takes up to 17% of the
+height and the stack up to 47% (they were 34% and 56%), so the map keeps about
+a third instead of a strip; the open bottom panel takes 24% (was 30%). This
+changes the full-page narrow layout on purpose. A narrow host shorter than the
+window still scrolls the stack to reach the chat (#537).
+
+The chat's input stays at the foot of its section with the conversation
+scrolling above it; a long conversation used to push the input out of sight.
+In a short stack the questions give way first (down to their heading), then
+the chat (down to 248px), so the input stays in view in every wide host; a
+stack too short for all of that scrolls instead of cutting anything off.
+
+**fix:** every section in the stack keeps its heading in view, so a squeezed
+section can always be opened again. On a 900px full page the Properties
+heading was clipped to 13px of its 32; it is whole now, and the palette above
+it is 20px shorter. ADR 0168.
+
 ### A host states the editor's panes and reads what is staged (#619, #618)
 
 **feat:** `mountEditor` and the options form of `mountEditorWith` take `panes`
