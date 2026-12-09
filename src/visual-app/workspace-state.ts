@@ -1149,6 +1149,54 @@ export const contentBoxOf = (element: unknown): ShellBox | null => {
   };
 };
 
+/**
+ * Where the editor stacks (#637): a shell under this many pixels wide lays out
+ * as the stacked column, tree above canvas above the sections. It was the
+ * window's width (a media query), which gave a 700px host in a 1440px window
+ * the wide layout and a canvas 6px across.
+ */
+export const STACKED_BELOW = 900;
+
+/**
+ * The layout a shell of this width gets: its own border box, scrollbars
+ * included, so a scrollbar appearing does not flip the layout. A shell that is
+ * not laid out (no width) says nothing and keeps what it has.
+ */
+export const layoutFor = (shellWidth: number): "stacked" | "wide" | null =>
+  shellWidth > 0 ? (shellWidth < STACKED_BELOW ? "stacked" : "wide") : null;
+
+/** What `settleLayout` needs of a shell: an element's attributes and width. */
+export interface LayoutShell {
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  readonly offsetWidth: number;
+}
+
+/**
+ * Writes the layout a shell's width asks for onto the shell (#637), as
+ * `data-layout`, and says which. `width` is given where it is known (the
+ * window's, with no observer); otherwise the shell is read as the wide layout
+ * would be: where the host sizes to its content, a stacked shell is only as
+ * wide as the stacked layout is, so its own width would keep it stacked at any
+ * window. Taking the attribute off for the read costs one layout, and for a
+ * host with a definite width the answer is the same either way. A shell with no
+ * width (hidden) keeps what it has.
+ */
+export const settleLayout = (
+  shell: LayoutShell,
+  width?: number,
+): "stacked" | "wide" | null => {
+  const had = shell.getAttribute("data-layout");
+  if (width === undefined && had === "stacked") {
+    shell.removeAttribute("data-layout");
+  }
+  const next = layoutFor(width ?? shell.offsetWidth);
+  const kept = next ?? (had === "stacked" || had === "wide" ? had : null);
+  if (kept !== null) shell.setAttribute("data-layout", kept);
+  return kept;
+};
+
 /** The window's size, or nothing where there is no window. */
 export const windowBox = (): ShellBox =>
   typeof window === "undefined"

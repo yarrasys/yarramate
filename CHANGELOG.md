@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### The editor has a floor; below it, it scrolls instead of shrinking (#637)
+
+**fix:** in a host narrower than the editor's content wanted, the editor did not
+shrink to the host, it overflowed it and was cut off. At a 340px host the
+command strip, workspace and diagram were 379px wide (477px with a longer
+strip), `overflow: hidden` took the rest, and nothing past the host's edge could
+be reached. The shell's one grid column was implicit and `auto`, so the strip's
+min-content set the editor's width. The column is named now, `minmax(600px, 1fr)`,
+and the shell scrolls its content (`overflow: auto`). **Below 600px wide the
+editor stops shrinking: it lays out as it does at 600px and the shell, still the
+host's size, scrolls sideways to the rest.** Nothing changes at 600px and above:
+the same boxes as 1.43.0 to the pixel for a host 900px and wider, and no
+scrollbar. A host that sizes to its content (inline-block, a table cell)
+is 600px wide at least; at a narrow window its page scrolls, not the editor.
+
+**fix:** the stacked layout (below 900px) switched on the window's width, so a
+600px or 700px host in a 1440px window got the wide layout, with a diagram 6px
+and 106px across. It follows the editor's own width now: the editor writes
+`data-layout` on itself before the frame paints, the way it writes
+`--shell-height`. A host that did not stack in a wide window now does.
+
+**fix:** the canvas row of the stacked layout has a floor. It was 148px at a
+600x700 host, 0px with the bottom panel open and 36px at 700x300; it is 240px
+(the open panel on top of that), and the tree (72px) and the stack (its
+headings, 155px) keep their floors too. When the three and the shell's height do
+not fit, the shell scrolls down. Where they fit, the 17% and 55% ceilings are
+as they were. The wide layout's canvas is unchanged and has no floor: it is
+219px high in a 1200x300 host and 19px in a 1200x100 one.
+
 ### The canvas refits when its host grows; a host can ask for a fit (#619)
 
 **fix:** a canvas whose framing was still the layout's did not refit when its

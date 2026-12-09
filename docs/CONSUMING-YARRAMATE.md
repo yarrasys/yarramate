@@ -425,17 +425,25 @@ past the host's bottom (this reverses #625's narrow rule). A host can drop any
 `.visual-shell` height override it kept for narrow windows.
 
 Below 900px the editor stacks its panes: the tree across the top, the canvas,
-the stack across the foot, all within the host's height. The 900px is still the
-window's width, not the host's: a narrow host in a wide window gets the wide
-layout. With both panes open the tree takes up to 17% of the editor's height
-and the stack up to 55%, so the canvas keeps 171px of a 900px page; with the
-bottom panel open the narrow canvas is 0px, the panel taking its place. Both
-panes scroll inside their rows. Shutting a section in the stack gives the open
-questions its room, and shutting every section leaves a stack of headings and
-gives the canvas the rest. A
-host under 900px wide and shorter than the window keeps a scrolling stack, the
-chat's input a scroll away, until the narrow layout is redesigned (#537);
-collapse a pane there for more room.
+the stack across the foot. The 900px is the editor's own width, as it measures
+itself, not the window's (#637): a 700px host in a 1440px window is stacked. With
+both panes open the tree takes up to 17% of the editor's height and the stack up
+to 55%, but the canvas row never goes under 240px, the open bottom panel
+excepted, which comes on top of it. Both panes scroll inside their rows. Shutting
+a section in the stack gives the open questions its room, and shutting every
+section leaves a stack of headings and gives the canvas the rest. Collapse a pane
+for more room in a short host.
+
+**The editor has a floor (#637).** It is not laid out for less than 600px wide,
+or for less height than its stacked layout needs (the tree at 72px, the canvas at
+240px, the stack's headings, 155px). A host smaller than that does not get a
+smaller editor: the editor keeps the host's size and scrolls, sideways and down,
+inside it, so nothing is hidden or cut off and the host needs no CSS of its
+own. That is a pain on a phone, and accepted. Above the floor nothing scrolls. A
+host that sizes to its content (an inline-block, a table cell) gets an editor
+600px wide at least, and its page scrolls instead of the editor. A scrollbar
+that takes room (a classic one, 15px) is part of the editor's box: at a host
+600 to 614px wide with the editor scrolling down, it scrolls sideways too.
 
 In the stack, every section keeps its heading in view, so a squeezed section
 can always be opened again. The open chat keeps its input at its foot, with the

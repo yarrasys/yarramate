@@ -31,9 +31,26 @@ const blockAt = (text: string, open: number): string => {
   throw new Error('unbalanced braces in styles.css')
 }
 
+/** The stacked layout's rules (#637), as the 899px block's body used to read:
+ * the text between the sheet's two markers, with the scope prefix cut off each
+ * selector so the rules compare as they always did. */
+const stackedBlock = (): string => {
+  const begin = styles.indexOf('/* stacked:begin */')
+  const end = styles.indexOf('/* stacked:end */')
+  expect(begin, 'no stacked:begin marker').toBeGreaterThan(-1)
+  expect(end, 'no stacked:end marker').toBeGreaterThan(begin)
+  expect(styles.indexOf('/* stacked:begin */', begin + 1), 'two stacked blocks').toBe(-1)
+  return styles
+    .slice(begin, end)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replaceAll(':where(.visual-shell[data-layout="stacked"]) ', '')
+}
+
 /** The top level of the sheet: every at-rule block cut out. */
 const topLevel = (): string => {
-  let text = withoutComments
+  let text = styles
+    .replace(/\/\* stacked:begin \*\/[\s\S]*\/\* stacked:end \*\//, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
   for (let at = text.indexOf('@'); at > -1; at = text.indexOf('@')) {
     const open = text.indexOf('{', at)
     const body = blockAt(text, open)
@@ -81,7 +98,7 @@ describe('the shell height declarations (#618)', () => {
     // Until #627 the narrow block lifted the cap, because its rows were sized
     // against the viewport; they are sized against the shell now.
     expect(
-      shellDeclarations(mediaBlock('(max-width: 899px)'), 'max-height'),
+      shellDeclarations(stackedBlock(), 'max-height'),
     ).toEqual([])
   })
 })
@@ -119,15 +136,15 @@ describe('sizes inside the editor follow its shell (#627)', () => {
       '.visual-shell -> height: 100dvh',
       '.bottom-panel-body -> max-height: calc(var(--shell-height, 100dvh) * 0.42)',
       '.query-document -> max-height: calc(var(--shell-height, 100dvh) * 0.22)',
-      '.view-tree -> max-height: calc(var(--shell-height, 100dvh) * 0.17)',
-      '.bottom-panel-body -> max-height: calc(var(--shell-height, 100dvh) * 0.24)',
-      '.section-stack -> max-height: calc(var(--shell-height, 100dvh) * 0.55)',
+      ':where(.visual-shell[data-layout="stacked"]) .view-tree -> max-height: calc(var(--shell-height, 100dvh) * 0.17)',
+      ':where(.visual-shell[data-layout="stacked"]) .bottom-panel-body -> max-height: calc(var(--shell-height, 100dvh) * 0.24)',
+      ':where(.visual-shell[data-layout="stacked"]) .section-stack -> max-height: calc(var(--shell-height, 100dvh) * 0.55)',
       '.context-menu -> max-height: 70vh',
     ])
   })
 
   it('puts the narrow shares inside the 899px block, the stack as a ceiling it fills only as its sections ask', () => {
-    const narrow = mediaBlock('(max-width: 899px)')
+    const narrow = stackedBlock()
     expect(declarationsIn(narrow, '.view-tree', 'max-height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.17)'])
     expect(declarationsIn(narrow, '.bottom-panel-body', 'max-height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.24)'])
     expect(declarationsIn(narrow, '.section-stack', 'max-height')).toEqual(['calc(var(--shell-height, 100dvh) * 0.55)'])
@@ -190,11 +207,11 @@ describe('the stack keeps the composer and every heading in reach (#627)', () =>
     expect(declarationsIn(topLevel(), '.stack-section-questions', 'min-height')).toEqual([
       'clamp( var(--questions-least), 100% - var(--questions-reserve), var(--questions-floor) )',
     ])
-    expect(declarationsIn(mediaBlock('(max-width: 899px)'), '.stack-section-questions', 'min-height')).toEqual([])
+    expect(declarationsIn(stackedBlock(), '.stack-section-questions', 'min-height')).toEqual([])
     // Their least is the heading beside a wide diagram, a row more in the
     // narrow layout, where a stack too short scrolls anyway.
     expect(declarationsIn(topLevel(), '.section-stack', '--questions-least')).toEqual(['var(--section-head)'])
-    expect(declarationsIn(mediaBlock('(max-width: 899px)'), '.section-stack', '--questions-least')).toEqual([
+    expect(declarationsIn(stackedBlock(), '.section-stack', '--questions-least')).toEqual([
       'calc(var(--section-head) + 76px)',
     ])
   })

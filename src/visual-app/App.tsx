@@ -69,6 +69,7 @@ import {
   createVisualWorkspaceState,
   openingShellBox,
   shellOpening,
+  settleLayout,
   shellResized,
   windowBox,
   type ShellBox,
@@ -1691,24 +1692,36 @@ export const App = ({
     if (shell !== null && shell.clientHeight > 0) {
       shell.style.setProperty("--shell-height", `${shell.clientHeight}px`);
     }
-    const dispatchBox = (box: ShellBox) => {
+    // The layout follows the shell's own width (#637), written straight onto
+    // it like the height, so the frame that paints the new width already has
+    // the new layout. A shell never measured has no attribute and draws the
+    // wide layout.
+    const settle = (width?: number) => {
+      if (shell !== null) settleLayout(shell, width);
+    };
+    settle();
+    const dispatchBox = (box: ShellBox, settleOn: () => void) => {
       const action = shellResized(box);
       if (action === null) return;
       shell?.style.setProperty("--shell-height", `${box.height}px`);
+      settleOn();
       dispatchWorkspace(action);
     };
     if (shell === null || typeof ResizeObserver === "undefined") {
-      const resized = () => dispatchBox(windowBox());
+      const resized = () => {
+        const box = windowBox();
+        dispatchBox(box, () => settle(box.width));
+      };
       window.addEventListener("resize", resized);
       return () => window.removeEventListener("resize", resized);
     }
     const observer = new ResizeObserver((entries) => {
       const entry = entries.at(-1);
       if (entry === undefined) return;
-      dispatchBox({
-        width: entry.contentRect.width,
-        height: entry.contentRect.height,
-      });
+      dispatchBox(
+        { width: entry.contentRect.width, height: entry.contentRect.height },
+        () => settle(),
+      );
     });
     observer.observe(shell);
     return () => observer.disconnect();
