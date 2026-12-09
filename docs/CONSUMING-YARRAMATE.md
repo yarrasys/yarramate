@@ -426,9 +426,16 @@ past the host's bottom (this reverses #625's narrow rule). A host can drop any
 
 Below 900px the editor stacks its panes: the tree across the top, the canvas,
 the stack across the foot. The 900px is the editor's own width, as it measures
-itself, not the window's (#637): a 700px host in a 1440px window is stacked. A host
-that sizes to its content has no width of its own to measure, so it follows the
-window, as it always did: stacked under 900px, wide from 900px. With
+itself, not the window's (#637): a 700px host in a 1440px window is stacked. That
+holds for a host with a width of its own: a block, a grid track (`1fr`,
+`600px 1fr`, `minmax(0, 1fr)`), a `flex: 1` item, a `min-width: auto` item, an
+element with an explicit width. A host that sizes to its content (an
+inline-block, a table cell, an absolutely placed or shrink-to-fit flex child,
+capped with `max-width` or not) has no width of its own to measure, so it
+follows the window, as it always did: stacked under 900px, wide from 900px. Give
+such a host a `width` (or make it a block) for the editor to follow it. The
+editor tells the two apart on mount and on every window resize, so a host that
+changes its kind in between is read again at the next resize. With
 both panes open the tree takes up to 17% of the editor's height and the stack up
 to 55%, but the canvas row never goes under 240px, the open bottom panel
 excepted, which comes on top of it. Both panes scroll inside their rows. Shutting

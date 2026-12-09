@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
   hostFollowsContent,
+  type ProbedHost,
   layoutFor,
   settleInObserver,
   settleLayout,
@@ -144,38 +145,61 @@ describe('the stacked layout has floors (#637)', () => {
 })
 
 /**
- * A shell and its host as a layout engine would give them. `widthOf` says how
- * wide the shell is for the layout it has (the attribute, or none for the wide
- * layout). A host with a definite width is that width whatever the shell asks;
- * one that sizes to its content is as wide as the shell, at least what the shell
- * asks for (its `min-width`).
+ * A shell and its host as a layout engine would give them. `widthOf` is the
+ * shell's width in the layout it has (the attribute, or none for the wide
+ * layout). A shell given `width: 1px` is 1px, as a real one is. `hostOf` is the
+ * host's width for a shell of a given width: a host with a definite width is
+ * that width whatever the shell is; one that sizes to its content follows it;
+ * a capped one follows it up to its cap.
  */
 const shellOf = (
   widthOf: (layout: string | null) => number,
   layout: string | null = null,
-  host: 'definite' | 'content' = 'definite',
+  hostOf?: (shellWidth: number) => number,
+  scrollTop = 0,
 ) => {
   const attributes = new Map<string, string>()
   if (layout !== null) attributes.set('data-layout', layout)
-  const style = { minWidth: '' }
-  const own = () => {
-    const width = widthOf(attributes.get('data-layout') ?? null)
-    return host === 'content' && style.minWidth !== '' ? Math.max(width, Number.parseFloat(style.minWidth)) : width
+  const style = { width: '' }
+  const own = () => (style.width === '1px' ? 1 : widthOf(attributes.get('data-layout') ?? null))
+  // The page above the host is shorter for a read made with the shell at 1px,
+  // and an engine clamps the scroll position when it lays out then, for good.
+  const scroll = { top: scrollTop, left: 0 }
+  const page: ProbedHost = {
+    offsetWidth: 0,
+    get scrollTop() {
+      return scroll.top
+    },
+    set scrollTop(value: number) {
+      scroll.top = Math.min(value, 500)
+    },
+    scrollLeft: 0,
+    parentElement: null,
   }
-  const shell: LayoutShell & { layout: () => string | null } = {
+  const shell: LayoutShell & { layout: () => string | null; scrolled: () => number } = {
     getAttribute: (name) => attributes.get(name) ?? null,
     setAttribute: (name, value) => void attributes.set(name, value),
     removeAttribute: (name) => void attributes.delete(name),
     get offsetWidth() {
-      return host === 'content' ? own() : widthOf(attributes.get('data-layout') ?? null)
+      return own()
     },
     style,
     parentElement: {
       get offsetWidth() {
-        return host === 'content' ? own() : 1000
+        if (style.width === '1px') scroll.top = Math.min(scroll.top, 100)
+        return hostOf === undefined ? widthOf(attributes.get('data-layout') ?? null) : hostOf(own())
       },
+      get scrollTop() {
+        return page.scrollTop
+      },
+      set scrollTop(value: number) {
+        page.scrollTop = value
+      },
+      scrollLeft: 0,
+      parentElement: page,
     },
     layout: () => attributes.get('data-layout') ?? null,
+    scrolled: () => scroll.top,
   }
   return shell
 }
@@ -184,6 +208,11 @@ const definite = (width: number) => () => width
 // A host that sizes to its content: 701px stacked, the room (the window) wide.
 const contentSized = (room: number) => (layout: string | null) =>
   layout === 'stacked' ? Math.min(701, room) : Math.min(1295, room)
+const follows = (width: number) => width
+// The same, capped at `cap` (max-width: 100% of an 840px box).
+const capped = (cap: number, room: number) => (layout: string | null) =>
+  Math.min(cap, layout === 'stacked' ? Math.min(701, room) : Math.min(1295, room))
+const cappedHost = (cap: number) => (width: number) => Math.min(cap, width)
 
 describe('the shell writes its layout on itself (#637)', () => {
   it('decides a host with a definite width from the shell, whatever the window', () => {
@@ -200,7 +229,7 @@ describe('the shell writes its layout on itself (#637)', () => {
   it('decides a host that sizes to its content from the window, the rule the media query had', () => {
     for (const [window, layout] of [[899, 'stacked'], [900, 'wide'], [1000, 'wide'], [1440, 'wide']] as const) {
       for (const from of [null, 'stacked', 'wide'] as const) {
-        const shell = shellOf(contentSized(window), from, 'content')
+        const shell = shellOf(contentSized(window), from, follows)
         expect(settleLayout(shell, window), `${window} from ${from}`).toEqual({ layout, followsContent: true })
         expect(shell.layout()).toBe(layout === 'wide' ? null : layout)
       }
@@ -208,11 +237,46 @@ describe('the shell writes its layout on itself (#637)', () => {
   })
 
   it('leaves the shell\'s own min-width as it found it after the probe', () => {
-    const shell = shellOf(contentSized(1440), 'stacked', 'content')
-    settleLayout(shell, 1440)
-    expect(shell.style.minWidth).toBe('')
+    const shell = shellOf(contentSized(1440), 'stacked', follows)
+    shell.style.width = '300px'
     expect(hostFollowsContent(shell)).toBe(true)
+    expect(shell.style.width).toBe('300px')
+    settleLayout(shell, 1440)
     expect(hostFollowsContent(shellOf(definite(700)))).toBe(false)
+  })
+
+  it('puts back the scroll position of the page above the host, which a shorter page clamps for one read', () => {
+    const shell = shellOf(contentSized(1440), 'stacked', follows, 400)
+    expect(hostFollowsContent(shell)).toBe(true)
+    expect(shell.scrolled()).toBe(400)
+  })
+
+  it('takes a host that grows when the shell shrinks for one with a width of its own', () => {
+    const odd = (shellWidth: number) => 2000 - shellWidth
+    expect(hostFollowsContent(shellOf(definite(700), null, odd))).toBe(false)
+  })
+
+  it('answers the same in both layouts, for every shape: a host at its cap is content-sized in the wide layout too', () => {
+    const shapes: [string, (layout: string | null) => number, ((w: number) => number) | undefined, boolean][] = [
+      ['definite block, flex:1, 1fr, apx shape', definite(840), undefined, false],
+      ['inline-block, table cell, absolute, flex child', contentSized(1440), follows, true],
+      ['capped inline-block max-width:100% in 840', capped(840, 1440), cappedHost(840), true],
+    ]
+    for (const [name, widthOf, hostOf, want] of shapes) {
+      for (const layout of [null, 'stacked', 'wide'] as const) {
+        expect(hostFollowsContent(shellOf(widthOf, layout, hostOf)), `${name} from ${layout}`).toBe(want)
+      }
+    }
+  })
+
+  it('does not flip a capped content-sized host on a window resize event, however many arrive', () => {
+    const shell = shellOf(capped(840, 1440), null, cappedHost(840))
+    const seen = new Set<string | null>()
+    for (let i = 0; i < 20; i++) {
+      settleLayout(shell, 1440 - (i % 3))
+      seen.add(shell.layout())
+    }
+    expect(seen.size).toBe(1)
   })
 
   it('keeps the layout of a shell with no width, and writes none for one never measured', () => {

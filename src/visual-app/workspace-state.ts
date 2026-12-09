@@ -1171,9 +1171,17 @@ export interface LayoutShell {
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
   readonly offsetWidth: number;
-  readonly style: { minWidth: string };
+  readonly style: { width: string };
   /** The element the shell was mounted into: the host. */
-  readonly parentElement: { readonly offsetWidth: number } | null;
+  readonly parentElement: ProbedHost | null;
+}
+
+/** The host and what is above it: widths to read, scroll positions to keep. */
+export interface ProbedHost {
+  readonly offsetWidth: number;
+  scrollTop: number;
+  scrollLeft: number;
+  readonly parentElement: ProbedHost | null;
 }
 
 /** A shell's layout, as written on it, and whether its width follows it. */
@@ -1188,24 +1196,44 @@ export interface SettledLayout {
   readonly followsContent: boolean;
 }
 
-/** How wide the shell is asked to be for the probe: wider than any host. */
-const PROBE_MIN_WIDTH = "10000px";
+/** How wide the shell is made for the probe: narrower than any host's content. */
+const PROBE_WIDTH = "1px";
 
 /**
- * Whether the host's width depends on the shell's: the shell is asked to be
- * 10000px at least and the host measured before and after. A host with a
- * definite width does not move. One that sizes to its content grows. The shell
- * itself changes, so every engine drops what it cached of the host's size; a
- * change of the shell's layout did not, in WebKit, for a table cell.
+ * Whether the host sizes to the shell: the shell is made 1px wide for one read
+ * and the host measured before and after. A host with a definite width (a
+ * block, a grid track, a flex item with room, a `min-width: auto` item, whose
+ * minimum is the shell's 1px) does not move. One that sizes to its content
+ * (inline-block, a table cell, an absolute or shrink-to-fit flex child, capped
+ * or not) shrinks. The answer does not depend on the layout the shell is in:
+ * a probe that made the shell wider answered for a host at its cap by the
+ * layout, and the layout then flipped on every resize. The read is synchronous,
+ * so nothing paints and no observer is called between the two writes, and a
+ * width the shell had of its own is put back.
  */
 export const hostFollowsContent = (shell: LayoutShell): boolean => {
   const host = shell.parentElement;
   if (host === null) return false;
   const before = host.offsetWidth;
-  shell.style.minWidth = PROBE_MIN_WIDTH;
+  // A host that sizes to its content shrinks for the read, and the page
+  // around it, text that wraps beside an inline-block, can be shorter for it:
+  // an engine clamps the scroll position of the page or of a box above the
+  // host (WebKit does, and keeps the clamped position), so every position
+  // above the host is put back.
+  const scrolls: [ProbedHost, number, number][] = [];
+  for (let up: ProbedHost | null = host; up !== null; up = up.parentElement) {
+    scrolls.push([up, up.scrollTop, up.scrollLeft]);
+  }
+  const had = shell.style.width;
+  shell.style.width = PROBE_WIDTH;
   const after = host.offsetWidth;
-  shell.style.minWidth = "";
-  return after !== before;
+  shell.style.width = had;
+  void host.offsetWidth;
+  for (const [up, top, left] of scrolls) {
+    if (up.scrollTop !== top) up.scrollTop = top;
+    if (up.scrollLeft !== left) up.scrollLeft = left;
+  }
+  return after < before;
 };
 
 /**

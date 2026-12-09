@@ -29,8 +29,17 @@ event in either engine.
 600px or 700px host in a 1440px window got the wide layout, with a diagram 6px
 and 106px across. It follows the editor's own width now: the editor writes
 `data-layout` on itself before the frame paints, the way it writes
-`--shell-height`; where the host sizes to its content the window's width decides,
-as it did. A host with a definite width that did not stack in a wide window now does.
+`--shell-height`. That holds for a host with a width of its own (a block, a `1fr`
+or `600px 1fr` grid track, a `flex: 1` item, a `min-width: auto` item, an
+element with an explicit width): a 700px host of those shapes in a 1440px window
+is stacked now, and kept the wide layout and a 106px canvas before. A host that
+sizes to its content (inline-block, a table cell, an absolutely placed or
+shrink-to-fit flex child, capped with `max-width` or not) has no width of its
+own, so the window's width decides, as it did; give it a `width` to have the
+editor follow it. The two are told apart by making the editor 1px wide for one
+synchronous read and watching whether the host shrinks, on mount and on every
+window resize; a host that changes its kind in between is read again at the next
+resize.
 
 **fix:** the canvas row of the stacked layout has a floor. It was 148px at a
 600x700 host, 0px with the bottom panel open and 36px at 700x300; it is 240px

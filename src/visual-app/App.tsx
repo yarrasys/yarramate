@@ -69,6 +69,7 @@ import {
   createVisualWorkspaceState,
   openingShellBox,
   shellOpening,
+  hostFollowsContent,
   settleInObserver,
   settleLayout,
   shellResized,
@@ -1721,9 +1722,18 @@ export const App = ({
     };
     const settleOnObserve = () => {
       if (shell === null) return;
-      const wasUnsettled = unsettled;
+      if (unsettled) {
+        // Not classified yet (hidden at mount, shown now): the observer must
+        // not write a layout for a shell that may follow its content, which is
+        // a loop error here. Classify with the probe (it leaves the shell as
+        // it was), write at once only for a host that does not follow, and let
+        // a frame do the rest.
+        if (shell.offsetWidth <= 0) return;
+        followsContent = hostFollowsContent(shell);
+        unsettled = false;
+        settleLater();
+      }
       settleInObserver(shell, followsContent);
-      if (wasUnsettled && shell.offsetWidth > 0) settleLater();
     };
     const dispatchBox = (box: ShellBox, settleOn: () => void) => {
       const action = shellResized(box);
