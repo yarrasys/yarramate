@@ -48,26 +48,52 @@ shrinking and scrolls, and it stacks by its own width.**
   any observer.** `settleLayout` asks whether the host's width follows the
   shell's: the shell is made 1px wide for one synchronous read and the host
   measured before and after (`hostFollowsContent`). A host that does not shrink
-  has a width of its own: a block, a grid track, a `flex: 1` item, a
-  `min-width: auto` item (its automatic minimum is the shell's 1px), the apx
-  host. The layout follows the shell's measured width, so a 700px host in a
-  1440px window is stacked. A host that shrinks sizes to its content
-  (inline-block, a table cell, an absolute or shrink-to-fit flex child, capped
-  with `max-width` or not): its shell is 600 to 701px stacked and as wide as
-  the room wide, so it has no width of its own to decide from, and the layout
-  follows the window, `innerWidth < 900`, the rule the media query had.
-- **The answer does not depend on the layout.** The first probe made the shell
+  is taken to have a width of its own: a block, a grid track, a `flex: 1` item
+  or a `min-width: auto` item (its automatic minimum is the shell's 1px), the apx
+  host. The layout follows the shell's measured width, so a 700px host of
+  those shapes in a 1440px window is stacked. That holds while the host's
+  share is 600px or more: the floor makes the shell 600px, the 1px read lets
+  the host fall back to its share, and a host whose share is under 600px is
+  classed as sizing to its content (see Consequences). A host that shrinks sizes
+  to its content (inline-block, a table cell, an absolute or shrink-to-fit
+  flex child, capped with `max-width` or not, with a `min-width` of its own or
+  not): its shell is 600 to 701px stacked and as wide as the room wide, so it
+  has no width of its own to decide from, and the layout follows the window,
+  `innerWidth < 900`, the rule the media query had.
+- **The read is made in the wide layout.** The first probe made the shell
   wider (`min-width: 10000px`) and asked whether the host grew. A host at its
   cap (`inline-block; max-width: 100%` in an 840px box) grows from its stacked
   701px and not from its capped 840px, so the answer followed the layout, and
   the layout then followed the answer: at a 1440 window every resize event,
-  height-only ones too, alternated stacked@701 and wide@840. A `min-width:
-  auto` item also grows when the shell's minimum does, so `flex: 1`, a `1fr`
-  track and apx's host were taken for content-sized and kept a 106px canvas.
-  Shrinking answers for both, in both layouts, in both engines, and the class
-  table is asserted in a test and measured in the browser. The probe is
-  synchronous, so nothing paints between its two writes, and it calls no
-  observer; the shell's own inline `width` is put back.
+  height-only ones too, alternated stacked@701 and wide@840. The 1px read
+  fixed that, and left a host with a `min-width` of its own (800px): the
+  stacked shell is only 701px, so the host sits at its minimum, does not
+  shrink for the read, and was classed as having a width of its own, and after
+  one dip under 900 the layout stuck stacked until reload. So the attribute is
+  taken off for the read and put back with the width, all synchronously: the
+  answer was the same in both layouts for the 19 shapes the reviewer measured, and
+  21 shapes started from either layout, at three window widths in both engines (126
+  cells), settle to the same layout and width. That is measured, not proved: a host
+  can still be written whose width depends on the layout the shell is in. Nothing paints
+  between the writes, no observer is called, and the shell's own inline `width`
+  is put back.
+- **The window's settle runs once per frame.** The read costs a layout (about
+  1ms in Chromium, 7 to 11ms in WebKit with the stacked layout on), so the
+  window's `resize` asks for one `requestAnimationFrame` and a burst of events
+  is one probe. The callback runs before the frame paints, so the layout it
+  writes is the one painted, and outside the observer's delivery, so it is not a
+  loop error: measured on six host shapes, no frame painted in the wrong layout
+  and no error.
+- **Two things in the page change for the read.** A host that shrinks can make
+  the page around it shorter (text that wraps beside an inline-block, a
+  `flex-wrap` row whose 900px sibling joins the host's line), and an engine
+  clamps the scroll position of the page or of a box above the host (WebKit
+  does, and keeps the clamped position). The probe records `scrollTop` and
+  `scrollLeft` of the host and everything above it and puts back the ones that
+  moved, with `scrollTo({ behavior: "instant" })`, because assigning `scrollTop`
+  follows `scroll-behavior: smooth` and glides. A smooth scroll that was running
+  is cancelled by the clamp and is not resumed. Where the clamp happens (WebKit),
+  the page gets one `scroll` event per probe, at the same position.
 - **A host that changes kind after mount keeps its answer until the next
   window resize.** An inline-block that becomes `width: 800px`, or the reverse,
   is read again only when the window resizes. Left as it is: on main such a host
@@ -102,27 +128,33 @@ shrinking and scrolls, and it stacks by its own width.**
   it had with every other section shut (57px against 140px at 340x700) because
   the canvas row keeps 240px of the shell's height. No body floor is added.
 - A host that sizes to its content gets an editor 600px wide at least. At a
-  narrow window that overflows the page, which scrolls, not the editor. A
-  `min-width: auto` item beside a 600px sidebar in a window under 900px gets 600px
-  too, where main left it at 379px clipped.
-- Measured against main (17 host shapes, 13 sequences, top window and a resized
-  iframe, Chromium and WebKit, 884 runs): after a sequence of window sizes
-  (shrink, grow, drag across 900, a keyboard opening, 20 one-pixel resizes in a
-  row, a host hidden at mount shown at 860, 390 and 1440) every shape ends
-  where a fresh load at the final size would, except the conversation column,
-  which a smaller window clamps and a larger one does not restore, on main too
-  (148 such rows in both builds, none new). 0 window `error` events, and 0
-  layout changes between one-pixel steps. That is what was measured, not a proof
-  for every host a consumer can write.
-- The probe leaves the page as it found it: no paint between its two writes, no
-  observer callback (the editor's, the host's, its parent's, cytoscape's), no
-  scroll position changed (a page scrolled to its foot, the editor above the
-  fold and below it, inline-block host in wrapping text included; WebKit clamped
-  the page's scroll for one read there, and the probe puts every position above
-  the host back), under 1.1ms per resize event in Chromium and 4ms in WebKit.
-- A host classed content-sized is decided by the window, so under a window
-  900px and wider it is wide even where the host is narrower. Give such a host a
-  `width` for the editor to follow it.
+  narrow window that overflows the page, which scrolls, not the editor.
+- Measured against main (22 host shapes, 16 sequences, top window and a resized
+  iframe, Chromium and WebKit): no error event, no layout change between
+  one-pixel steps, and a host's layout after a sequence of window sizes is the
+  layout a fresh load at the final size gives, for every shape measured. The
+  widths are not always the fresh ones: a host sized to its max-content (a
+  `min-width: 800px` inline-block is 1394px after a dip and 1180px fresh)
+  ends wider than a fresh load, on main too. That is what was measured, not a
+  proof for every host a consumer can write.
+- The probe leaves the page as it found it in what was measured: no paint
+  between its writes, no observer callback (the editor's, the host's, its
+  parent's, cytoscape's), the scroll positions of the page and of boxes above
+  the editor kept, in both engines, also under `scroll-behavior: smooth`.
+  WebKit sends one `scroll` event per probe at the same position when the page
+  was shorter for the read, and a smooth scroll in flight at that moment is
+  cancelled.
+- **Known limit: a host whose share is under 600px.** A `flex: 1` item, a `1fr`
+  track or the apx host that the floor pushes to 600px is classed as sizing to
+  its content at any window, so in a window of 900px or more it gets the wide
+  layout at 600px, with a canvas track of 10px. Main gave the wide layout at the
+  host's share, as bad. The visible case: an apx editor pane narrowed from 620px
+  to 599px in a 1440px window goes from a stacked layout with a full-width canvas
+  to the wide layout with a 10px canvas column. A `min-width: auto` item beside a
+  600px sidebar does the same in every window under 1200px. A host that adds
+  `min-width: 0` (or `minmax(0, 1fr)`) has its share as its width and stacks
+  below 900px of it. Left as it is: deciding from the host's share would change
+  hosts with a `min-width` from main. A follow-up issue records it.
 - At a host 600 to 614px wide with a classic 15px scrollbar and an editor that
   scrolls down, the scrollbar takes the room under the floor and the editor
   scrolls sideways as well. In WebKit with classic scrollbars a horizontal bar

@@ -29,17 +29,21 @@ event in either engine.
 600px or 700px host in a 1440px window got the wide layout, with a diagram 6px
 and 106px across. It follows the editor's own width now: the editor writes
 `data-layout` on itself before the frame paints, the way it writes
-`--shell-height`. That holds for a host with a width of its own (a block, a `1fr`
-or `600px 1fr` grid track, a `flex: 1` item, a `min-width: auto` item, an
-element with an explicit width): a 700px host of those shapes in a 1440px window
-is stacked now, and kept the wide layout and a 106px canvas before. A host that
-sizes to its content (inline-block, a table cell, an absolutely placed or
-shrink-to-fit flex child, capped with `max-width` or not) has no width of its
-own, so the window's width decides, as it did; give it a `width` to have the
-editor follow it. The two are told apart by making the editor 1px wide for one
-synchronous read and watching whether the host shrinks, on mount and on every
-window resize; a host that changes its kind in between is read again at the next
-resize.
+`--shell-height`. That holds for a host with a width of its own and a share of
+600px or more (a block, a `1fr` or `600px 1fr` grid track, a `flex: 1` item, a
+`min-width: auto` item, an element with an explicit width): a 700px host of those
+shapes in a 1440px window is stacked now, and kept the wide layout and a 106px
+canvas before. A host that sizes to its content (inline-block, a table cell, an
+absolutely placed or shrink-to-fit flex child, capped with `max-width` or with a
+`min-width` of its own) has no width of its own, so the window's width decides,
+as it did; give it a `width` to have the editor follow it. So does a `flex: 1`,
+`1fr` or `min-width: auto` host whose share is under 600px, which the floor makes
+wider than its share: in a window of 900px or more it is the wide layout at 600px
+with a 10px canvas column, as bad as before (add `min-width: 0` or
+`minmax(0, 1fr)` to have it measured at its share). The two are told apart by
+making the editor 1px wide for one synchronous read, in the wide layout, and
+watching whether the host shrinks, on mount and once per frame when the window
+resizes; a host that changes its kind in between is read again at the next resize.
 
 **fix:** the canvas row of the stacked layout has a floor. It was 148px at a
 600x700 host, 0px with the bottom panel open and 36px at 700x300; it is 240px

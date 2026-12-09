@@ -427,15 +427,21 @@ past the host's bottom (this reverses #625's narrow rule). A host can drop any
 Below 900px the editor stacks its panes: the tree across the top, the canvas,
 the stack across the foot. The 900px is the editor's own width, as it measures
 itself, not the window's (#637): a 700px host in a 1440px window is stacked. That
-holds for a host with a width of its own: a block, a grid track (`1fr`,
-`600px 1fr`, `minmax(0, 1fr)`), a `flex: 1` item, a `min-width: auto` item, an
-element with an explicit width. A host that sizes to its content (an
-inline-block, a table cell, an absolutely placed or shrink-to-fit flex child,
-capped with `max-width` or not) has no width of its own to measure, so it
-follows the window, as it always did: stacked under 900px, wide from 900px. Give
-such a host a `width` (or make it a block) for the editor to follow it. The
-editor tells the two apart on mount and on every window resize, so a host that
-changes its kind in between is read again at the next resize. With
+holds for a host with a width of its own and a share of 600px or more: a block, a
+grid track (`1fr`, `600px 1fr`, `minmax(0, 1fr)`), a `flex: 1` item, a
+`min-width: auto` item, an element with an explicit width. A host that sizes to
+its content (an inline-block, a table cell, an absolutely placed or
+shrink-to-fit flex child, capped with `max-width` or with a `min-width` of its
+own) has no width of its own to measure, so it follows the window, as it always
+did: stacked under 900px, wide from 900px. Give such a host a `width` for the
+editor to follow it. The same goes for a `flex: 1`, `1fr` or `min-width: auto`
+host whose share is under 600px, which the 600px floor pushes wider than its
+share: the editor takes it for one that sizes to its content, and in a window of
+900px or more it draws the wide layout at 600px with a 10px canvas column. Add
+`min-width: 0` (or `minmax(0, 1fr)`) and it is measured at its share. The
+editor tells the kinds apart on mount and, once per frame, when the window
+resizes, so a host that changes its kind in between is read again at the next
+resize. With
 both panes open the tree takes up to 17% of the editor's height and the stack up
 to 55%, but the canvas row never goes under 240px, the open bottom panel
 excepted, which comes on top of it. Both panes scroll inside their rows. Shutting

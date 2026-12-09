@@ -1179,8 +1179,9 @@ export interface LayoutShell {
 /** The host and what is above it: widths to read, scroll positions to keep. */
 export interface ProbedHost {
   readonly offsetWidth: number;
-  scrollTop: number;
-  scrollLeft: number;
+  readonly scrollTop: number;
+  readonly scrollLeft: number;
+  scrollTo(options: ScrollToOptions): void;
   readonly parentElement: ProbedHost | null;
 }
 
@@ -1202,36 +1203,49 @@ const PROBE_WIDTH = "1px";
 /**
  * Whether the host sizes to the shell: the shell is made 1px wide for one read
  * and the host measured before and after. A host with a definite width (a
- * block, a grid track, a flex item with room, a `min-width: auto` item, whose
- * minimum is the shell's 1px) does not move. One that sizes to its content
- * (inline-block, a table cell, an absolute or shrink-to-fit flex child, capped
- * or not) shrinks. The answer does not depend on the layout the shell is in:
- * a probe that made the shell wider answered for a host at its cap by the
- * layout, and the layout then flipped on every resize. The read is synchronous,
- * so nothing paints and no observer is called between the two writes, and a
- * width the shell had of its own is put back.
+ * block, a grid track, a `flex: 1` item with room, a `min-width: auto` item,
+ * whose minimum is the shell's 1px) does not move. One that sizes to its
+ * content (inline-block, a table cell, an absolute or shrink-to-fit flex child,
+ * capped or not) shrinks.
+ *
+ * The read is made in the wide layout, whatever layout the shell is in: the
+ * stacked shell is only 600 to 701px, so a content-sized host with a
+ * `min-width` of its own (800px) sits at that minimum and does not shrink for
+ * the read, and is taken for one with a width of its own, while in the wide
+ * layout it is as wide as the room and does shrink. A probe that answers by the
+ * layout it finds leaves a host stuck in the layout it chose. The attribute is
+ * taken off for the read and put back with the width, so nothing paints between
+ * the writes and no observer is called. The shell's own inline `width` is put
+ * back too.
+ *
+ * Two things in the page can change for the read. A host that shrinks can make
+ * the page around it shorter (text that wraps beside an inline-block), and an
+ * engine clamps the scroll position of the page or of a box above the host
+ * (WebKit does, and keeps the clamped position), so every position above the
+ * host is put back, with `behavior: "instant"`: assigning `scrollTop` follows
+ * `scroll-behavior: smooth` and glides. And a smooth scroll that was running is
+ * cancelled by the clamp; it is not resumed.
  */
 export const hostFollowsContent = (shell: LayoutShell): boolean => {
   const host = shell.parentElement;
   if (host === null) return false;
-  const before = host.offsetWidth;
-  // A host that sizes to its content shrinks for the read, and the page
-  // around it, text that wraps beside an inline-block, can be shorter for it:
-  // an engine clamps the scroll position of the page or of a box above the
-  // host (WebKit does, and keeps the clamped position), so every position
-  // above the host is put back.
   const scrolls: [ProbedHost, number, number][] = [];
   for (let up: ProbedHost | null = host; up !== null; up = up.parentElement) {
     scrolls.push([up, up.scrollTop, up.scrollLeft]);
   }
+  const layout = shell.getAttribute("data-layout");
   const had = shell.style.width;
+  if (layout !== null) shell.removeAttribute("data-layout");
+  const before = host.offsetWidth;
   shell.style.width = PROBE_WIDTH;
   const after = host.offsetWidth;
   shell.style.width = had;
+  if (layout !== null) shell.setAttribute("data-layout", layout);
   void host.offsetWidth;
   for (const [up, top, left] of scrolls) {
-    if (up.scrollTop !== top) up.scrollTop = top;
-    if (up.scrollLeft !== left) up.scrollLeft = left;
+    if (up.scrollTop !== top || up.scrollLeft !== left) {
+      up.scrollTo({ top, left, behavior: "instant" });
+    }
   }
   return after < before;
 };

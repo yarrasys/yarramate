@@ -1759,10 +1759,10 @@ export const App = ({
       );
     });
     observer.observe(shell);
-    window.addEventListener("resize", settle);
+    window.addEventListener("resize", settleLater);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", settle);
+      window.removeEventListener("resize", settleLater);
       cancelAnimationFrame(frame);
     };
   }, []);

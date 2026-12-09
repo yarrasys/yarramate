@@ -163,20 +163,27 @@ const shellOf = (
   const style = { width: '' }
   const own = () => (style.width === '1px' ? 1 : widthOf(attributes.get('data-layout') ?? null))
   // The page above the host is shorter for a read made with the shell at 1px,
-  // and an engine clamps the scroll position when it lays out then, for good.
-  const scroll = { top: scrollTop, left: 0 }
+  // and an engine clamps a scroll position when it lays out then, for good.
+  // The host and the page each have a position of their own; `scrollTo` is
+  // instant and clamps to the room there is when it is called.
+  const positions = { host: scrollTop, page: scrollTop }
+  const clampForRead = () => {
+    if (style.width === '1px') {
+      positions.host = Math.min(positions.host, 100)
+      positions.page = Math.min(positions.page, 100)
+    }
+  }
+  const behaviors: (string | undefined)[] = []
   const page: ProbedHost = {
     offsetWidth: 0,
     get scrollTop() {
-      return scroll.top
-    },
-    set scrollTop(value: number) {
-      scroll.top = Math.min(value, 500)
+      return positions.page
     },
     scrollLeft: 0,
+    scrollTo: ({ top, behavior }) => void (behaviors.push(behavior), (positions.page = Math.min(top ?? 0, 500))),
     parentElement: null,
   }
-  const shell: LayoutShell & { layout: () => string | null; scrolled: () => number } = {
+  const shell: LayoutShell & { layout: () => string | null; scrolled: () => { host: number; page: number }; behaviors: () => (string | undefined)[] } = {
     getAttribute: (name) => attributes.get(name) ?? null,
     setAttribute: (name, value) => void attributes.set(name, value),
     removeAttribute: (name) => void attributes.delete(name),
@@ -186,20 +193,19 @@ const shellOf = (
     style,
     parentElement: {
       get offsetWidth() {
-        if (style.width === '1px') scroll.top = Math.min(scroll.top, 100)
+        clampForRead()
         return hostOf === undefined ? widthOf(attributes.get('data-layout') ?? null) : hostOf(own())
       },
       get scrollTop() {
-        return page.scrollTop
-      },
-      set scrollTop(value: number) {
-        page.scrollTop = value
+        return positions.host
       },
       scrollLeft: 0,
+      scrollTo: ({ top, behavior }) => void (behaviors.push(behavior), (positions.host = Math.min(top ?? 0, 500))),
       parentElement: page,
     },
     layout: () => attributes.get('data-layout') ?? null,
-    scrolled: () => scroll.top,
+    scrolled: () => ({ ...positions }),
+    behaviors: () => behaviors,
   }
   return shell
 }
@@ -248,7 +254,27 @@ describe('the shell writes its layout on itself (#637)', () => {
   it('puts back the scroll position of the page above the host, which a shorter page clamps for one read', () => {
     const shell = shellOf(contentSized(1440), 'stacked', follows, 400)
     expect(hostFollowsContent(shell)).toBe(true)
-    expect(shell.scrolled()).toBe(400)
+    expect(shell.scrolled()).toEqual({ host: 400, page: 400 })
+    // Restored with behavior "instant": assigning scrollTop would glide under
+    // `scroll-behavior: smooth`, which WebKit does on every resize event.
+    expect(shell.behaviors().length).toBeGreaterThan(0)
+    expect(new Set(shell.behaviors())).toEqual(new Set(['instant']))
+  })
+
+  it('leaves the layout attribute and the width as it found them, whatever the answer', () => {
+    for (const from of [null, 'stacked'] as const) {
+      const shell = shellOf(contentSized(1440), from, follows)
+      shell.style.width = '300px'
+      hostFollowsContent(shell)
+      expect(shell.layout(), `from ${from}`).toBe(from)
+      expect(shell.style.width).toBe('300px')
+    }
+  })
+
+  it('puts back a scroll position nothing moved without touching it', () => {
+    const shell = shellOf(definite(700), null, undefined, 50)
+    hostFollowsContent(shell)
+    expect(shell.behaviors()).toEqual([])
   })
 
   it('takes a host that grows when the shell shrinks for one with a width of its own', () => {
@@ -261,6 +287,7 @@ describe('the shell writes its layout on itself (#637)', () => {
       ['definite block, flex:1, 1fr, apx shape', definite(840), undefined, false],
       ['inline-block, table cell, absolute, flex child', contentSized(1440), follows, true],
       ['capped inline-block max-width:100% in 840', capped(840, 1440), cappedHost(840), true],
+      ['inline-block with min-width:800px: at its minimum in the stacked layout', contentSized(1440), (w: number) => Math.max(800, w), true],
     ]
     for (const [name, widthOf, hostOf, want] of shapes) {
       for (const layout of [null, 'stacked', 'wide'] as const) {
