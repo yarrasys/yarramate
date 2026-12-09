@@ -131,3 +131,8 @@ from how big things are inside a layout, and it is left for its own slice.
 - Where the Properties heading was already clipped on a full page (13px of 32
   at 900px tall, 8 at 720), it is now whole, and the palette above it is 20 to
   25px shorter.
+
+## Follow-ups
+
+- The 900px switch to the stacked layout stayed the window's width here. It is
+  the shell's own width now, and the editor has a floor (#637, ADR 0169).

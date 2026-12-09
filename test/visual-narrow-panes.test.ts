@@ -27,9 +27,26 @@ const blockAt = (text: string, open: number): string => {
   throw new Error('unbalanced braces in styles.css')
 }
 
+/** The stacked layout's rules (#637), as the 899px block's body used to read:
+ * the text between the sheet's two markers, with the scope prefix cut off each
+ * selector so the rules compare as they always did. */
+const stackedBlock = (): string => {
+  const begin = styles.indexOf('/* stacked:begin */')
+  const end = styles.indexOf('/* stacked:end */')
+  expect(begin, 'no stacked:begin marker').toBeGreaterThan(-1)
+  expect(end, 'no stacked:end marker').toBeGreaterThan(begin)
+  expect(styles.indexOf('/* stacked:begin */', begin + 1), 'two stacked blocks').toBe(-1)
+  return styles
+    .slice(begin, end)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replaceAll(':where(.visual-shell[data-layout="stacked"]) ', '')
+}
+
 /** The top level of the sheet: every at-rule block cut out. */
 const topLevel = (): string => {
-  let text = withoutComments
+  let text = styles
+    .replace(/\/\* stacked:begin \*\/[\s\S]*\/\* stacked:end \*\//, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
   for (let at = text.indexOf('@'); at > -1; at = text.indexOf('@')) {
     const open = text.indexOf('{', at)
     const body = blockAt(text, open)
@@ -75,7 +92,7 @@ const valuesOf = (rules: readonly Rule[], selector: string, property: string) =>
         .map(([, value]) => value),
     )
 
-const narrow = () => rulesOf(mediaBlock('(max-width: 899px)'))
+const narrow = () => rulesOf(stackedBlock())
 
 describe('the narrow layout declarations (#619)', () => {
   it('declares one column in the 899px block for every .workspace selector that declares columns at the top level', () => {
@@ -94,9 +111,18 @@ describe('the narrow layout declarations (#619)', () => {
     }
   })
 
+  it('declares one column for the query tab, whose three columns the top level declares (#637)', () => {
+    expect(
+      valuesOf(rulesOf(topLevel()), '.query-tab', 'grid-template-columns'),
+    ).toEqual(['minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr)'])
+    expect(valuesOf(narrow(), '.query-tab', 'grid-template-columns')).toEqual([
+      'minmax(0, 1fr)',
+    ])
+  })
+
   it('declares the three rows, canvas in the middle, once in the 899px block', () => {
     expect(valuesOf(narrow(), '.workspace', 'grid-template-rows')).toEqual([
-      'auto minmax(0, 1fr) auto',
+      'auto minmax(min-content, 1fr) auto',
     ])
   })
 

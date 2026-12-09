@@ -2,6 +2,64 @@
 
 ## Unreleased
 
+### The editor has a floor; below it, it scrolls instead of shrinking (#637)
+
+**fix:** in a host narrower than the editor's content wanted, the editor did not
+shrink to the host, it overflowed it and was cut off. At a 340px host the
+command strip, workspace and diagram were 379px wide (477px with a longer
+strip), `overflow: hidden` took the rest, and nothing past the host's edge could
+be reached. The shell's one grid column was implicit and `auto`, so the strip's
+min-content set the editor's width. The column is named now,
+`minmax(600px, 1fr)`, and a new `.shell-scroll` element inside the shell scrolls
+its content (the shell clips as it did: a scroll container with a percentage
+`max-height` rendered a table-cell host blank in WebKit). **Below 600px wide the
+editor stops shrinking: it lays out as it does at 600px and scrolls sideways,
+inside the host, to the rest.** Every control can be reached by scrolling. Under
+600px the drawing is framed for the 600px canvas, so part of it sits past the
+host's edge until the reader scrolls. At a host 900px and wider the boxes are
+those of 1.43.0, to the pixel (bare, definite, dialog, flex, table-cell,
+absolute and scaled hosts; Chromium and WebKit), and nothing scrolls. A host that
+sizes to its content (inline-block, a table cell) is 600px wide at least, and at
+a narrow window its page scrolls, not the editor. It stacks by the window's
+width, under 900px, as it did before, and leaves the stacked layout when the
+window grows, in a window or an iframe that is resized, with no window `error`
+event in either engine.
+
+**fix:** the stacked layout (below 900px) switched on the window's width, so a
+600px or 700px host in a 1440px window got the wide layout, with a diagram 6px
+and 106px across. It follows the editor's own width now: the editor writes
+`data-layout` on itself before the frame paints, the way it writes
+`--shell-height`. That holds for a host with a width of its own and a share of
+600px or more (a block, a `1fr` or `600px 1fr` grid track, a `flex: 1` item, a
+`min-width: auto` item, an element with an explicit width): a 700px host of those
+shapes in a 1440px window is stacked now, and kept the wide layout and a 106px
+canvas before. A host that sizes to its content (inline-block, a table cell, an
+absolutely placed or shrink-to-fit flex child, capped with `max-width` or with a
+`min-width` of its own) has no width of its own, so the window's width decides,
+as it did; give it a `width` to have the editor follow it. So does a `flex: 1`,
+`1fr` or `min-width: auto` host whose share is under 600px, which the floor makes
+wider than its share: in a window of 900px or more it is the wide layout at 600px
+with a 10px canvas column, as bad as before (add `min-width: 0` or
+`minmax(0, 1fr)` to have it measured at its share). The two are told apart by
+making the editor 1px wide for one synchronous read, in the wide layout, and
+watching whether the host shrinks, on mount and once per frame when the window's
+width changes (a height-only resize does not read); a host that changes its kind
+in between is read again when the width next changes. The read puts back every
+scroll position it moved, the editor's own scrollers included, and costs 2 to 5ms
+in Chromium and 7 to 17ms in WebKit per resize with the editor stacked.
+
+**fix:** the canvas row of the stacked layout has a floor. It was 148px at a
+600x700 host, 0px with the bottom panel open and 36px at 700x300; it is 240px
+(the open panel on top of that), and the tree (72px) and the stack (its
+headings, 155px) keep their floors too. When the three and the shell's height do
+not fit, the editor scrolls down. Where they fit, the 17% and 55% ceilings are
+as they were, on a fresh load and after the window or the height has changed.
+An open palette or properties section in the stacked layout can still have a
+0px body until other sections are shut, as before; the palette has less than it
+did (57px against 140px at 340x700 with every other section shut) because the
+canvas keeps its 240px. The wide layout's canvas is unchanged and has no floor:
+it is 219px high in a 1200x300 host and 19px in a 1200x100 one.
+
 ### The canvas refits when its host grows; a host can ask for a fit (#619)
 
 **fix:** a canvas whose framing was still the layout's did not refit when its

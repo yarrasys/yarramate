@@ -77,8 +77,24 @@ body {
 /* ----------------------------------------------------------------- shell */
 
 .visual-shell {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  /* A block, not a grid: WebKit does not re-measure a grid that holds another
+     grid for a host that sizes to its content (a table cell), and the shell
+     then keeps the width it had before the model arrived. */
+  display: block;
+  /* The editor has a floor (#637). Under it the editor stops shrinking and
+     `.shell-scroll`, which fills the shell, scrolls its content: one scroller,
+     at the host's own edges, so a host needs no CSS of its own and nothing is
+     past reach. Over it nothing scrolls. The shell itself clips as it always
+     did: a scroll container with a percentage `max-height` collapses to
+     nothing in a table cell in WebKit, so it cannot be the scroller.
+     The column is named, not left implicit: an implicit `auto` track took the
+     command strip's min-content (477px, 137px past a 340px host) and the clip
+     then cut the rest off. */
+  --editor-floor: 600px;
+  /* The canvas row's least height where the layout is stacked, where the
+     tree and the stack take their shares first and the canvas gets the rest. */
+  --canvas-floor: 240px;
+  --tree-floor: 72px;
   min-width: 0;
   /* The viewport's height, held to the host's (#618). A host with a definite
      height (a sized tab, a dialog body, an absolutely placed frame) caps the
@@ -102,11 +118,24 @@ body {
   color: var(--ink);
 }
 
+/* The editor's own scroller: the strip and the workspace, in one column at
+   least as wide as the floor. */
+.shell-scroll {
+  display: grid;
+  grid-template-columns: minmax(var(--editor-floor), 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+}
+
 /* --------------------------------------------------------- command strip */
 
 .command-strip {
   position: relative;
   z-index: 10;
+  min-width: 0;
   /* Flex, not a two-column grid: the actions are a variable-length row of
      controls whose intrinsic width grows with the model (view names, saved
      views, labels). An `auto` grid track sized to that content clipped the
@@ -2280,109 +2309,155 @@ a.brand:focus-visible {
   color: var(--quiet);
 }
 
-@media (max-width: 899px) {
-  .command-strip {
-    gap: calc(var(--step) * 0.5);
-    padding-inline: var(--step);
-  }
+/* ---------------------------------------------------------------- stacked */
 
-  .command-identity,
-  .command-actions {
-    gap: calc(var(--step) * 0.5);
-  }
-
-  .workspace {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    min-height: 0;
-  }
-
-  /* The wide rule for a put-away rail is more specific than the one above, so
-     without this its four columns outlived the narrow rows and the canvas came
-     out a few pixels wide (#619). One column here whatever the rail does. */
-  .workspace[data-rail="hidden"] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* The tree lies across the top here, so its reopen strip does too, and its
-     row is the strip's height, not the tree's 17%. */
-  .rail-reopen {
-    flex-direction: row;
-    justify-content: center;
-    width: auto;
-    height: auto;
-    min-height: 24px;
-    padding: 0;
-    border-right: 0;
-    border-bottom: 1px solid var(--rule);
-  }
-
-  /* The rail lies down rather than disappearing: it is the only way to reach
-     a saved view now that the strip has no picker, so a narrow window gets a
-     shorter tree, not none. */
-  .view-tree {
-    max-height: calc(var(--shell-height, 100dvh) * 0.17);
-    border-right: 0;
-    border-bottom: 1px solid var(--rule);
-  }
-
-  .conversation-separator {
-    display: none;
-  }
-
-  /* Three columns will not fit beside a canvas this narrow, so the readings
-     stack in the order they are read in: fields, outcome, document. */
-  .query-tab {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* A narrow window already lies the tree down across the top, so an open
-     panel at its full height would leave the canvas a strip. It gives up more
-     of itself here than it does beside a wide diagram. */
-  .bottom-panel-body {
-    max-height: calc(var(--shell-height, 100dvh) * 0.24);
-  }
-
-  /* A ceiling, so the stack is as tall as its sections ask and a stack of
-     shut sections gives the canvas the rest (#627). */
-  .section-stack {
-    max-height: calc(var(--shell-height, 100dvh) * 0.55);
-    /* A narrow stack that cannot hold every floor scrolls anyway, so the
-       questions keep one row (76px, a question at a phone's width) rather
-       than their heading alone: reachable, at the cost of scrolling. */
-    --questions-least: calc(var(--section-head) + 76px);
-    border-top: 1px solid var(--rule);
-    border-left: 0;
-  }
-
-  /* Here the questions ask for their content, not for nothing (basis 0 in
-     the wide column, which has a height to share out): under a ceiling a
-     section that asks for nothing gets nothing beyond its floor. They still
-     shrink to their floor when the stack is full (#627). */
-  .stack-section-questions {
-    flex: 0 1 auto;
-    max-height: none;
-  }
-
-  /* A shut section is its heading and asks for nothing more: under a
-     ceiling there is no slack to share out, and a shut section that took
-     some was a blank band where the canvas could have been. */
-  .stack-section:has(> .section-body[hidden]) {
-    flex: 0 0 auto;
-  }
-
-  /* The stack lies across the foot here, so its reopen strip does too. */
-  .conversation-reopen {
-    flex-direction: row;
-    justify-content: center;
-    width: auto;
-    height: auto;
-    min-height: 24px;
-    padding: 0;
-    border-left: 0;
-    border-top: 1px solid var(--rule);
-  }
+/* The stacked layout, chosen by the shell's own width, not the window's
+   (#637): the shell writes `data-layout="stacked"` on itself when it is under
+   900px wide, before the frame paints. A 700px host in a 1440px window is a
+   narrow host, and was getting the wide layout with a canvas 6px across.
+   `:where` keeps these at the specificity the old media query's rules had.
+   test/visual-*.test.ts read the block between the two markers. */
+/* stacked:begin */
+:where(.visual-shell[data-layout="stacked"]) .command-strip {
+  gap: calc(var(--step) * 0.5);
+  padding-inline: var(--step);
 }
+
+:where(.visual-shell[data-layout="stacked"]) .command-identity,
+:where(.visual-shell[data-layout="stacked"]) .command-actions {
+  gap: calc(var(--step) * 0.5);
+}
+
+:where(.visual-shell[data-layout="stacked"]) .workspace {
+  grid-template-columns: minmax(0, 1fr);
+  /* The canvas row is its floor plus whatever the open panel takes
+     (`min-content` reads the cell, whose own rows are below). */
+  grid-template-rows: auto minmax(min-content, 1fr) auto;
+  /* Nothing goes under its floor (#637): when the tree, the canvas and the
+     stack at their floors do not fit the shell, the rows keep their floors
+     and run past the workspace's foot. Not clipped there, so they extend the
+     shell's own scroll area and the shell scrolls down to them. (A
+     `min-height: min-content` here did the same in Chromium and nothing in
+     WebKit.) */
+  min-height: 0;
+  overflow: visible;
+}
+
+/* The canvas contributes no size of its own to the cell (#637). Cytoscape
+   writes an inline pixel height on the div it draws into, and that height was
+   the cell's min-content under `minmax(min-content, 1fr)`: the row could never
+   go under the tallest the canvas had been, and a window that shrank, or a
+   keyboard that closed, left the tree and the stack at their floors and the
+   shell scrolling in a host that fits. The cell's own rows give the canvas its
+   floor and its share; the panel is not contained. */
+:where(.visual-shell[data-layout="stacked"]) .canvas {
+  contain: size;
+}
+
+/* The canvas keeps its floor whatever the open panel takes. */
+:where(.visual-shell[data-layout="stacked"]) .diagram-workspace {
+  grid-template-rows: minmax(var(--canvas-floor), 1fr) auto;
+}
+
+/* The tree and the stack have floors too: left to the grid they shrank to a
+   sliver (the stack to 1px) in a short host, and a section heading you cannot
+   see is cut off. The tree keeps its filter and a row; the stack keeps the
+   rim and every heading. */
+:where(.visual-shell[data-layout="stacked"]) .view-tree {
+  min-height: var(--tree-floor);
+}
+
+:where(.visual-shell[data-layout="stacked"]) .section-stack {
+  min-height: calc(var(--stack-rim) + 4 * var(--section-head));
+}
+
+
+/* The wide rule for a put-away rail is more specific than the one above, so
+   without this its four columns outlived the narrow rows and the canvas came
+   out a few pixels wide (#619). One column here whatever the rail does. */
+:where(.visual-shell[data-layout="stacked"]) .workspace[data-rail="hidden"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The tree lies across the top here, so its reopen strip does too, and its
+   row is the strip's height, not the tree's 17%. */
+:where(.visual-shell[data-layout="stacked"]) .rail-reopen {
+  flex-direction: row;
+  justify-content: center;
+  width: auto;
+  height: auto;
+  min-height: 24px;
+  padding: 0;
+  border-right: 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* The rail lies down rather than disappearing: it is the only way to reach
+   a saved view now that the strip has no picker, so a narrow window gets a
+   shorter tree, not none. */
+:where(.visual-shell[data-layout="stacked"]) .view-tree {
+  max-height: calc(var(--shell-height, 100dvh) * 0.17);
+  border-right: 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+:where(.visual-shell[data-layout="stacked"]) .conversation-separator {
+  display: none;
+}
+
+/* Three columns will not fit beside a canvas this narrow, so the readings
+   stack in the order they are read in: fields, outcome, document. */
+:where(.visual-shell[data-layout="stacked"]) .query-tab {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* A narrow window already lies the tree down across the top, so an open
+   panel at its full height would leave the canvas a strip. It gives up more
+   of itself here than it does beside a wide diagram. */
+:where(.visual-shell[data-layout="stacked"]) .bottom-panel-body {
+  max-height: calc(var(--shell-height, 100dvh) * 0.24);
+}
+
+/* A ceiling, so the stack is as tall as its sections ask and a stack of
+   shut sections gives the canvas the rest (#627). */
+:where(.visual-shell[data-layout="stacked"]) .section-stack {
+  max-height: calc(var(--shell-height, 100dvh) * 0.55);
+  /* A narrow stack that cannot hold every floor scrolls anyway, so the
+     questions keep one row (76px, a question at a phone's width) rather
+     than their heading alone: reachable, at the cost of scrolling. */
+  --questions-least: calc(var(--section-head) + 76px);
+  border-top: 1px solid var(--rule);
+  border-left: 0;
+}
+
+/* Here the questions ask for their content, not for nothing (basis 0 in
+   the wide column, which has a height to share out): under a ceiling a
+   section that asks for nothing gets nothing beyond its floor. They still
+   shrink to their floor when the stack is full (#627). */
+:where(.visual-shell[data-layout="stacked"]) .stack-section-questions {
+  flex: 0 1 auto;
+  max-height: none;
+}
+
+/* A shut section is its heading and asks for nothing more: under a
+   ceiling there is no slack to share out, and a shut section that took
+   some was a blank band where the canvas could have been. */
+:where(.visual-shell[data-layout="stacked"]) .stack-section:has(> .section-body[hidden]) {
+  flex: 0 0 auto;
+}
+
+/* The stack lies across the foot here, so its reopen strip does too. */
+:where(.visual-shell[data-layout="stacked"]) .conversation-reopen {
+  flex-direction: row;
+  justify-content: center;
+  width: auto;
+  height: auto;
+  min-height: 24px;
+  padding: 0;
+  border-left: 0;
+  border-top: 1px solid var(--rule);
+}
+/* stacked:end */
 
 @media (prefers-reduced-motion: reduce) {
   *,

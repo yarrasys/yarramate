@@ -1149,6 +1149,254 @@ export const contentBoxOf = (element: unknown): ShellBox | null => {
   };
 };
 
+/**
+ * Where the editor stacks (#637): a shell under this many pixels wide lays out
+ * as the stacked column, tree above canvas above the sections. It was the
+ * window's width (a media query), which gave a 700px host in a 1440px window
+ * the wide layout and a canvas 6px across.
+ */
+export const STACKED_BELOW = 900;
+
+/**
+ * The layout a shell of this width gets: its own border box, scrollbars
+ * included, so a scrollbar appearing does not flip the layout. A shell that is
+ * not laid out (no width) says nothing and keeps what it has.
+ */
+export const layoutFor = (shellWidth: number): "stacked" | "wide" | null =>
+  shellWidth > 0 ? (shellWidth < STACKED_BELOW ? "stacked" : "wide") : null;
+
+/** What the layout settling needs of a shell: its attribute, width and host. */
+export interface LayoutShell {
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  readonly offsetWidth: number;
+  readonly style: { width: string };
+  /** The element the shell was mounted into: the host. */
+  readonly parentElement: ProbedHost | null;
+  /** Everything in the shell: the scroll positions inside it are kept too. */
+  getElementsByTagName(name: string): ArrayLike<ScrollBox>;
+}
+
+/** An element with a scroll position to keep. */
+export interface ScrollBox {
+  readonly scrollTop: number;
+  readonly scrollLeft: number;
+  scrollTo(options: ScrollToOptions): void;
+}
+
+/** The host and what is above it: widths to read, scroll positions to keep. */
+export interface ProbedHost extends ScrollBox {
+  readonly offsetWidth: number;
+  readonly parentElement: ProbedHost | null;
+}
+
+/** A shell's layout, as written on it, and whether its width follows it. */
+export interface SettledLayout {
+  readonly layout: "stacked" | "wide" | null;
+  /**
+   * True where the shell's width is a result of its content: a host that sizes
+   * to it (inline-block, a table cell, an absolute or flex child that does not
+   * grow). The shell is then 600 to 701px stacked and as wide as the room
+   * wide, so there is no width of its own to decide from.
+   */
+  readonly followsContent: boolean;
+}
+
+/** How wide the shell is made for the probe: narrower than any host's content. */
+const PROBE_WIDTH = "1px";
+
+/**
+ * Whether the host sizes to the shell: the shell is made 1px wide for one read
+ * and the host measured before and after. A host with a definite width (a
+ * block, a grid track, a `flex: 1` item with room, a `min-width: auto` item,
+ * whose minimum is the shell's 1px) does not move. One that sizes to its
+ * content (inline-block, a table cell, an absolute or shrink-to-fit flex child,
+ * capped or not) shrinks.
+ *
+ * The read is made in the wide layout, whatever layout the shell is in: the
+ * stacked shell is only 600 to 701px, so a content-sized host with a
+ * `min-width` of its own (800px) sits at that minimum and does not shrink for
+ * the read, and is taken for one with a width of its own, while in the wide
+ * layout it is as wide as the room and does shrink. A probe that answers by the
+ * layout it finds leaves a host stuck in the layout it chose. The attribute is
+ * taken off for the read and put back with the width, so nothing paints between
+ * the writes and no observer is called. The shell's own inline `width` is put
+ * back too.
+ *
+ * Scroll positions change for the read, in both engines, and are put back with
+ * `behavior: "instant"` (assigning `scrollTop` follows `scroll-behavior:
+ * smooth` and glides). A host that shrinks can make the page around it shorter
+ * (text that wraps beside an inline-block), and the wide layout gives the
+ * editor's own scrollers (the scroll area, the tree, the section stack) little
+ * or no range, so an engine clamps the position of the page, of a box above the
+ * host, and of every scroller inside a stacked shell, and keeps the clamp. Only
+ * a stacked shell has positions to lose inside it; in the wide layout nothing
+ * is taken off. A smooth scroll that was running can be cancelled by the
+ * clamp; it is not resumed.
+ */
+export const hostFollowsContent = (shell: LayoutShell): boolean => {
+  const host = shell.parentElement;
+  if (host === null) return false;
+  const scrolls: [ScrollBox, number, number][] = [];
+  for (let up: ProbedHost | null = host; up !== null; up = up.parentElement) {
+    scrolls.push([up, up.scrollTop, up.scrollLeft]);
+  }
+  const layout = shell.getAttribute("data-layout");
+  if (layout !== null) {
+    const inside = shell.getElementsByTagName("*");
+    for (let i = 0; i < inside.length; i++) {
+      const box = inside[i]!;
+      if (box.scrollTop !== 0 || box.scrollLeft !== 0) {
+        scrolls.push([box, box.scrollTop, box.scrollLeft]);
+      }
+    }
+  }
+  const had = shell.style.width;
+  if (layout !== null) shell.removeAttribute("data-layout");
+  const before = host.offsetWidth;
+  shell.style.width = PROBE_WIDTH;
+  const after = host.offsetWidth;
+  shell.style.width = had;
+  if (layout !== null) shell.setAttribute("data-layout", layout);
+  void host.offsetWidth;
+  for (const [up, top, left] of scrolls) {
+    if (up.scrollTop !== top || up.scrollLeft !== left) {
+      up.scrollTo({ top, left, behavior: "instant" });
+    }
+  }
+  return after < before;
+};
+
+/**
+ * Writes the layout on the shell. Only the stacked layout is an attribute: the
+ * wide one is the shell without it, as it was before #637. Writing
+ * `data-layout="wide"` made WebKit keep the width it had measured for a
+ * table-cell host before the model arrived (926px for 1268px), where without it
+ * the host grows with its content.
+ */
+const writeLayout = (shell: LayoutShell, layout: "stacked" | "wide"): void => {
+  if (layout === "stacked") {
+    if (shell.getAttribute("data-layout") !== "stacked") {
+      shell.setAttribute("data-layout", "stacked");
+    }
+  } else if (shell.getAttribute("data-layout") !== null) {
+    shell.removeAttribute("data-layout");
+  }
+};
+
+/**
+ * Settles a shell's layout (#637) and says whether its width follows its
+ * content. Call it from the window's resize and when the shell mounts, never
+ * from a resize observer's callback: it resizes the shell to measure the host,
+ * and a size changed inside the callback of the observer that watches it is the
+ * "ResizeObserver loop completed with undelivered notifications" error, a
+ * window `error` event.
+ *
+ * - The host's width does not depend on the shell (a definite width): the
+ *   layout follows the shell, as it was measured, so a 700px host in a 1440px
+ *   window is stacked.
+ * - It does (a host that sizes to its content): there is no width of the
+ *   shell's own to decide from, so the layout follows the window, the rule the
+ *   media query had: stacked under 900px, wide from 900px. Nothing but the
+ *   window moves it, so it cannot cycle.
+ * - The shell has no width (hidden): it keeps the layout it has.
+ *
+ * `known` is the class from an earlier read at this same window width: the
+ * probe is skipped and the layout is decided as above from it.
+ */
+export const settleLayout = (
+  shell: LayoutShell,
+  windowWidth: number,
+  known?: boolean,
+): SettledLayout => {
+  const had = shell.getAttribute("data-layout");
+  const width = shell.offsetWidth;
+  const kept = had === "stacked" ? had : null;
+  if (width <= 0) return { layout: kept, followsContent: false };
+  const followsContent = known ?? hostFollowsContent(shell);
+  const layout = layoutFor(followsContent ? windowWidth : width);
+  if (layout === null) return { layout: kept, followsContent };
+  writeLayout(shell, layout);
+  return { layout, followsContent };
+};
+
+/**
+ * The layout settling for a resize observer's callback (#637): only for a shell
+ * whose width does not follow its content, where changing the layout leaves the
+ * shell's own box alone and so cannot raise the loop error. It reads the shell
+ * as it stands, with no probe, and flips before the frame paints. For a shell
+ * whose width follows its content it does nothing: the window decides there.
+ * Returns whether it wrote a layout.
+ */
+export const settleInObserver = (
+  shell: LayoutShell,
+  followsContent: boolean,
+): boolean => {
+  if (followsContent) return false;
+  const next = layoutFor(shell.offsetWidth);
+  if (next === null) return false;
+  const had = shell.getAttribute("data-layout") === "stacked" ? "stacked" : "wide";
+  if (next === had) return false;
+  writeLayout(shell, next);
+  return true;
+};
+
+/**
+ * What the editor remembers between settles (#637): the host's class, the
+ * window width it was read at, and whether the shell has ever been laid out.
+ *
+ * A height-only resize (a phone's toolbar, a keyboard) cannot change the class
+ * of a host: the layout is decided as ever, from what was read at that width,
+ * and the shell is not probed. The probe runs for the first settle, for a
+ * window width not read yet (an iframe's own window counts as any other), and
+ * for a shell that was hidden when it was last settled (no width, no class).
+ * A shell hidden for a resize keeps the class it had, and one shown at a window
+ * width it was not classed at (the window moved while it was hidden) is read
+ * again on the next frame, which decides its layout from the window.
+ */
+export const createLayoutSettler = (shell: LayoutShell) => {
+  let followsContent = false;
+  let classifiedAt: number | null = null;
+  let unsettled = true;
+  return {
+    /** The window's resize, a frame later, and the mount. */
+    settle(windowWidth: number): void {
+      const measured = shell.offsetWidth > 0;
+      const known = classifiedAt === windowWidth ? followsContent : undefined;
+      const settled = settleLayout(shell, windowWidth, known);
+      // A hidden shell has no class to say: the last one stands.
+      if (measured) {
+        followsContent = settled.followsContent;
+        classifiedAt = windowWidth;
+      }
+      unsettled = settled.layout === null;
+    },
+    /**
+     * A resize observer's callback. Returns whether a frame should settle
+     * next: a shell hidden at mount and shown now is classified here (the probe
+     * leaves it as it was) and written for a host that does not follow its
+     * content; the frame decides the rest. A shell that is shown at a window
+     * width it was not classed at asks for a frame too: the observer writes
+     * nothing for a host that follows its content.
+     */
+    observe(windowWidth: number): boolean {
+      let later = false;
+      if (unsettled) {
+        if (shell.offsetWidth <= 0) return false;
+        followsContent = hostFollowsContent(shell);
+        classifiedAt = windowWidth;
+        unsettled = false;
+        later = true;
+      }
+      settleInObserver(shell, followsContent);
+      // Shown again at a window width it was not classed at (hidden for a resize).
+      if (classifiedAt !== windowWidth) later = true;
+      return later;
+    },
+  };
+};
+
 /** The window's size, or nothing where there is no window. */
 export const windowBox = (): ShellBox =>
   typeof window === "undefined"

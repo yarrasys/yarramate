@@ -69,6 +69,7 @@ import {
   createVisualWorkspaceState,
   openingShellBox,
   shellOpening,
+  createLayoutSettler,
   shellResized,
   windowBox,
   type ShellBox,
@@ -1691,27 +1692,60 @@ export const App = ({
     if (shell !== null && shell.clientHeight > 0) {
       shell.style.setProperty("--shell-height", `${shell.clientHeight}px`);
     }
-    const dispatchBox = (box: ShellBox) => {
+    // The layout (#637) is settled here, on mount, and on the window's resize,
+    // never inside the observer for a shell whose width follows its layout (a
+    // host that sizes to its content): it is decided from the window there, as
+    // the media query decided it, and a layout change inside the callback of
+    // the observer watching the shell is a window error. For a host with a
+    // definite width the layout follows the shell, and the observer writes it
+    // before the frame paints. See `settleLayout`.
+    const settler = shell === null ? null : createLayoutSettler(shell);
+    const settle = () => settler?.settle(window.innerWidth);
+    settle();
+    // A host hidden at mount has no width to settle from; the observer writes
+    // what it can on the frame it is shown, and the next frame classifies it.
+    // The window's resize is asked for at most once a frame.
+    let frame = 0;
+    const settleLater = () => {
+      if (frame !== 0) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        settle();
+      });
+    };
+    const settleOnObserve = () => {
+      if (settler?.observe(window.innerWidth) === true) settleLater();
+    };
+    const dispatchBox = (box: ShellBox, settleOn: () => void) => {
       const action = shellResized(box);
       if (action === null) return;
       shell?.style.setProperty("--shell-height", `${box.height}px`);
+      settleOn();
       dispatchWorkspace(action);
     };
     if (shell === null || typeof ResizeObserver === "undefined") {
-      const resized = () => dispatchBox(windowBox());
+      const resized = () => {
+        const box = windowBox();
+        dispatchBox(box, settle);
+      };
       window.addEventListener("resize", resized);
       return () => window.removeEventListener("resize", resized);
     }
     const observer = new ResizeObserver((entries) => {
       const entry = entries.at(-1);
       if (entry === undefined) return;
-      dispatchBox({
-        width: entry.contentRect.width,
-        height: entry.contentRect.height,
-      });
+      dispatchBox(
+        { width: entry.contentRect.width, height: entry.contentRect.height },
+        settleOnObserve,
+      );
     });
     observer.observe(shell);
-    return () => observer.disconnect();
+    window.addEventListener("resize", settleLater);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", settleLater);
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   // Applying a view is one job with two triggers - the tree, and the view
@@ -2367,6 +2401,12 @@ export const App = ({
 
   return (
     <main className="visual-shell" style={shellStyle} ref={shellRef}>
+      {/* The scroller (#637): the editor's own, inside the shell, so the shell
+          keeps its cap and its clip as it was. A scroll container with a
+          percentage max-height collapsed to nothing in a table cell in WebKit,
+          so the shell cannot be it. Not re-indented, to keep the diff to what
+          changed. */}
+      <div className="shell-scroll">
       <CommandStrip
         state={state}
         connection={connectionOf(state, connected)}
@@ -2855,6 +2895,7 @@ export const App = ({
             </aside>
           </>
         )}
+      </div>
       </div>
       {/* At the shell, not inside the canvas or the rail: a menu opened on the
           last row of the rail has to be able to hang past the rail's edge. */}
