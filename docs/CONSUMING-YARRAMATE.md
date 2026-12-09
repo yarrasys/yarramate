@@ -683,6 +683,7 @@ const viewer = mountEditor(dialogBody, {
 
 viewer.panes() // for example { tree: 'collapsed', stack: 'collapsed', stackWidth: 380 }
 viewer.setPanes({ stack: 'open' }) // the tree stays collapsed
+viewer.fit() // what the "Fit diagram" button does
 ```
 
 - `panes` at mount is applied before the first paint. Keys you leave out take
@@ -703,6 +704,15 @@ viewer.setPanes({ stack: 'open' }) // the tree stays collapsed
   nothing, nor at mount. After the reviewer's own click, `panes()` is current
   once the editor has rendered; read the value the callback is given, which is
   always the new one.
+- When the canvas changes size (a pane collapsed or opened, your host grown or
+  shrunk), a diagram still in the framing its layout gave it is refitted to
+  the new size, and comes back to the same framing when the size does. Once
+  the reviewer has panned or zoomed, their viewport stays. `fit()` frames what
+  is visible the way the "Fit diagram" button does, and a later resize refits
+  that framing too. It works in a viewer, does nothing before the canvas
+  exists or after `unmount`, and returns nothing: call it after a change of
+  your own that the editor cannot see, such as an animation that ends with the
+  host's box unchanged.
 - `panes()` reports the state, not what is drawn. Below 900px (the window's
   width) the editor stacks its panes in rows: the tree across the top, the
   canvas, the stack across the foot. A collapsed pane is drawn there as its

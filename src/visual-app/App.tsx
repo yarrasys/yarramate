@@ -459,7 +459,7 @@ const DiagramWorkspace = ({
   ) => void;
   readonly onClearFilter: () => void;
   readonly onSaveLayout: (payload: VisualLayoutSavePayload) => void;
-  readonly onCanvasReady: (png: (() => string) | null) => void;
+  readonly onCanvasReady: (png: (() => string) | null, fit?: () => void) => void;
   readonly onQuickFilterChange: (text: string) => void;
   readonly view: VisualViewSummary | null;
   readonly bottomPanel: {
@@ -1595,6 +1595,9 @@ export const App = ({
   // exists. A ref rather than state: nothing renders differently because of
   // it, and a menu item reads it at the moment it is chosen.
   const canvasPngRef = useRef<(() => string) | null>(null);
+  // The Fit button's fit, handed up beside the picture, for a host's `fit()`
+  // (#619). Null while there is no canvas, so the host's call does nothing.
+  const canvasFitRef = useRef<(() => void) | null>(null);
 
   // What the host's pointer reads at call time (#297, ADR 0118). Refreshed
   // every render rather than captured when the pointer was handed up, so a
@@ -1628,6 +1631,7 @@ export const App = ({
         setDraftKind,
         setDecorations,
         navigate,
+        () => canvasFitRef.current?.(),
       ),
     );
   }, [onReady, navigate]);
@@ -2552,8 +2556,9 @@ export const App = ({
               unfolded: [...workspace.unfolded],
             })
           }
-          onCanvasReady={(png) => {
+          onCanvasReady={(png, fit) => {
             canvasPngRef.current = png;
+            canvasFitRef.current = png === null ? null : (fit ?? null);
           }}
           onQuickFilterChange={setQuickFilterText}
           view={
