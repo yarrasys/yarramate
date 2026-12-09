@@ -710,9 +710,8 @@ viewer.fit() // what the "Fit diagram" button does
   the reviewer has panned or zoomed, their viewport stays. The reviewer's
   viewport is a pan or a zoom: dragging a subject or selecting one does not
   hold the framing, and the next resize reframes the whole drawing, the
-  dragged subject included. Folding or unfolding one box keeps that box where
-  it was rather than refitting, and the framing is then the box's, so a resize
-  leaves it until the next layout or Fit. `fit()` frames what
+  dragged subject included. Folding or unfolding one box does not refit, and a
+  resize after it leaves the framing alone until the next layout or Fit. `fit()` frames what
   is visible the way the "Fit diagram" button does, and a later resize refits
   that framing too. It works in a viewer, does nothing before the canvas
   exists or after `unmount`, and returns nothing: call it after a change of

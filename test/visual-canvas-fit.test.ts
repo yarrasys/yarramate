@@ -200,4 +200,13 @@ describe('the canvas keeps its own framing and no one else\'s (#619)', () => {
     cy.emit(LAYOUT_FRAMED)
     expect(framing.remembered()).toBeNull()
   })
+
+  it('does nothing on a canvas that has been destroyed', async () => {
+    const { cy, framing } = await tracked()
+    const before = framing.remembered()
+    cy.destroy()
+    expect(() => framing.fitAndRemember()).not.toThrow()
+    expect(() => framing.refitIfOurs()).not.toThrow()
+    expect(framing.remembered()).toEqual(before)
+  })
 })
