@@ -5,15 +5,17 @@ import {
   fitVisible,
   framingIsOurs,
   LAYOUT_FRAMED,
+  relayoutAfterFold,
   relayoutVisible,
+  trackFraming,
 } from '../src/visual-app/graph-canvas.js'
 
 /**
  * #619: a canvas whose framing is still the layout's refits when it changes
  * size, and the Fit button agrees with a layout's fit. The refit itself runs
- * in a ResizeObserver and a band effect, which no test here can drive; the
- * browser pass (`.scratch/fit.html` and its driver) is the proof of those.
- * These pin the two pure decisions and the one ordering they rest on.
+ * is `trackFraming`'s, driven here on a headless cytoscape; what calls it (the
+ * canvas's ResizeObserver and its band effect) runs only in a browser, and the
+ * browser pass (`.scratch/fit.html` and its driver) is the proof of that.
  */
 describe('whether the framing on screen is ours (#619)', () => {
   const ours = { zoom: 0.494, pan: { x: 320.3, y: 38.8 } }
@@ -90,5 +92,112 @@ describe('a layout run says which framing it left (#619)', () => {
     const laidOut = framing(cy)
     expect(fitVisible(cy)).toBe(true)
     expect(framingIsOurs(framing(cy), laidOut)).toBe(true)
+  })
+})
+
+describe('the canvas keeps its own framing and no one else\'s (#619)', () => {
+  // A chain laid out top-down in a 763x699 box, tracked the way the canvas tracks it.
+  const tracked = async () => {
+    const cy = cytoscape({
+      styleEnabled: true,
+      style: [{ selector: 'node', style: { width: 120, height: 60 } }],
+      layout: { name: 'null' },
+      elements: [
+        ...['a', 'b', 'c', 'd'].map((id) => ({ data: { id }, group: 'nodes' as const })),
+        { data: { id: 'ab', source: 'a', target: 'b' }, group: 'edges' as const },
+        { data: { id: 'bc', source: 'b', target: 'c' }, group: 'edges' as const },
+        { data: { id: 'cd', source: 'c', target: 'd' }, group: 'edges' as const },
+      ],
+    })
+    const box = { width: 763, height: 699 }
+    cy.width = () => box.width
+    cy.height = () => box.height
+    const framing = trackFraming(cy)
+    await relayoutVisible(cy, 'top-down', 'layered')
+    return { cy, box, framing }
+  }
+  const viewport = (cy: cytoscape.Core) => ({ zoom: cy.zoom(), pan: { ...cy.pan() } })
+  const grow = (box: { width: number; height: number }) => {
+    box.width = 1396
+    box.height = 819
+  }
+
+  it('refits a layout\'s framing when the canvas grows, and lands back on it when it shrinks', async () => {
+    const { cy, box, framing } = await tracked()
+    const laidOut = viewport(cy)
+    expect(framing.remembered()).toEqual(laidOut)
+    grow(box)
+    framing.refitIfOurs()
+    expect(cy.zoom()).toBeGreaterThan(laidOut.zoom)
+    box.width = 763
+    box.height = 699
+    framing.refitIfOurs()
+    expect(framingIsOurs(viewport(cy), laidOut)).toBe(true)
+  })
+
+  it('keeps the reviewer\'s zoom and the reviewer\'s pan', async () => {
+    const zoomed = await tracked()
+    zoomed.cy.zoom(zoomed.cy.zoom() * 1.5)
+    const mine = viewport(zoomed.cy)
+    grow(zoomed.box)
+    zoomed.framing.refitIfOurs()
+    expect(viewport(zoomed.cy)).toEqual(mine)
+
+    const panned = await tracked()
+    panned.cy.panBy({ x: 40, y: 0 })
+    const theirs = viewport(panned.cy)
+    grow(panned.box)
+    panned.framing.refitIfOurs()
+    expect(viewport(panned.cy)).toEqual(theirs)
+  })
+
+  it('remembers a Fit, so a framing the reviewer gave up is ours again', async () => {
+    const { cy, box, framing } = await tracked()
+    cy.zoom(cy.zoom() * 1.5)
+    framing.fitAndRemember()
+    expect(framing.remembered()).toEqual(viewport(cy))
+    const fitted = cy.zoom()
+    grow(box)
+    framing.refitIfOurs()
+    expect(cy.zoom()).toBeGreaterThan(fitted)
+  })
+
+  it('does not count a drag as the reviewer\'s: the next refit frames the dragged node too', async () => {
+    const { cy, box, framing } = await tracked()
+    const dragged = cy.getElementById('d')
+    dragged.position({ x: dragged.position().x + 400, y: dragged.position().y })
+    dragged.emit('dragfree')
+    expect(framing.remembered()).not.toBeNull()
+    grow(box)
+    framing.refitIfOurs()
+    const extent = cy.extent()
+    const node = dragged.boundingBox()
+    expect(node.x2).toBeLessThanOrEqual(extent.x2)
+    expect(node.x1).toBeGreaterThanOrEqual(extent.x1)
+  })
+
+  it('forgets the framing after an anchored fold, and keeps it after one with no anchor', async () => {
+    const anchoredRun = await tracked()
+    await relayoutAfterFold(anchoredRun.cy, 'top-down', 'layered', false, 'b')
+    expect(anchoredRun.framing.remembered()).toBeNull()
+    const anchors = viewport(anchoredRun.cy)
+    grow(anchoredRun.box)
+    anchoredRun.framing.refitIfOurs()
+    expect(viewport(anchoredRun.cy)).toEqual(anchors)
+    // Fit makes it ours again.
+    anchoredRun.framing.fitAndRemember()
+    expect(anchoredRun.framing.remembered()).toEqual(viewport(anchoredRun.cy))
+
+    const all = await tracked()
+    await relayoutAfterFold(all.cy, 'top-down', 'layered', false, null)
+    expect(all.framing.remembered()).toEqual(viewport(all.cy))
+  })
+
+  it('stops listening once disposed', async () => {
+    const { cy, framing } = await tracked()
+    framing.forget()
+    framing.dispose()
+    cy.emit(LAYOUT_FRAMED)
+    expect(framing.remembered()).toBeNull()
   })
 })

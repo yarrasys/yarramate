@@ -13,7 +13,11 @@ layout so it could leave room for the toolbar) the canvas remembered the
 framing from before that fit, so the framing on screen never counted as the
 layout's. It does now: growing the canvas refits it, shrinking it back returns
 to the framing it started with, and a reviewer who has panned or zoomed keeps
-their viewport, as before. A framing that is still the layout's also follows
+their viewport, as before. The reviewer's viewport is a pan or a zoom:
+dragging a subject or selecting one does not hold the framing, and the next
+resize reframes the whole drawing, the dragged subject included. Folding or
+unfolding one box keeps that box under the reader's eye, so a resize after it
+leaves the framing alone until the next layout or Fit. A framing that is still the layout's also follows
 the toolbar's band when that is measured after the layout, so the Fit button
 on a freshly laid out canvas no longer moves it.
 

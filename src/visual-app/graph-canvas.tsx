@@ -1092,6 +1092,69 @@ export function framingIsOurs(current: Framing, remembered: Framing | null): boo
  */
 export const LAYOUT_FRAMED = 'layoutframed'
 
+/**
+ * The event an anchored fold emits once it has slid the drawing back under
+ * the reader's eye (#473, #619). The viewport then belongs to the anchor, not
+ * to a fit, so the canvas forgets the framing it remembered: no resize or band
+ * change reframes it until the next layout or Fit.
+ */
+export const FRAMING_RELEASED = 'framingreleased'
+
+/** What {@link trackFraming} gives the canvas. */
+export interface FramingTracker {
+  /** Refits what is visible if the framing on screen is still ours, and remembers it. */
+  readonly refitIfOurs: () => void
+  /** The Fit button and a host's `fit()`: fits what is visible and remembers it. */
+  readonly fitAndRemember: () => void
+  /** Forgets the remembered framing, so nothing on screen is ours. */
+  readonly forget: () => void
+  /** The framing remembered as ours, or null. */
+  readonly remembered: () => Framing | null
+  /** Stops listening. */
+  readonly dispose: () => void
+}
+
+/**
+ * The one place the canvas decides whether a framing is its own (#619). It
+ * remembers the framing a layout leaves (on `LAYOUT_FRAMED`, after the
+ * layout's fit) and the one a Fit leaves, forgets it when an anchored fold
+ * hands the viewport to its anchor (`FRAMING_RELEASED`), and refits only a
+ * framing that is still the remembered one. A pan or a zoom is the reviewer's
+ * and is kept. Dragging or selecting a subject moves no viewport, so it does
+ * not hold the framing: the next refit frames the whole drawing, the dragged
+ * node included, as the canvas did before #538.
+ */
+export function trackFraming(cy: Core): FramingTracker {
+  let remembered: Framing | null = null
+  const remember = (): void => {
+    remembered = { zoom: cy.zoom(), pan: { ...cy.pan() } }
+  }
+  const forget = (): void => {
+    remembered = null
+  }
+  const fitAndRemember = (): void => {
+    if (cy.destroyed()) return
+    // A fit that did not happen (nothing visible) remembers nothing.
+    if (fitVisible(cy)) remember()
+  }
+  cy.on(LAYOUT_FRAMED, remember)
+  cy.on(FRAMING_RELEASED, forget)
+  return {
+    refitIfOurs: () => {
+      if (cy.destroyed()) return
+      if (!framingIsOurs({ zoom: cy.zoom(), pan: cy.pan() }, remembered)) return
+      fitAndRemember()
+    },
+    fitAndRemember,
+    forget,
+    remembered: () => remembered,
+    dispose: () => {
+      cy.removeListener(LAYOUT_FRAMED, remember)
+      cy.removeListener(FRAMING_RELEASED, forget)
+    },
+  }
+}
+
 /** Fits `eles` below the toolbar band the canvas has recorded (#533). */
 function fitReserved(cy: Core, eles: CollectionReturnValue, padding: number): void {
   const reservedTop = (cy.scratch(RESERVED_TOP) as number | undefined) ?? 0
@@ -1285,7 +1348,8 @@ export async function relayoutAfterFold(
   // ELK had run: the translation below never fired.
   await relayoutVisible(cy, direction, mode, showKindLabels, saved)
   if (cy.destroyed()) return false
-  if (before !== null && anchor !== null && anchor.nonempty()) {
+  const anchored = before !== null && anchor !== null && anchor.nonempty()
+  if (anchored) {
     const after = anchor.position()
     const dx = before.x - after.x
     const dy = before.y - after.y
@@ -1300,10 +1364,18 @@ export async function relayoutAfterFold(
       })
     }
   }
-  // Fit only when the result would otherwise be off screen: a reader who can
-  // still see what they changed does not want the viewport moved. The 40 is
-  // this rescue's own margin since #474 (no reason recorded); it is not the
-  // Fit button's, which pads like a layout does.
+  const rescued = rescueIfOffScreen(cy)
+  // The anchor's viewport, rescued or not, is no fit of what is drawn: the
+  // layout's fit was remembered before the slide, so forget it (#619).
+  if (anchored) cy.emit(FRAMING_RELEASED)
+  return rescued
+}
+
+// Fit only when the result would otherwise be off screen: a reader who can
+// still see what they changed does not want the viewport moved. The 40 is
+// this rescue's own margin since #474 (no reason recorded); it is not the
+// Fit button's, which pads like a layout does.
+function rescueIfOffScreen(cy: Core): boolean {
   const visible = cy.elements(':visible')
   if (visible.empty()) return false
   const box = visible.boundingBox()
@@ -1681,23 +1753,10 @@ export function GraphCanvas({
   const dragSaveHandleRef = useRef<DragSaveHandle | null>(null)
   // The viewport a layout (or a resize refit) last left behind. Anything else
   // on screen is the reviewer's own pan/zoom, which a resize must not discard.
-  const autoViewportRef = useRef<Framing | null>(null)
-  // Refits the visible graph when the framing on screen is still ours (#619),
-  // and remembers the result as ours: the framing a fresh layout would leave
-  // at the canvas's present size and band, so growing and then shrinking
-  // lands back where it started. Reads only refs, so the mount effect can
-  // hold the first render's copy.
-  const refitIfOurs = (cy: Core): void => {
-    if (!framingIsOurs({ zoom: cy.zoom(), pan: cy.pan() }, autoViewportRef.current)) return
-    fitAndRemember(cy)
-  }
-  // The Fit button, and a host's `fit()` (#619): frame what is visible and
-  // remember it as ours, so a later resize may refit it. A fit that did not
-  // happen (nothing visible) remembers nothing.
-  const fitAndRemember = (cy: Core): void => {
-    if (cy.destroyed()) return
-    if (fitVisible(cy)) autoViewportRef.current = { zoom: cy.zoom(), pan: { ...cy.pan() } }
-  }
+  // Whether the framing on screen is the canvas's own, and the refit and the
+  // Fit that go with it (#619): one tracker per instance, made in the mount
+  // effect and used for nothing else.
+  const framingRef = useRef<FramingTracker | null>(null)
 
   // Keep onSelectRef up-to-date so tap handlers always call the latest prop
   useEffect(() => {
@@ -1738,7 +1797,7 @@ export function GraphCanvas({
     const cy = cyRef.current
     if (cy === null) return
     cy.scratch(RESERVED_TOP, reservedTop)
-    refitIfOurs(cy)
+    framingRef.current?.refitIfOurs()
   }, [reservedTop])
 
   // Mount effect: create cytoscape instance once on mount, wire tap and
@@ -1787,7 +1846,7 @@ export function GraphCanvas({
     // what was on screen.
     onCanvasReadyRef.current?.(
       () => cy.png({ full: true, scale: 2, bg: '#ffffff' }),
-      () => fitAndRemember(cy),
+      () => framingRef.current?.fitAndRemember(),
     )
 
     // Tap handler for nodes
@@ -1873,9 +1932,8 @@ export function GraphCanvas({
     cy.on('layoutstop', () => {
       applySavedPositions(cy, savedPositionsRef.current)
     })
-    cy.on(LAYOUT_FRAMED, () => {
-      autoViewportRef.current = { zoom: cy.zoom(), pan: { ...cy.pan() } }
-    })
+    const framing = trackFraming(cy)
+    framingRef.current = framing
 
     // A layout frames the graph against the canvas as it was when the layout
     // ran. Opening the conversation or details panel - or resizing the window -
@@ -1891,7 +1949,7 @@ export function GraphCanvas({
       cancelAnimationFrame(pendingFrame)
       pendingFrame = requestAnimationFrame(() => {
         cy.resize()
-        refitIfOurs(cy)
+        framing.refitIfOurs()
       })
     })
     observer.observe(container)
@@ -1904,6 +1962,8 @@ export function GraphCanvas({
       // Withdrawn before the instance goes, so nothing can photograph a
       // destroyed canvas.
       onCanvasReadyRef.current?.(null)
+      framing.dispose()
+      framingRef.current = null
       cy.destroy()
       cyRef.current = null
     }
@@ -2136,7 +2196,7 @@ export function GraphCanvas({
         positions: savedPositionsRef.current,
         routes: savedRoutesRef.current,
       })
-    } else if (quickFilterChanged && fitVisible(cyRef.current)) {
+    } else if (quickFilterChanged) {
       // A quick-filter keystroke never relayouts - the survivors keep their
       // positions (a reviewer's drags included) and the viewport re-frames
       // around them (#307). Without this, a filter typed over a register-scale
@@ -2146,10 +2206,7 @@ export function GraphCanvas({
       // a later panel resize still knows it may reframe; a fit that did not
       // happen (nothing visible) records nothing, leaving the reviewer's own
       // viewport theirs.
-      autoViewportRef.current = {
-        zoom: cyRef.current.zoom(),
-        pan: { ...cyRef.current.pan() },
-      }
+      framingRef.current?.fitAndRemember()
     }
   }, [matchedIds, quickFilterText, graph, direction, layout])
 
@@ -2191,9 +2248,7 @@ export function GraphCanvas({
   // panel resize may re-frame it; a fit that did not happen (nothing
   // visible) records nothing.
   const fitToVisible = (): void => {
-    const cy = cyRef.current
-    if (cy === null) return
-    fitAndRemember(cy)
+    framingRef.current?.fitAndRemember()
   }
 
   // The standing indicator (#273): a saved layout silently overrides every
