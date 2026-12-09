@@ -1165,36 +1165,117 @@ export const STACKED_BELOW = 900;
 export const layoutFor = (shellWidth: number): "stacked" | "wide" | null =>
   shellWidth > 0 ? (shellWidth < STACKED_BELOW ? "stacked" : "wide") : null;
 
-/** What `settleLayout` needs of a shell: an element's attributes and width. */
+/** What the layout settling needs of a shell: its attribute, width and host. */
 export interface LayoutShell {
   getAttribute(name: string): string | null;
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
   readonly offsetWidth: number;
+  readonly style: { minWidth: string };
+  /** The element the shell was mounted into: the host. */
+  readonly parentElement: { readonly offsetWidth: number } | null;
 }
 
+/** A shell's layout, as written on it, and whether its width follows it. */
+export interface SettledLayout {
+  readonly layout: "stacked" | "wide" | null;
+  /**
+   * True where the shell's width is a result of its content: a host that sizes
+   * to it (inline-block, a table cell, an absolute or flex child that does not
+   * grow). The shell is then 600 to 701px stacked and as wide as the room
+   * wide, so there is no width of its own to decide from.
+   */
+  readonly followsContent: boolean;
+}
+
+/** How wide the shell is asked to be for the probe: wider than any host. */
+const PROBE_MIN_WIDTH = "10000px";
+
 /**
- * Writes the layout a shell's width asks for onto the shell (#637), as
- * `data-layout`, and says which. `width` is given where it is known (the
- * window's, with no observer); otherwise the shell is read as the wide layout
- * would be: where the host sizes to its content, a stacked shell is only as
- * wide as the stacked layout is, so its own width would keep it stacked at any
- * window. Taking the attribute off for the read costs one layout, and for a
- * host with a definite width the answer is the same either way. A shell with no
- * width (hidden) keeps what it has.
+ * Whether the host's width depends on the shell's: the shell is asked to be
+ * 10000px at least and the host measured before and after. A host with a
+ * definite width does not move. One that sizes to its content grows. The shell
+ * itself changes, so every engine drops what it cached of the host's size; a
+ * change of the shell's layout did not, in WebKit, for a table cell.
+ */
+export const hostFollowsContent = (shell: LayoutShell): boolean => {
+  const host = shell.parentElement;
+  if (host === null) return false;
+  const before = host.offsetWidth;
+  shell.style.minWidth = PROBE_MIN_WIDTH;
+  const after = host.offsetWidth;
+  shell.style.minWidth = "";
+  return after !== before;
+};
+
+/**
+ * Writes the layout on the shell. Only the stacked layout is an attribute: the
+ * wide one is the shell without it, as it was before #637. Writing
+ * `data-layout="wide"` made WebKit keep the width it had measured for a
+ * table-cell host before the model arrived (926px for 1268px), where without it
+ * the host grows with its content.
+ */
+const writeLayout = (shell: LayoutShell, layout: "stacked" | "wide"): void => {
+  if (layout === "stacked") {
+    if (shell.getAttribute("data-layout") !== "stacked") {
+      shell.setAttribute("data-layout", "stacked");
+    }
+  } else if (shell.getAttribute("data-layout") !== null) {
+    shell.removeAttribute("data-layout");
+  }
+};
+
+/**
+ * Settles a shell's layout (#637) and says whether its width follows its
+ * content. Call it from the window's resize and when the shell mounts, never
+ * from a resize observer's callback: it resizes the shell to measure the host,
+ * and a size changed inside the callback of the observer that watches it is the
+ * "ResizeObserver loop completed with undelivered notifications" error, a
+ * window `error` event.
+ *
+ * - The host's width does not depend on the shell (a definite width): the
+ *   layout follows the shell, as it was measured, so a 700px host in a 1440px
+ *   window is stacked.
+ * - It does (a host that sizes to its content): there is no width of the
+ *   shell's own to decide from, so the layout follows the window, the rule the
+ *   media query had: stacked under 900px, wide from 900px. Nothing but the
+ *   window moves it, so it cannot cycle.
+ * - The shell has no width (hidden): it keeps the layout it has.
  */
 export const settleLayout = (
   shell: LayoutShell,
-  width?: number,
-): "stacked" | "wide" | null => {
+  windowWidth: number,
+): SettledLayout => {
   const had = shell.getAttribute("data-layout");
-  if (width === undefined && had === "stacked") {
-    shell.removeAttribute("data-layout");
-  }
-  const next = layoutFor(width ?? shell.offsetWidth);
-  const kept = next ?? (had === "stacked" || had === "wide" ? had : null);
-  if (kept !== null) shell.setAttribute("data-layout", kept);
-  return kept;
+  const width = shell.offsetWidth;
+  const kept = had === "stacked" ? had : null;
+  if (width <= 0) return { layout: kept, followsContent: false };
+  const followsContent = hostFollowsContent(shell);
+  const layout = layoutFor(followsContent ? windowWidth : width);
+  if (layout === null) return { layout: kept, followsContent };
+  writeLayout(shell, layout);
+  return { layout, followsContent };
+};
+
+/**
+ * The layout settling for a resize observer's callback (#637): only for a shell
+ * whose width does not follow its content, where changing the layout leaves the
+ * shell's own box alone and so cannot raise the loop error. It reads the shell
+ * as it stands, with no probe, and flips before the frame paints. For a shell
+ * whose width follows its content it does nothing: the window decides there.
+ * Returns whether it wrote a layout.
+ */
+export const settleInObserver = (
+  shell: LayoutShell,
+  followsContent: boolean,
+): boolean => {
+  if (followsContent) return false;
+  const next = layoutFor(shell.offsetWidth);
+  if (next === null) return false;
+  const had = shell.getAttribute("data-layout") === "stacked" ? "stacked" : "wide";
+  if (next === had) return false;
+  writeLayout(shell, next);
+  return true;
 };
 
 /** The window's size, or nothing where there is no window. */

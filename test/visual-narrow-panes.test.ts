@@ -111,6 +111,15 @@ describe('the narrow layout declarations (#619)', () => {
     }
   })
 
+  it('declares one column for the query tab, whose three columns the top level declares (#637)', () => {
+    expect(
+      valuesOf(rulesOf(topLevel()), '.query-tab', 'grid-template-columns'),
+    ).toEqual(['minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr)'])
+    expect(valuesOf(narrow(), '.query-tab', 'grid-template-columns')).toEqual([
+      'minmax(0, 1fr)',
+    ])
+  })
+
   it('declares the three rows, canvas in the middle, once in the 899px block', () => {
     expect(valuesOf(narrow(), '.workspace', 'grid-template-rows')).toEqual([
       'auto minmax(min-content, 1fr) auto',

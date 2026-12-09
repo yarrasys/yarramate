@@ -426,7 +426,9 @@ past the host's bottom (this reverses #625's narrow rule). A host can drop any
 
 Below 900px the editor stacks its panes: the tree across the top, the canvas,
 the stack across the foot. The 900px is the editor's own width, as it measures
-itself, not the window's (#637): a 700px host in a 1440px window is stacked. With
+itself, not the window's (#637): a 700px host in a 1440px window is stacked. A host
+that sizes to its content has no width of its own to measure, so it follows the
+window, as it always did: stacked under 900px, wide from 900px. With
 both panes open the tree takes up to 17% of the editor's height and the stack up
 to 55%, but the canvas row never goes under 240px, the open bottom panel
 excepted, which comes on top of it. Both panes scroll inside their rows. Shutting
@@ -438,12 +440,16 @@ for more room in a short host.
 or for less height than its stacked layout needs (the tree at 72px, the canvas at
 240px, the stack's headings, 155px). A host smaller than that does not get a
 smaller editor: the editor keeps the host's size and scrolls, sideways and down,
-inside it, so nothing is hidden or cut off and the host needs no CSS of its
-own. That is a pain on a phone, and accepted. Above the floor nothing scrolls. A
-host that sizes to its content (an inline-block, a table cell) gets an editor
-600px wide at least, and its page scrolls instead of the editor. A scrollbar
-that takes room (a classic one, 15px) is part of the editor's box: at a host
-600 to 614px wide with the editor scrolling down, it scrolls sideways too.
+inside it, and the host needs no CSS of its own. Every control can be reached by
+scrolling. Under 600px the drawing is framed for the 600px canvas, so part of it
+sits past the host's edge until the reader scrolls. An open palette or
+properties section in the stacked layout can still have a body of 0px until
+other sections are shut, as before. That is a pain on a phone, and accepted.
+Above the floor nothing scrolls. A host that sizes to its content (an
+inline-block, a table cell) gets an editor 600px wide at least, and its page
+scrolls instead of the editor. A scrollbar that takes room (a classic one, 15px)
+is part of the editor's box: at a host 600 to 614px wide with the editor
+scrolling down, it scrolls sideways too.
 
 In the stack, every section keeps its heading in view, so a squeezed section
 can always be opened again. The open chat keeps its input at its foot, with the

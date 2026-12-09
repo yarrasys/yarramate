@@ -69,6 +69,7 @@ import {
   createVisualWorkspaceState,
   openingShellBox,
   shellOpening,
+  settleInObserver,
   settleLayout,
   shellResized,
   windowBox,
@@ -1692,14 +1693,38 @@ export const App = ({
     if (shell !== null && shell.clientHeight > 0) {
       shell.style.setProperty("--shell-height", `${shell.clientHeight}px`);
     }
-    // The layout follows the shell's own width (#637), written straight onto
-    // it like the height, so the frame that paints the new width already has
-    // the new layout. A shell never measured has no attribute and draws the
-    // wide layout.
-    const settle = (width?: number) => {
-      if (shell !== null) settleLayout(shell, width);
+    // The layout (#637) is settled here, on mount, and on the window's resize,
+    // never inside the observer for a shell whose width follows its layout (a
+    // host that sizes to its content): it is decided from the window there, as
+    // the media query decided it, and a layout change inside the callback of
+    // the observer watching the shell is a window error. For a host with a
+    // definite width the layout follows the shell, and the observer writes it
+    // before the frame paints. See `settleLayout`.
+    let followsContent = false;
+    let unsettled = true;
+    const settle = () => {
+      if (shell === null) return;
+      const settled = settleLayout(shell, window.innerWidth);
+      followsContent = settled.followsContent;
+      unsettled = settled.layout === null;
     };
     settle();
+    // A host hidden at mount has no width to settle from; the observer writes
+    // what it can on the frame it is shown, and the next frame classifies it.
+    let frame = 0;
+    const settleLater = () => {
+      if (frame !== 0) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        settle();
+      });
+    };
+    const settleOnObserve = () => {
+      if (shell === null) return;
+      const wasUnsettled = unsettled;
+      settleInObserver(shell, followsContent);
+      if (wasUnsettled && shell.offsetWidth > 0) settleLater();
+    };
     const dispatchBox = (box: ShellBox, settleOn: () => void) => {
       const action = shellResized(box);
       if (action === null) return;
@@ -1710,7 +1735,7 @@ export const App = ({
     if (shell === null || typeof ResizeObserver === "undefined") {
       const resized = () => {
         const box = windowBox();
-        dispatchBox(box, () => settle(box.width));
+        dispatchBox(box, settle);
       };
       window.addEventListener("resize", resized);
       return () => window.removeEventListener("resize", resized);
@@ -1720,11 +1745,16 @@ export const App = ({
       if (entry === undefined) return;
       dispatchBox(
         { width: entry.contentRect.width, height: entry.contentRect.height },
-        () => settle(),
+        settleOnObserve,
       );
     });
     observer.observe(shell);
-    return () => observer.disconnect();
+    window.addEventListener("resize", settle);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", settle);
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   // Applying a view is one job with two triggers - the tree, and the view
@@ -2380,6 +2410,12 @@ export const App = ({
 
   return (
     <main className="visual-shell" style={shellStyle} ref={shellRef}>
+      {/* The scroller (#637): the editor's own, inside the shell, so the shell
+          keeps its cap and its clip as it was. A scroll container with a
+          percentage max-height collapsed to nothing in a table cell in WebKit,
+          so the shell cannot be it. Not re-indented, to keep the diff to what
+          changed. */}
+      <div className="shell-scroll">
       <CommandStrip
         state={state}
         connection={connectionOf(state, connected)}
@@ -2868,6 +2904,7 @@ export const App = ({
             </aside>
           </>
         )}
+      </div>
       </div>
       {/* At the shell, not inside the canvas or the rail: a menu opened on the
           last row of the rail has to be able to hang past the rail's edge. */}

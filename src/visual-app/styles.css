@@ -77,21 +77,24 @@ body {
 /* ----------------------------------------------------------------- shell */
 
 .visual-shell {
-  display: grid;
-  /* The editor has a floor (#637). Under it the editor stops shrinking and the
-     shell, which stays the host's size, scrolls its content: one scroller, at
-     the host's own edges, so a host needs no CSS of its own. Nothing is cut
-     off. Over it the track is the shell's width and nothing scrolls. The
-     column is named, not left implicit: an implicit `auto` track took the
-     command strip's min-content (477px, 137px past a 340px host) and
-     `overflow: hidden` then cut the rest off. */
+  /* A block, not a grid: WebKit does not re-measure a grid that holds another
+     grid for a host that sizes to its content (a table cell), and the shell
+     then keeps the width it had before the model arrived. */
+  display: block;
+  /* The editor has a floor (#637). Under it the editor stops shrinking and
+     `.shell-scroll`, which fills the shell, scrolls its content: one scroller,
+     at the host's own edges, so a host needs no CSS of its own and nothing is
+     past reach. Over it nothing scrolls. The shell itself clips as it always
+     did: a scroll container with a percentage `max-height` collapses to
+     nothing in a table cell in WebKit, so it cannot be the scroller.
+     The column is named, not left implicit: an implicit `auto` track took the
+     command strip's min-content (477px, 137px past a 340px host) and the clip
+     then cut the rest off. */
   --editor-floor: 600px;
   /* The canvas row's least height where the layout is stacked, where the
      tree and the stack take their shares first and the canvas gets the rest. */
   --canvas-floor: 240px;
   --tree-floor: 72px;
-  grid-template-columns: minmax(var(--editor-floor), 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
   /* The viewport's height, held to the host's (#618). A host with a definite
      height (a sized tab, a dialog body, an absolutely placed frame) caps the
@@ -110,9 +113,21 @@ body {
      viewport's height, as they were before #627. */
   height: 100dvh;
   max-height: 100%;
-  overflow: auto;
+  overflow: hidden;
   background: var(--paper);
   color: var(--ink);
+}
+
+/* The editor's own scroller: the strip and the workspace, in one column at
+   least as wide as the floor. */
+.shell-scroll {
+  display: grid;
+  grid-template-columns: minmax(var(--editor-floor), 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
 }
 
 /* --------------------------------------------------------- command strip */
@@ -2326,6 +2341,17 @@ a.brand:focus-visible {
      WebKit.) */
   min-height: 0;
   overflow: visible;
+}
+
+/* The canvas contributes no size of its own to the cell (#637). Cytoscape
+   writes an inline pixel height on the div it draws into, and that height was
+   the cell's min-content under `minmax(min-content, 1fr)`: the row could never
+   go under the tallest the canvas had been, and a window that shrank, or a
+   keyboard that closed, left the tree and the stack at their floors and the
+   shell scrolling in a host that fits. The cell's own rows give the canvas its
+   floor and its share; the panel is not contained. */
+:where(.visual-shell[data-layout="stacked"]) .canvas {
+  contain: size;
 }
 
 /* The canvas keeps its floor whatever the open panel takes. */

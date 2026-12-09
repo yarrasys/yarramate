@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  hostFollowsContent,
   layoutFor,
+  settleInObserver,
   settleLayout,
   STACKED_BELOW,
   type LayoutShell,
@@ -72,15 +74,23 @@ describe('the editor decides its layout from its own width (#637)', () => {
 })
 
 describe('the editor has a floor (#637)', () => {
-  it('names the shell\'s one column, 600px at least, instead of leaving it to the strip\'s min-content', () => {
+  it('names the scroller\'s one column, 600px at least, instead of leaving it to the strip\'s min-content', () => {
     expect(valuesOf(rest, '.visual-shell', '--editor-floor')).toEqual(['600px'])
-    expect(valuesOf(rest, '.visual-shell', 'grid-template-columns')).toEqual([
+    expect(valuesOf(rest, '.shell-scroll', 'grid-template-columns')).toEqual([
       'minmax(var(--editor-floor), 1fr)',
     ])
   })
 
-  it('scrolls the shell, and nowhere does it clip it', () => {
-    expect(valuesOf(rest, '.visual-shell', 'overflow')).toEqual(['auto'])
+  it('keeps the shell a block holding the scroller: a grid holding a grid is not re-measured by WebKit in a table cell', () => {
+    expect(valuesOf(rest, '.visual-shell', 'display')).toEqual(['block'])
+    expect(valuesOf(rest, '.visual-shell', 'grid-template-columns')).toEqual([])
+    expect(valuesOf(rest, '.shell-scroll', 'height')).toEqual(['100%'])
+  })
+
+  it('scrolls inside the shell, and the shell itself clips as it did: a scroll container with a percentage max-height collapsed in a WebKit table cell', () => {
+    expect(valuesOf(rest, '.shell-scroll', 'overflow')).toEqual(['auto'])
+    expect(valuesOf(rest, '.visual-shell', 'overflow')).toEqual(['hidden'])
+    expect(valuesOf(rest, '.visual-shell', 'max-height')).toEqual(['100%'])
     expect(valuesOf(stacked, '.visual-shell', 'overflow')).toEqual([])
   })
 
@@ -103,7 +113,15 @@ describe('the stacked layout has floors (#637)', () => {
     ])
   })
 
-  it('lets what does not fit run past the workspace, so the shell scrolls to it', () => {
+  it('gives the cell no size from the canvas: cytoscape\'s inline pixel height ratcheted the row', () => {
+    expect(inStacked('.canvas', 'contain')).toEqual(['size'])
+    // Not the cell: contained, the panel under the canvas went to 1px.
+    expect(inStacked('.diagram-workspace', 'contain')).toEqual([])
+    // And not in the wide layout, whose rows are definite.
+    expect(valuesOf(rest, '.canvas', 'contain')).toEqual([])
+  })
+
+  it('lets what does not fit run past the workspace, so the scroller scrolls to it', () => {
     expect(inStacked('.workspace', 'overflow')).toEqual(['visible'])
   })
 
@@ -126,57 +144,112 @@ describe('the stacked layout has floors (#637)', () => {
 })
 
 /**
- * A shell as a layout engine would give one: `widthOf` says how wide it is for
- * the layout it has (the attribute, or none for the wide layout).
+ * A shell and its host as a layout engine would give them. `widthOf` says how
+ * wide the shell is for the layout it has (the attribute, or none for the wide
+ * layout). A host with a definite width is that width whatever the shell asks;
+ * one that sizes to its content is as wide as the shell, at least what the shell
+ * asks for (its `min-width`).
  */
-const shellOf = (widthOf: (layout: string | null) => number, layout: string | null = null) => {
+const shellOf = (
+  widthOf: (layout: string | null) => number,
+  layout: string | null = null,
+  host: 'definite' | 'content' = 'definite',
+) => {
   const attributes = new Map<string, string>()
   if (layout !== null) attributes.set('data-layout', layout)
+  const style = { minWidth: '' }
+  const own = () => {
+    const width = widthOf(attributes.get('data-layout') ?? null)
+    return host === 'content' && style.minWidth !== '' ? Math.max(width, Number.parseFloat(style.minWidth)) : width
+  }
   const shell: LayoutShell & { layout: () => string | null } = {
     getAttribute: (name) => attributes.get(name) ?? null,
     setAttribute: (name, value) => void attributes.set(name, value),
     removeAttribute: (name) => void attributes.delete(name),
     get offsetWidth() {
-      return widthOf(attributes.get('data-layout') ?? null)
+      return host === 'content' ? own() : widthOf(attributes.get('data-layout') ?? null)
+    },
+    style,
+    parentElement: {
+      get offsetWidth() {
+        return host === 'content' ? own() : 1000
+      },
     },
     layout: () => attributes.get('data-layout') ?? null,
   }
   return shell
 }
 
+const definite = (width: number) => () => width
+// A host that sizes to its content: 701px stacked, the room (the window) wide.
+const contentSized = (room: number) => (layout: string | null) =>
+  layout === 'stacked' ? Math.min(701, room) : Math.min(1295, room)
+
 describe('the shell writes its layout on itself (#637)', () => {
-  it('reads a host with a definite width, stacked or not, as that width', () => {
-    for (const [width, layout] of [[340, 'stacked'], [899, 'stacked'], [900, 'wide'], [1440, 'wide']] as const) {
-      expect(settleLayout(shellOf(() => width)), `${width} from none`).toBe(layout)
-      expect(settleLayout(shellOf(() => width, 'stacked')), `${width} from stacked`).toBe(layout)
-      expect(settleLayout(shellOf(() => width, 'wide')), `${width} from wide`).toBe(layout)
+  it('decides a host with a definite width from the shell, whatever the window', () => {
+    for (const [width, layout] of [[340, 'stacked'], [699, 'stacked'], [899, 'stacked'], [900, 'wide'], [1440, 'wide']] as const) {
+      for (const from of [null, 'stacked', 'wide'] as const) {
+        for (const window of [500, 899, 1440]) {
+          const settled = settleLayout(shellOf(definite(width), from), window)
+          expect(settled, `${width} in a ${window} window from ${from}`).toEqual({ layout, followsContent: false })
+        }
+      }
     }
   })
 
-  it('reads a stacked shell as the wide layout would be, so a host that sizes to its content can leave it', () => {
-    // A host that is as wide as its content: 701px stacked, the window's
-    // 1100px wide. Read as it stands, 701 keeps it stacked at any window.
-    const contentSized = (layout: string | null) => (layout === 'stacked' ? 701 : 1100)
-    expect(settleLayout(shellOf(contentSized, 'stacked'))).toBe('wide')
-    // And one whose wide layout is narrow stays stacked.
-    const narrow = (layout: string | null) => (layout === 'stacked' ? 701 : 760)
-    const shell = shellOf(narrow, 'stacked')
-    expect(settleLayout(shell)).toBe('stacked')
+  it('decides a host that sizes to its content from the window, the rule the media query had', () => {
+    for (const [window, layout] of [[899, 'stacked'], [900, 'wide'], [1000, 'wide'], [1440, 'wide']] as const) {
+      for (const from of [null, 'stacked', 'wide'] as const) {
+        const shell = shellOf(contentSized(window), from, 'content')
+        expect(settleLayout(shell, window), `${window} from ${from}`).toEqual({ layout, followsContent: true })
+        expect(shell.layout()).toBe(layout === 'wide' ? null : layout)
+      }
+    }
+  })
+
+  it('leaves the shell\'s own min-width as it found it after the probe', () => {
+    const shell = shellOf(contentSized(1440), 'stacked', 'content')
+    settleLayout(shell, 1440)
+    expect(shell.style.minWidth).toBe('')
+    expect(hostFollowsContent(shell)).toBe(true)
+    expect(hostFollowsContent(shellOf(definite(700)))).toBe(false)
+  })
+
+  it('keeps the layout of a shell with no width, and writes none for one never measured', () => {
+    expect(settleLayout(shellOf(definite(0), 'stacked'), 1440)).toEqual({ layout: 'stacked', followsContent: false })
+    expect(settleLayout(shellOf(definite(0), 'wide'), 300)).toEqual({ layout: null, followsContent: false })
+    const unmeasured = shellOf(definite(0))
+    expect(settleLayout(unmeasured, 1440)).toEqual({ layout: null, followsContent: false })
+    expect(unmeasured.layout()).toBeNull()
+  })
+})
+
+describe('the observer\'s settle writes only where it cannot move the shell (#637)', () => {
+  it('flips a host with a definite width, before the frame paints', () => {
+    const wide = shellOf(definite(700))
+    expect(settleInObserver(wide, false)).toBe(true)
+    expect(wide.layout()).toBe('stacked')
+    const back = shellOf(definite(1000), 'stacked')
+    expect(settleInObserver(back, false)).toBe(true)
+    expect(back.layout()).toBeNull()
+  })
+
+  it('leaves a layout that is already right alone', () => {
+    const shell = shellOf(definite(700), 'stacked')
+    expect(settleInObserver(shell, false)).toBe(false)
     expect(shell.layout()).toBe('stacked')
   })
 
-  it('takes a given width as it is, without the read', () => {
-    const shell = shellOf(() => 1100, 'stacked')
-    expect(settleLayout(shell, 500)).toBe('stacked')
-    expect(settleLayout(shell, 1000)).toBe('wide')
-    expect(shell.layout()).toBe('wide')
+  it('does nothing for a shell whose width follows its content: the window decides there', () => {
+    // 1000px wide would flip it to wide for a host with a definite width.
+    const shell = shellOf(definite(1000), 'stacked')
+    expect(settleInObserver(shell, true)).toBe(false)
+    expect(shell.layout()).toBe('stacked')
   })
 
-  it('keeps the layout of a shell with no width, stacked or not, and writes none for one never measured', () => {
-    expect(settleLayout(shellOf(() => 0, 'stacked'))).toBe('stacked')
-    expect(settleLayout(shellOf(() => 0, 'wide'))).toBe('wide')
-    const unmeasured = shellOf(() => 0)
-    expect(settleLayout(unmeasured)).toBeNull()
-    expect(unmeasured.layout()).toBeNull()
+  it('does nothing for a shell with no width', () => {
+    const shell = shellOf(definite(0), 'stacked')
+    expect(settleInObserver(shell, false)).toBe(false)
+    expect(shell.layout()).toBe('stacked')
   })
 })
