@@ -1174,14 +1174,20 @@ export interface LayoutShell {
   readonly style: { width: string };
   /** The element the shell was mounted into: the host. */
   readonly parentElement: ProbedHost | null;
+  /** Everything in the shell: the scroll positions inside it are kept too. */
+  getElementsByTagName(name: string): ArrayLike<ScrollBox>;
 }
 
-/** The host and what is above it: widths to read, scroll positions to keep. */
-export interface ProbedHost {
-  readonly offsetWidth: number;
+/** An element with a scroll position to keep. */
+export interface ScrollBox {
   readonly scrollTop: number;
   readonly scrollLeft: number;
   scrollTo(options: ScrollToOptions): void;
+}
+
+/** The host and what is above it: widths to read, scroll positions to keep. */
+export interface ProbedHost extends ScrollBox {
+  readonly offsetWidth: number;
   readonly parentElement: ProbedHost | null;
 }
 
@@ -1218,22 +1224,34 @@ const PROBE_WIDTH = "1px";
  * the writes and no observer is called. The shell's own inline `width` is put
  * back too.
  *
- * Two things in the page can change for the read. A host that shrinks can make
- * the page around it shorter (text that wraps beside an inline-block), and an
- * engine clamps the scroll position of the page or of a box above the host
- * (WebKit does, and keeps the clamped position), so every position above the
- * host is put back, with `behavior: "instant"`: assigning `scrollTop` follows
- * `scroll-behavior: smooth` and glides. And a smooth scroll that was running is
- * cancelled by the clamp; it is not resumed.
+ * Scroll positions change for the read, in both engines, and are put back with
+ * `behavior: "instant"` (assigning `scrollTop` follows `scroll-behavior:
+ * smooth` and glides). A host that shrinks can make the page around it shorter
+ * (text that wraps beside an inline-block), and the wide layout gives the
+ * editor's own scrollers (the scroll area, the tree, the section stack) little
+ * or no range, so an engine clamps the position of the page, of a box above the
+ * host, and of every scroller inside a stacked shell, and keeps the clamp. Only
+ * a stacked shell has positions to lose inside it; in the wide layout nothing
+ * is taken off. A smooth scroll that was running can be cancelled by the
+ * clamp; it is not resumed.
  */
 export const hostFollowsContent = (shell: LayoutShell): boolean => {
   const host = shell.parentElement;
   if (host === null) return false;
-  const scrolls: [ProbedHost, number, number][] = [];
+  const scrolls: [ScrollBox, number, number][] = [];
   for (let up: ProbedHost | null = host; up !== null; up = up.parentElement) {
     scrolls.push([up, up.scrollTop, up.scrollLeft]);
   }
   const layout = shell.getAttribute("data-layout");
+  if (layout !== null) {
+    const inside = shell.getElementsByTagName("*");
+    for (let i = 0; i < inside.length; i++) {
+      const box = inside[i]!;
+      if (box.scrollTop !== 0 || box.scrollLeft !== 0) {
+        scrolls.push([box, box.scrollTop, box.scrollLeft]);
+      }
+    }
+  }
   const had = shell.style.width;
   if (layout !== null) shell.removeAttribute("data-layout");
   const before = host.offsetWidth;
@@ -1283,16 +1301,20 @@ const writeLayout = (shell: LayoutShell, layout: "stacked" | "wide"): void => {
  *   media query had: stacked under 900px, wide from 900px. Nothing but the
  *   window moves it, so it cannot cycle.
  * - The shell has no width (hidden): it keeps the layout it has.
+ *
+ * `known` is the class from an earlier read at this same window width: the
+ * probe is skipped and the layout is decided as above from it.
  */
 export const settleLayout = (
   shell: LayoutShell,
   windowWidth: number,
+  known?: boolean,
 ): SettledLayout => {
   const had = shell.getAttribute("data-layout");
   const width = shell.offsetWidth;
   const kept = had === "stacked" ? had : null;
   if (width <= 0) return { layout: kept, followsContent: false };
-  const followsContent = hostFollowsContent(shell);
+  const followsContent = known ?? hostFollowsContent(shell);
   const layout = layoutFor(followsContent ? windowWidth : width);
   if (layout === null) return { layout: kept, followsContent };
   writeLayout(shell, layout);
@@ -1318,6 +1340,54 @@ export const settleInObserver = (
   if (next === had) return false;
   writeLayout(shell, next);
   return true;
+};
+
+/**
+ * What the editor remembers between settles (#637): the host's class, the
+ * window width it was read at, and whether the shell has ever been laid out.
+ *
+ * A height-only resize (a phone's toolbar, a keyboard) cannot change the class
+ * of a host: the layout is decided as ever, from what was read at that width,
+ * and the shell is not probed. The probe runs for the first settle, for a
+ * window width not read yet (an iframe's own window counts as any other), and
+ * for a shell that was hidden when it was last settled (no width, no class).
+ */
+export const createLayoutSettler = (shell: LayoutShell) => {
+  let followsContent = false;
+  let classifiedAt: number | null = null;
+  let unsettled = true;
+  return {
+    /** The window's resize, a frame later, and the mount. */
+    settle(windowWidth: number): void {
+      const measured = shell.offsetWidth > 0;
+      const known = classifiedAt === windowWidth ? followsContent : undefined;
+      const settled = settleLayout(shell, windowWidth, known);
+      // A hidden shell has no class to say: the last one stands.
+      if (measured) {
+        followsContent = settled.followsContent;
+        classifiedAt = windowWidth;
+      }
+      unsettled = settled.layout === null;
+    },
+    /**
+     * A resize observer's callback. Returns whether a frame should settle
+     * next: a shell hidden at mount and shown now is classified here (the probe
+     * leaves it as it was) and written for a host that does not follow its
+     * content; the frame decides the rest.
+     */
+    observe(windowWidth: number): boolean {
+      let later = false;
+      if (unsettled) {
+        if (shell.offsetWidth <= 0) return false;
+        followsContent = hostFollowsContent(shell);
+        classifiedAt = windowWidth;
+        unsettled = false;
+        later = true;
+      }
+      settleInObserver(shell, followsContent);
+      return later;
+    },
+  };
 };
 
 /** The window's size, or nothing where there is no window. */

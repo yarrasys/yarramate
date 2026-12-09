@@ -42,8 +42,11 @@ wider than its share: in a window of 900px or more it is the wide layout at 600p
 with a 10px canvas column, as bad as before (add `min-width: 0` or
 `minmax(0, 1fr)` to have it measured at its share). The two are told apart by
 making the editor 1px wide for one synchronous read, in the wide layout, and
-watching whether the host shrinks, on mount and once per frame when the window
-resizes; a host that changes its kind in between is read again at the next resize.
+watching whether the host shrinks, on mount and once per frame when the window's
+width changes (a height-only resize does not read); a host that changes its kind
+in between is read again when the width next changes. The read puts back every
+scroll position it moved, the editor's own scrollers included, and costs 2 to 5ms
+in Chromium and 7 to 17ms in WebKit per resize with the editor stacked.
 
 **fix:** the canvas row of the stacked layout has a floor. It was 148px at a
 600x700 host, 0px with the bottom panel open and 36px at 700x300; it is 240px

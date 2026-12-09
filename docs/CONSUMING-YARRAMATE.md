@@ -439,9 +439,13 @@ host whose share is under 600px, which the 600px floor pushes wider than its
 share: the editor takes it for one that sizes to its content, and in a window of
 900px or more it draws the wide layout at 600px with a 10px canvas column. Add
 `min-width: 0` (or `minmax(0, 1fr)`) and it is measured at its share. The
-editor tells the kinds apart on mount and, once per frame, when the window
-resizes, so a host that changes its kind in between is read again at the next
-resize. With
+editor tells the kinds apart on mount and, once per frame, when the window's
+width changes, so a host that changes its kind in between is read again when the
+width next changes (a height-only resize, a phone's toolbar, does not read). The
+read takes the shell's `data-layout` off and puts it back inside one synchronous
+step, and puts back every scroll position it moved; a host with a
+`MutationObserver` on the shell sees, per read with the editor stacked,
+`data-layout` go stacked, null, stacked, and two `style` records. With
 both panes open the tree takes up to 17% of the editor's height and the stack up
 to 55%, but the canvas row never goes under 240px, the open bottom panel
 excepted, which comes on top of it. Both panes scroll inside their rows. Shutting

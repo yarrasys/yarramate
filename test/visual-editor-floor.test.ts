@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  createLayoutSettler,
   hostFollowsContent,
   type ProbedHost,
+  type ScrollBox,
   layoutFor,
   settleInObserver,
   settleLayout,
@@ -157,6 +159,8 @@ const shellOf = (
   layout: string | null = null,
   hostOf?: (shellWidth: number) => number,
   scrollTop = 0,
+  inside: { top: number; left: number }[] = [],
+  scrollLeft = 0,
 ) => {
   const attributes = new Map<string, string>()
   if (layout !== null) attributes.set('data-layout', layout)
@@ -166,14 +170,40 @@ const shellOf = (
   // and an engine clamps a scroll position when it lays out then, for good.
   // The host and the page each have a position of their own; `scrollTo` is
   // instant and clamps to the room there is when it is called.
-  const positions = { host: scrollTop, page: scrollTop }
+  // Horizontally the same: a box scrolled sideways loses it when the content
+  // beside it is narrower for the read. The scrollers inside the shell have
+  // range to scroll in the stacked layout and almost none in the wide one,
+  // which the read is made in, so the engine clamps them (and keeps it).
+  let probed = 0
+  const behaviors: (string | undefined)[] = []
+  const positions = { host: scrollTop, page: scrollTop, hostLeft: scrollLeft }
+  const inner = inside.map((box) => ({ ...box }))
+  const rangeInside = () => (attributes.has('data-layout') ? 500 : 45)
   const clampForRead = () => {
     if (style.width === '1px') {
       positions.host = Math.min(positions.host, 100)
       positions.page = Math.min(positions.page, 100)
+      positions.hostLeft = Math.min(positions.hostLeft, 100)
+    }
+    for (const box of inner) {
+      box.top = Math.min(box.top, rangeInside())
+      box.left = Math.min(box.left, rangeInside() === 45 ? 0 : 500)
     }
   }
-  const behaviors: (string | undefined)[] = []
+  const scrollerOf = (box: { top: number; left: number }): ScrollBox => ({
+    get scrollTop() {
+      return box.top
+    },
+    get scrollLeft() {
+      return box.left
+    },
+    scrollTo: ({ top, left, behavior }) => {
+      behaviors.push(behavior)
+      box.top = Math.min(top ?? 0, rangeInside())
+      box.left = Math.min(left ?? 0, rangeInside() === 45 ? 0 : 500)
+    },
+  })
+  const scrollers = inner.map(scrollerOf)
   const page: ProbedHost = {
     offsetWidth: 0,
     get scrollTop() {
@@ -183,7 +213,13 @@ const shellOf = (
     scrollTo: ({ top, behavior }) => void (behaviors.push(behavior), (positions.page = Math.min(top ?? 0, 500))),
     parentElement: null,
   }
-  const shell: LayoutShell & { layout: () => string | null; scrolled: () => { host: number; page: number }; behaviors: () => (string | undefined)[] } = {
+  const shell: LayoutShell & {
+    layout: () => string | null
+    scrolled: () => { host: number; page: number; hostLeft: number }
+    scrolledInside: () => { top: number; left: number }[]
+    behaviors: () => (string | undefined)[]
+    probes: () => number
+  } = {
     getAttribute: (name) => attributes.get(name) ?? null,
     setAttribute: (name, value) => void attributes.set(name, value),
     removeAttribute: (name) => void attributes.delete(name),
@@ -191,21 +227,28 @@ const shellOf = (
       return own()
     },
     style,
+    getElementsByTagName: () => scrollers,
     parentElement: {
       get offsetWidth() {
         clampForRead()
+        if (style.width === '1px') probed += 1
         return hostOf === undefined ? widthOf(attributes.get('data-layout') ?? null) : hostOf(own())
       },
       get scrollTop() {
         return positions.host
       },
-      scrollLeft: 0,
-      scrollTo: ({ top, behavior }) => void (behaviors.push(behavior), (positions.host = Math.min(top ?? 0, 500))),
+      get scrollLeft() {
+        return positions.hostLeft
+      },
+      scrollTo: ({ top, left, behavior }) =>
+        void (behaviors.push(behavior), (positions.host = Math.min(top ?? 0, 500)), (positions.hostLeft = Math.min(left ?? 0, 500))),
       parentElement: page,
     },
     layout: () => attributes.get('data-layout') ?? null,
     scrolled: () => ({ ...positions }),
+    scrolledInside: () => inner.map((box) => ({ ...box })),
     behaviors: () => behaviors,
+    probes: () => probed,
   }
   return shell
 }
@@ -254,11 +297,39 @@ describe('the shell writes its layout on itself (#637)', () => {
   it('puts back the scroll position of the page above the host, which a shorter page clamps for one read', () => {
     const shell = shellOf(contentSized(1440), 'stacked', follows, 400)
     expect(hostFollowsContent(shell)).toBe(true)
-    expect(shell.scrolled()).toEqual({ host: 400, page: 400 })
+    expect(shell.scrolled()).toEqual({ host: 400, page: 400, hostLeft: 0 })
     // Restored with behavior "instant": assigning scrollTop would glide under
     // `scroll-behavior: smooth`, which WebKit does on every resize event.
     expect(shell.behaviors().length).toBeGreaterThan(0)
     expect(new Set(shell.behaviors())).toEqual(new Set(['instant']))
+  })
+
+  it('puts back the scroll positions inside a stacked shell, which the wide layout of the read clamps', () => {
+    const shell = shellOf(contentSized(1440), 'stacked', follows, 0, [
+      { top: 339, left: 0 },
+      { top: 220, left: 90 },
+      { top: 0, left: 0 },
+    ])
+    hostFollowsContent(shell)
+    expect(shell.scrolledInside()).toEqual([
+      { top: 339, left: 0 },
+      { top: 220, left: 90 },
+      { top: 0, left: 0 },
+    ])
+    expect(new Set(shell.behaviors())).toEqual(new Set(['instant']))
+  })
+
+  it('puts back a horizontal position too: a box scrolled sideways loses it when the content beside it is narrower', () => {
+    const host = shellOf(contentSized(1440), 'stacked', follows, 0, [], 300)
+    hostFollowsContent(host)
+    expect(host.scrolled().hostLeft).toBe(300)
+  })
+
+  it('takes nothing off, so restores nothing, in the wide layout', () => {
+    const shell = shellOf(contentSized(1440), null, follows, 0, [{ top: 30, left: 0 }])
+    hostFollowsContent(shell)
+    expect(shell.scrolledInside()).toEqual([{ top: 30, left: 0 }])
+    expect(shell.behaviors()).toEqual([])
   })
 
   it('leaves the layout attribute and the width as it found them, whatever the answer', () => {
@@ -312,6 +383,84 @@ describe('the shell writes its layout on itself (#637)', () => {
     const unmeasured = shellOf(definite(0))
     expect(settleLayout(unmeasured, 1440)).toEqual({ layout: null, followsContent: false })
     expect(unmeasured.layout()).toBeNull()
+  })
+})
+
+describe('a resize that did not change the window\'s width does not probe (#637)', () => {
+  it('probes the first settle, then not again at the same width, and still decides the layout', () => {
+    const shell = shellOf(contentSized(1440), null, follows)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    expect(shell.probes()).toBe(1)
+    for (let i = 0; i < 5; i++) settler.settle(1440)
+    expect(shell.probes()).toBe(1)
+    expect(shell.layout()).toBeNull()
+  })
+
+  it('probes again when the width changes, in an iframe\'s window as in any other', () => {
+    const shell = shellOf(contentSized(1440), null, follows)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    settler.settle(850)
+    expect(shell.probes()).toBe(2)
+    expect(shell.layout()).toBe('stacked')
+    settler.settle(850)
+    settler.settle(1440)
+    expect(shell.probes()).toBe(3)
+    expect(shell.layout()).toBeNull()
+  })
+
+  it('keeps the class it read, so a height-only resize decides the same layout for either kind of host', () => {
+    const definiteShell = shellOf(definite(700))
+    const sized = createLayoutSettler(definiteShell)
+    sized.settle(1440)
+    sized.settle(1440)
+    expect(definiteShell.layout()).toBe('stacked')
+    const contentShell = shellOf(contentSized(1440), null, follows)
+    const content = createLayoutSettler(contentShell)
+    content.settle(1440)
+    content.settle(1440)
+    expect(contentShell.layout()).toBeNull()
+  })
+
+  it('probes a shell hidden at mount when it is first laid out, and a shell shown again at a width it was read at', () => {
+    let visible = 0
+    const shell = shellOf(() => visible, null, follows)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    expect(shell.probes()).toBe(0)
+    expect(shell.layout()).toBeNull()
+    visible = 1180
+    settler.settle(1440)
+    expect(shell.probes()).toBe(1)
+  })
+
+  it('classifies a shell shown by the observer once, and the frame after it does not probe again', () => {
+    let visible = 0
+    const shell = shellOf((layout) => (visible === 0 ? 0 : layout === 'stacked' ? 701 : visible), null, follows)
+    const settler = createLayoutSettler(shell)
+    settler.settle(860)
+    expect(settler.observe(860)).toBe(false)
+    visible = 1180
+    expect(settler.observe(860)).toBe(true)
+    const probes = shell.probes()
+    settler.settle(860)
+    expect(shell.probes()).toBe(probes)
+    expect(shell.layout()).toBe('stacked')
+  })
+
+  it('keeps the class when the shell is hidden for a resize and shown again at the same width', () => {
+    let visible = 1180
+    const shell = shellOf((layout) => (visible === 0 ? 0 : layout === 'stacked' ? 701 : visible), null, follows)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    visible = 0
+    settler.settle(1440)
+    visible = 1180
+    settler.settle(1440)
+    // still a host that follows its content: the window decides, not the shell
+    expect(settler.observe(1440)).toBe(false)
+    expect(shell.layout()).toBeNull()
   })
 })
 

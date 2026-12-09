@@ -69,9 +69,7 @@ import {
   createVisualWorkspaceState,
   openingShellBox,
   shellOpening,
-  hostFollowsContent,
-  settleInObserver,
-  settleLayout,
+  createLayoutSettler,
   shellResized,
   windowBox,
   type ShellBox,
@@ -1701,17 +1699,12 @@ export const App = ({
     // the observer watching the shell is a window error. For a host with a
     // definite width the layout follows the shell, and the observer writes it
     // before the frame paints. See `settleLayout`.
-    let followsContent = false;
-    let unsettled = true;
-    const settle = () => {
-      if (shell === null) return;
-      const settled = settleLayout(shell, window.innerWidth);
-      followsContent = settled.followsContent;
-      unsettled = settled.layout === null;
-    };
+    const settler = shell === null ? null : createLayoutSettler(shell);
+    const settle = () => settler?.settle(window.innerWidth);
     settle();
     // A host hidden at mount has no width to settle from; the observer writes
     // what it can on the frame it is shown, and the next frame classifies it.
+    // The window's resize is asked for at most once a frame.
     let frame = 0;
     const settleLater = () => {
       if (frame !== 0) return;
@@ -1721,19 +1714,7 @@ export const App = ({
       });
     };
     const settleOnObserve = () => {
-      if (shell === null) return;
-      if (unsettled) {
-        // Not classified yet (hidden at mount, shown now): the observer must
-        // not write a layout for a shell that may follow its content, which is
-        // a loop error here. Classify with the probe (it leaves the shell as
-        // it was), write at once only for a host that does not follow, and let
-        // a frame do the rest.
-        if (shell.offsetWidth <= 0) return;
-        followsContent = hostFollowsContent(shell);
-        unsettled = false;
-        settleLater();
-      }
-      settleInObserver(shell, followsContent);
+      if (settler?.observe(window.innerWidth) === true) settleLater();
     };
     const dispatchBox = (box: ShellBox, settleOn: () => void) => {
       const action = shellResized(box);

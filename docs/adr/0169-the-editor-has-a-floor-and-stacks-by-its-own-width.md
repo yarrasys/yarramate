@@ -77,26 +77,44 @@ shrinking and scrolls, and it stacks by its own width.**
   can still be written whose width depends on the layout the shell is in. Nothing paints
   between the writes, no observer is called, and the shell's own inline `width`
   is put back.
-- **The window's settle runs once per frame.** The read costs a layout (about
-  1ms in Chromium, 7 to 11ms in WebKit with the stacked layout on), so the
-  window's `resize` asks for one `requestAnimationFrame` and a burst of events
-  is one probe. The callback runs before the frame paints, so the layout it
-  writes is the one painted, and outside the observer's delivery, so it is not a
-  loop error: measured on six host shapes, no frame painted in the wrong layout
-  and no error.
-- **Two things in the page change for the read.** A host that shrinks can make
-  the page around it shorter (text that wraps beside an inline-block, a
-  `flex-wrap` row whose 900px sibling joins the host's line), and an engine
-  clamps the scroll position of the page or of a box above the host (WebKit
-  does, and keeps the clamped position). The probe records `scrollTop` and
-  `scrollLeft` of the host and everything above it and puts back the ones that
-  moved, with `scrollTo({ behavior: "instant" })`, because assigning `scrollTop`
-  follows `scroll-behavior: smooth` and glides. A smooth scroll that was running
-  is cancelled by the clamp and is not resumed. Where the clamp happens (WebKit),
-  the page gets one `scroll` event per probe, at the same position.
-- **A host that changes kind after mount keeps its answer until the next
-  window resize.** An inline-block that becomes `width: 800px`, or the reverse,
-  is read again only when the window resizes. Left as it is: on main such a host
+- **The window's settle runs once per frame, and probes only when the window's
+  width has changed.** The read costs a layout. Measured as the gap a
+  `requestAnimationFrame` queued before the editor's sees to one queued after
+  it, in a resize that changes the width with the editor stacked: 2 to 5ms in
+  Chromium and 7 to 17ms in WebKit (a drag in WebKit spends most of a frame on
+  it); main costs nothing. So the window's `resize` asks for one frame and a
+  burst of events is one probe, and a resize that leaves the width as it was (a
+  phone's toolbar showing or hiding, a keyboard opening) does not probe at all:
+  a height does not change what kind of host it is, so the answer from the last
+  read stands and the layout is decided from it as before (0 to 1ms, no
+  `data-layout` write). The probe runs for the first settle, for a width not
+  read yet (an iframe's own window counts like any other), and for a shell that
+  had no width when it was last settled (hidden at mount). The callback runs
+  before the frame paints, so the layout it writes is the one painted, and
+  outside the observer's delivery, so it is not a loop error: measured on six
+  host shapes, no frame painted in the wrong layout and no error.
+- **Scroll positions change for the read, and are put back.** The wide layout
+  gives the editor's own scrollers (the scroll area, the tree, the section stack,
+  the section bodies) little or no range, so with the editor stacked the read
+  clamps their positions and both engines keep the clamp. A host that shrinks
+  can also make the page around it shorter (text that wraps beside an
+  inline-block, a `flex-wrap` row whose 900px sibling joins the host's line), and
+  a box above the host that scrolls sideways loses its position when the content
+  beside it is narrower for the read (900 to 301 in both engines, for a bare
+  read). So before the attribute comes off the probe records `scrollTop` and
+  `scrollLeft` of the host, of everything above it and, for a stacked shell, of
+  every scrolled element in it, and puts back the ones that moved with
+  `scrollTo({ top, left, behavior: "instant" })`: assigning `scrollTop` follows
+  `scroll-behavior: smooth` and glides. In the wide layout nothing is taken off
+  and nothing is restored. A smooth scroll that was running can be cancelled by
+  the clamp; it is not resumed (in the runs, in-flight scrolls still landed at
+  their target). Where a clamp is undone the box can get `scroll` events at the
+  restored position: WebKit sent about four per probe with the editor stacked,
+  Chromium none in what was measured.
+- **A host that changes kind after mount keeps its answer until the window's
+  width next changes.** An inline-block that becomes `width: 800px`, or the
+  reverse, is read again only when the window's width changes (a resize that
+  changes only the height does not read). Left as it is: on main such a host
   also ended away from a fresh load.
 - **The observer writes only where it cannot move the shell.** A layout change
   inside the callback of the observer that watches the shell resizes the shell
@@ -139,11 +157,13 @@ shrinking and scrolls, and it stacks by its own width.**
   proof for every host a consumer can write.
 - The probe leaves the page as it found it in what was measured: no paint
   between its writes, no observer callback (the editor's, the host's, its
-  parent's, cytoscape's), the scroll positions of the page and of boxes above
-  the editor kept, in both engines, also under `scroll-behavior: smooth`.
-  WebKit sends one `scroll` event per probe at the same position when the page
-  was shorter for the read, and a smooth scroll in flight at that moment is
-  cancelled.
+  parent's, cytoscape's), the scroll positions of the page, of boxes above the
+  editor and of the editor's own scrollers kept, in both engines, also under
+  `scroll-behavior: smooth`, and cytoscape's pan and zoom kept. WebKit sends
+  `scroll` events at the restored positions where the read clamped them, and a
+  smooth scroll in flight at that moment can be cancelled. A host that watches
+  the shell with a `MutationObserver` sees, per probe with the editor stacked,
+  `data-layout` go stacked, null, stacked, and two `style` records.
 - **Known limit: a host whose share is under 600px.** A `flex: 1` item, a `1fr`
   track or the apx host that the floor pushes to 600px is classed as sizing to
   its content at any window, so in a window of 900px or more it gets the wide
