@@ -449,6 +449,23 @@ describe('a resize that did not change the window\'s width does not probe (#637)
     expect(shell.layout()).toBe('stacked')
   })
 
+  it('asks for a frame when a shell hidden for a resize is shown at a width it was not classed at, and not at the width it was', () => {
+    let visible = 1180
+    const shell = shellOf((layout) => (visible === 0 ? 0 : layout === 'stacked' ? 701 : visible), null, follows)
+    const settler = createLayoutSettler(shell)
+    settler.settle(850)
+    expect(shell.layout()).toBe('stacked')
+    visible = 0
+    settler.settle(1440)
+    visible = 1180
+    expect(settler.observe(1440)).toBe(true)
+    // the frame reads it again and decides from the window: wide, as a fresh load
+    settler.settle(1440)
+    expect(shell.layout()).toBeNull()
+    // shown again at the width it was classed at, as a height-only resize: nothing to ask for
+    expect(settler.observe(1440)).toBe(false)
+  })
+
   it('keeps the class when the shell is hidden for a resize and shown again at the same width', () => {
     let visible = 1180
     const shell = shellOf((layout) => (visible === 0 ? 0 : layout === 'stacked' ? 701 : visible), null, follows)

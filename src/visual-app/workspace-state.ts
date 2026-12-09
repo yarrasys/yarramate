@@ -1351,6 +1351,9 @@ export const settleInObserver = (
  * and the shell is not probed. The probe runs for the first settle, for a
  * window width not read yet (an iframe's own window counts as any other), and
  * for a shell that was hidden when it was last settled (no width, no class).
+ * A shell hidden for a resize keeps the class it had, and one shown at a window
+ * width it was not classed at (the window moved while it was hidden) is read
+ * again on the next frame, which decides its layout from the window.
  */
 export const createLayoutSettler = (shell: LayoutShell) => {
   let followsContent = false;
@@ -1373,7 +1376,9 @@ export const createLayoutSettler = (shell: LayoutShell) => {
      * A resize observer's callback. Returns whether a frame should settle
      * next: a shell hidden at mount and shown now is classified here (the probe
      * leaves it as it was) and written for a host that does not follow its
-     * content; the frame decides the rest.
+     * content; the frame decides the rest. A shell that is shown at a window
+     * width it was not classed at asks for a frame too: the observer writes
+     * nothing for a host that follows its content.
      */
     observe(windowWidth: number): boolean {
       let later = false;
@@ -1385,6 +1390,8 @@ export const createLayoutSettler = (shell: LayoutShell) => {
         later = true;
       }
       settleInObserver(shell, followsContent);
+      // Shown again at a window width it was not classed at (hidden for a resize).
+      if (classifiedAt !== windowWidth) later = true;
       return later;
     },
   };

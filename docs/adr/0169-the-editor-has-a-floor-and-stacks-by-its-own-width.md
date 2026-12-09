@@ -80,16 +80,31 @@ shrinking and scrolls, and it stacks by its own width.**
 - **The window's settle runs once per frame, and probes only when the window's
   width has changed.** The read costs a layout. Measured as the gap a
   `requestAnimationFrame` queued before the editor's sees to one queued after
-  it, in a resize that changes the width with the editor stacked: 2 to 5ms in
-  Chromium and 7 to 17ms in WebKit (a drag in WebKit spends most of a frame on
-  it); main costs nothing. So the window's `resize` asks for one frame and a
+  it, in a resize that changes the width with the editor stacked. On the test
+  fixture (about 500 elements) that was 2 to 5ms in Chromium and 7 to 17ms in
+  WebKit, and it grows with the editor's DOM:
+
+  | elements in the editor | Chromium | WebKit |
+  |---|---|---|
+  | about 500 | 2 to 5ms | 7 to 17ms |
+  | 3,502 | 7 to 16ms | 19 to 32ms |
+  | 10,502 | 22 to 46ms | 44 to 60ms |
+
+  The cost is the two extra layouts, not the walk over the elements (1 to 3ms
+  at 10,502), and it is paid only when the width changes, once a frame; main
+  costs nothing. A drag in WebKit can spend most of a frame on it. So the window's `resize` asks for one frame and a
   burst of events is one probe, and a resize that leaves the width as it was (a
   phone's toolbar showing or hiding, a keyboard opening) does not probe at all:
   a height does not change what kind of host it is, so the answer from the last
   read stands and the layout is decided from it as before (0 to 1ms, no
   `data-layout` write). The probe runs for the first settle, for a width not
   read yet (an iframe's own window counts like any other), and for a shell that
-  had no width when it was last settled (hidden at mount). The callback runs
+  had no width when it was last settled (hidden at mount). A shell hidden for a
+  resize keeps the class it had; one shown at a window width it was not classed
+  at (the window moved while it was hidden) is read again on the next frame, and
+  decides its layout from the window then. Without that, a content-sized host
+  hidden while stacked and shown in a wider window stayed stacked, where main and
+  a fresh load are wide. The callback runs
   before the frame paints, so the layout it writes is the one painted, and
   outside the observer's delivery, so it is not a loop error: measured on six
   host shapes, no frame painted in the wrong layout and no error.
@@ -179,5 +194,9 @@ shrinking and scrolls, and it stacks by its own width.**
   scrolls down, the scrollbar takes the room under the floor and the editor
   scrolls sideways as well. In WebKit with classic scrollbars a horizontal bar
   also adds 15px of vertical scroll.
+- In the stacked layout a section stack scrolled to its very end loses 10 to 13px
+  once on a height-only round trip (900, 860, 820, 900): the layout's reflow
+  moves it, not the probe, which does not run for a height-only resize. Main
+  does not do it, and it does not accumulate.
 - `--shell-height` and the viewport sizes are the shell's box, which the
   scrollbars (in `.shell-scroll`) do not reduce.
