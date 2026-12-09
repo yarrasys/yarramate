@@ -168,6 +168,7 @@ describe('mountEditorWith', () => {
       panes: vi.fn(() => PANES),
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
+      fit: vi.fn(),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -200,6 +201,7 @@ describe('mountEditorWith', () => {
       panes: vi.fn(() => PANES),
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
+      fit: vi.fn(),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -225,6 +227,7 @@ describe('mountEditorWith', () => {
       panes: vi.fn(() => PANES),
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
+      fit: vi.fn(),
     })
 
     // The named documents are what a host puts in front of a reviewer, so
@@ -244,6 +247,7 @@ describe('mountEditorWith', () => {
       panes: vi.fn(() => PANES),
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
+      fit: vi.fn(),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -275,6 +279,7 @@ describe('mountEditorWith', () => {
       panes: vi.fn(() => PANES),
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
+      fit: vi.fn(),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -285,6 +290,34 @@ describe('mountEditorWith', () => {
     expect(pointer.select).not.toHaveBeenCalled()
     expect(editor.setDecorations({})).toBe(false)
     expect(pointer.setDecorations).not.toHaveBeenCalled()
+  })
+
+  it('fits through the pointer, and is a quiet no-op before the shell and after unmount (#619)', () => {
+    const editor = mountEditorWith({} as Element, host, sections)
+    // Before the shell's first render there is no pointer: nothing throws,
+    // nothing is returned.
+    expect(editor.fit()).toBeUndefined()
+    const pointer = {
+      select: vi.fn(() => true),
+      openDraft: vi.fn(() => true),
+      startConnection: vi.fn(() => true),
+      showView: vi.fn(() => true),
+      setDecorations: vi.fn(() => true),
+      stagedPins: vi.fn(() => ({})),
+      panes: vi.fn(() => PANES),
+      setPanes: vi.fn(() => true),
+      stagedCount: vi.fn(() => 0),
+      fit: vi.fn(() => 'leaked' as unknown as void),
+    }
+    onReadyOf(root.render.mock.calls[0]!)(pointer)
+
+    // Returns nothing even where the pointer's fit answers something.
+    expect(editor.fit()).toBeUndefined()
+    expect(pointer.fit).toHaveBeenCalledOnce()
+
+    editor.unmount()
+    expect(editor.fit()).toBeUndefined()
+    expect(pointer.fit).toHaveBeenCalledOnce()
   })
 })
 
@@ -363,6 +396,20 @@ describe('editorPointerFor', () => {
     )
     return { pointer, dispatched, seeded, decorated, navigated }
   }
+
+  it("fits through the canvas's own fit, in a viewer too, and does nothing with none (#619)", () => {
+    const context: EditorPointerContext = {
+      graph, readOnly: true, stagedPins: {}, views: [],
+      workspace: createVisualWorkspaceState(1280, 800), stagedCount: 0,
+    }
+    const fit = vi.fn()
+    const pointer = editorPointerFor(() => context, vi.fn(), vi.fn(), vi.fn(), vi.fn(), fit)
+    expect(pointer.fit()).toBeUndefined()
+    expect(fit).toHaveBeenCalledOnce()
+    // No canvas fit handed in: a no-op, not a throw.
+    const bare = editorPointerFor(() => context, vi.fn(), vi.fn(), vi.fn(), vi.fn())
+    expect(() => bare.fit()).not.toThrow()
+  })
 
   const views = [{ id: 'landscape' }, { id: 'current-state' }]
 
@@ -962,6 +1009,7 @@ describe('the pane and staged half of the handle (#619)', () => {
     panes: vi.fn(() => panes),
     setPanes: vi.fn(() => true),
     stagedCount: vi.fn(() => staged),
+    fit: vi.fn(),
   })
 
   it('threads the panes and both callbacks to the shell, from either options form', () => {

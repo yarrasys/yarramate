@@ -67,3 +67,14 @@ because the panel that would carry the answer is not on the page.
   editor stacks its panes in rows; the state is kept and drawn that way, a
   collapsed pane as its reopen strip, and `panes()` reports the state, not the
   drawing.
+
+## Follow-ups
+
+- **`fit()` (#619).** The handle also carries `fit()`, the "Fit diagram"
+  button's own fit, on the same terms as `setPanes`: reading, so a viewer
+  takes it, and nothing before the canvas or after `unmount`. Unlike its
+  siblings it returns nothing, because there is nothing a host could do with
+  "no canvas to fit" that it cannot do by calling it again. With it, a canvas
+  still in its layout's framing refits when a pane change resizes it, which is
+  what a host collapsing both panes was missing; no ADR of its own, since it
+  adds no decision beyond this one's.

@@ -198,6 +198,11 @@ export interface EditorPointer {
   readonly setPanes: (panes: Partial<EditorPanes>) => boolean;
   /** The number the Changes heading shows; always 0 in a viewer (#619). */
   readonly stagedCount: () => number;
+  /**
+   * Does what the canvas's Fit button does (#619): frames what is visible.
+   * Reading, so a viewer accepts it; nothing happens while there is no canvas.
+   */
+  readonly fit: () => void;
 }
 
 /**
@@ -212,7 +217,11 @@ export const editorPointerFor = (
   seedDraftKind: (kind: string | undefined) => void,
   replaceDecorations: (decorations: DecorationMap) => void,
   navigate: (viewId: string) => void,
+  fit: () => void = () => undefined,
 ): EditorPointer => ({
+  fit: () => {
+    fit();
+  },
   showView: (viewId) => {
     const { views } = context();
     // The rail offers only the views the model lists, so the twin does too.
@@ -1016,6 +1025,7 @@ export const shellPointerFor = (
   seedDraftKind: (kind: string | undefined) => void,
   replaceDecorations: (decorations: DecorationMap) => void,
   navigate: (viewId: string) => void,
+  fit?: () => void,
 ): EditorPointer =>
   editorPointerFor(
     () => context.current,
@@ -1029,6 +1039,7 @@ export const shellPointerFor = (
     seedDraftKind,
     replaceDecorations,
     navigate,
+    fit,
   );
 
 /** The two callbacks a host passes to hear the shell (#619). */

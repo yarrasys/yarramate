@@ -31,6 +31,7 @@
     "test/visual-governance.test.ts",
     "test/visual-context-menu.test.ts",
     "test/graph-canvas.test.ts",
+    "test/visual-canvas-fit.test.ts",
     "test/query-fields.test.ts",
     "test/visual-local-host.test.ts",
     "test/visual-mount.test.ts",

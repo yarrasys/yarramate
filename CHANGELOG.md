@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### The canvas refits when its host grows; a host can ask for a fit (#619)
+
+**fix:** a canvas whose framing was still the layout's did not refit when its
+box changed size, so collapsing both panes and growing the host left the
+drawing at its old zoom, against the left edge of a canvas nearly twice as
+wide. The resize refit has been there since the panels learned to open, but
+since 1.30.0's first-paint batch (#538, which moved a layout's fit after the
+layout so it could leave room for the toolbar) the canvas remembered the
+framing from before that fit, so the framing on screen never counted as the
+layout's. It does now: growing the canvas refits it, shrinking it back returns
+to the framing it started with, and a reviewer who has panned or zoomed keeps
+their viewport, as before. The reviewer's viewport is a pan or a zoom:
+dragging a subject or selecting one does not hold the framing, and the next
+resize reframes the whole drawing, the dragged subject included. Folding or
+unfolding one box does not refit, and a resize after it leaves the framing
+alone until the next layout or Fit (where the box itself lands is #635). A framing that is still the layout's also follows
+the toolbar's band when that is measured after the layout, so the Fit button
+on a freshly laid out canvas no longer moves it.
+
+**feat:** `MountedEditor.fit()` does what the canvas's "Fit diagram" button
+does: frames what is visible, below the toolbar, with the margin a layout
+uses. It works in a viewer, does nothing before the canvas exists or after
+`unmount`, and returns nothing.
+
 ## 1.43.0
 
 ### Sizes inside the editor follow its shell, not the window (#627, #618)

@@ -262,6 +262,13 @@ export interface MountedEditor {
    * before the first render, and after `unmount`, when nothing is staged.
    */
   readonly stagedCount: () => number
+  /**
+   * Does what the canvas's "Fit diagram" button does (#619): frames what is
+   * visible below the toolbar, with the margin a layout fits with, and lets a
+   * later resize refit that framing. Reading, so a viewer accepts it. Nothing
+   * happens before the canvas exists or after `unmount`; it returns nothing.
+   */
+  readonly fit: () => void
 }
 
 /** {@link RefreshOutcome}, plus the two ways a handle itself can decline. */
@@ -474,6 +481,9 @@ const renderShell = (
     panes: () => bridge.current?.panes() ?? lastPanes,
     setPanes: (next) => bridge.current?.setPanes(next) ?? false,
     stagedCount: () => bridge.current?.stagedCount() ?? 0,
+    fit: () => {
+      bridge.current?.fit()
+    },
     select: (subjectId) => bridge.current?.select(subjectId) ?? false,
     openDraft: (options) => bridge.current?.openDraft(options) ?? false,
     startConnection: (fromSubjectId) =>
