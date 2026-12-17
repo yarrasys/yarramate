@@ -1528,13 +1528,23 @@ export interface DragSaveHandle {
   /** Cancels a queued save without unbinding the drag listener. */
   readonly cancelPending: () => void
   /**
-   * Sends a queued save now, against the view it was dragged in, instead of
-   * waiting out the delay (#641). Does nothing when no save is queued, so a
-   * view switch or an unmount with no drag behind it writes nothing.
+   * Sends a queued save now, instead of waiting out the delay (#641). Does
+   * nothing when no save is queued, so a view switch or an unmount with no
+   * drag behind it writes nothing. A store that refuses the save does not
+   * throw out of here: the failure is reported and the caller carries on.
    */
   readonly flush: () => void
   /** Unbinds the drag listener and cancels any queued save. */
   readonly dispose: () => void
+}
+
+// A save that fails is reported, never thrown. The delay used to throw inside
+// a timer, which is a console error; a flush runs inside a React effect, where
+// a throw removes the whole editor and the staged changes in it. Presentation
+// never fails a session.
+const reportSaveFailure = (error: unknown): void => {
+  if (typeof globalThis.reportError === 'function') globalThis.reportError(error)
+  else console.error(error)
 }
 
 // Wires cytoscape's `dragfree` to a debounced whole-layout save. `getActiveViewId`
@@ -1543,28 +1553,43 @@ export interface DragSaveHandle {
 // whole lifetime while still always saving against the current view and
 // calling the current prop.
 //
-// The view is read when the box is dropped, not when the delay runs out (#641):
-// the save belongs to the view the reviewer dragged in, and a flush that lands
-// after the active view has already moved on must not retarget it. The
-// positions and routes are the canvas's at the moment the save goes out, so a
-// flush has to run while the canvas still draws that view.
+// The payload is built when the box is dropped, not when it is sent (#641): the
+// view, the positions and the routes are what the canvas showed at the drop. The
+// delay and `flush` only send it. A canvas read at send time can be anywhere: a
+// model refresh or a fold removes and re-adds every element, which sit at
+// (0,0) until the layout answers, and a save sent then wrote every node there.
+// A second drop inside the delay replaces the first, so the newest drop wins.
+//
+// Whatever else listens to `dragfree` and edits the canvas for the drop
+// (`registerRouteInvalidation` clears the dragged node's stale routes) has to be
+// registered BEFORE this, or the snapshot is taken ahead of it.
 export function registerDragSave(
   cy: Core,
   getActiveViewId: () => string,
   onSaveLayout: (payload: VisualLayoutSavePayload) => void,
 ): DragSaveHandle {
   let timer: NodeJS.Timeout | null = null
-  let queuedViewId = ''
+  let queued: VisualLayoutSavePayload | null = null
   const cancelPending = () => {
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
     }
+    queued = null
   }
   const flush = () => {
-    if (timer === null) return
+    const payload = queued
     cancelPending()
-    const projectionId = queuedViewId
+    if (payload === null) return
+    try {
+      onSaveLayout(payload)
+    } catch (error) {
+      reportSaveFailure(error)
+    }
+  }
+  const handler = () => {
+    cancelPending()
+    const projectionId = getActiveViewId()
     // The unfiltered pseudo-view is not a saved projection; the server
     // rejects a save aimed at it.
     if (projectionId === '') return
@@ -1572,15 +1597,11 @@ export function registerDragSave(
     // (ADR 0147); a canvas drawing none writes none, so a `layered` save
     // produces the bytes it always did.
     const routes = buildRouteMap(cy.edges())
-    onSaveLayout({
+    queued = {
       projectionId,
       positions: buildPositionMap(cy.nodes(), viewNodeIds(cy)),
       ...(Object.keys(routes).length === 0 ? {} : { routes }),
-    })
-  }
-  const handler = () => {
-    cancelPending()
-    queuedViewId = getActiveViewId()
+    }
     timer = setTimeout(flush, DRAG_SAVE_DEBOUNCE_MS)
   }
   cy.on('dragfree', 'node', handler)
@@ -1800,23 +1821,23 @@ export function GraphCanvas({
   }, [effectiveRoutes])
 
   // Send a pending drag-save when the active view changes, instead of
-  // dropping the reviewer's last drag (#641). The save goes against the view
-  // that was dragged, and with what that view showed, because this effect is
-  // declared before every effect that moves to the new view: the one below
-  // that moves `activeViewIdRef`, and the ones that rebuild the elements and
-  // reapply the filter. Same-phase effects commit in source order, so until
-  // they run the canvas still draws the old view.
-  // `test/graph-canvas-effect-deps.test.ts` pins that order.
+  // dropping the reviewer's last drag (#641). What it sends is the snapshot
+  // taken at the drop, against the view that was dragged, so it does not matter
+  // that the canvas is about to move to the new one. It does go through the
+  // latest `onSaveLayout`, which the effect above has just refreshed.
   useEffect(() => {
     dragSaveHandleRef.current?.flush()
   }, [activeViewId])
 
   // Send a pending drag-save when the canvas goes (#641). A LAYOUT effect's
   // cleanup, not the mount effect's: on unmount React runs layout cleanups
-  // first and passive ones after, parent before child, so by the time the
-  // mount effect below cleans up the session above has already stopped its
-  // host and a save sent then has nowhere to go. Here the session is still
-  // up and the canvas still drawn.
+  // first and passive ones after, parent before child. The session lives in a
+  // parent and stops its host in a passive cleanup, so by the time the mount
+  // effect below cleans up the host has stopped and a save sent then has
+  // nowhere to go. Here the session is still up.
+  // `test/graph-canvas-effect-deps.test.ts` pins that the session's own effect
+  // stays a plain `useEffect`: a layout effect there would clean up in the same
+  // phase as this one and, being the parent, first.
   useLayoutEffect(
     () => () => {
       dragSaveHandleRef.current?.flush()
@@ -1939,6 +1960,13 @@ export function GraphCanvas({
       onContextMenuRef.current({ type: 'canvas', id: null }, pointerOf(evt))
     })
 
+    // A dragged node's edges go back to the stylesheet's straight lines: the
+    // routes they carried were computed for where the node was (ADR 0147).
+    // Registered BEFORE the drag-save, which snapshots the routes at the same
+    // `dragfree`: cytoscape runs handlers in registration order, so the other
+    // way round the save would keep the very routes this clears (#641).
+    const disposeRoutes = registerRouteInvalidation(cy)
+
     // Drag-end → debounced layout save with full position snapshot
     dragSaveHandleRef.current = registerDragSave(
       cy,
@@ -1956,10 +1984,6 @@ export function GraphCanvas({
         onSaveLayoutRef.current(payload)
       },
     )
-
-    // A dragged node's edges go back to the stylesheet's straight lines: the
-    // routes they carried were computed for where the node was (ADR 0147).
-    const disposeRoutes = registerRouteInvalidation(cy)
 
     // After each layout run places its nodes, pin nodes to their saved
     // positions. The run fits after this, around the pinned positions too, and

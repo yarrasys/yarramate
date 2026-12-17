@@ -112,14 +112,19 @@ describe('every input to the element build can rebuild the elements', () => {
 })
 
 // #641: a drag-save still waiting out its delay is sent when the view changes
-// and when the canvas unmounts. Both are claims about WHEN a React effect runs
-// relative to others, and the suite has no DOM to mount the component in, so
-// they are pinned here from the source, the way this file pins the element
-// build. They were proven in a browser first (mountEditor, a drag, then
-// `unmount()` or a view switch inside the 500ms): the save reached the host
-// before its stop, against the dragged view, with that view's own positions.
+// and when the canvas unmounts. The payload is taken at the drop, so WHAT is
+// sent no longer depends on when an effect runs. WHERE it can still go does:
+// on unmount the save has to leave while the session's host is up, which is a
+// claim about React's teardown order, and the suite has no DOM to mount the
+// component in. So it is pinned here from the source, the way this file pins
+// the element build, and was proven in a browser first (mountEditor, a drag,
+// then `unmount()` inside the 500ms: the save reached the host before its stop).
 describe('a pending layout save is sent, not dropped (#641)', () => {
   const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+  const SESSION = readFileSync(
+    new URL('../src/visual-app/session-client.tsx', import.meta.url),
+    'utf8',
+  )
   const FLUSH_ON_VIEW = 'dragSaveHandleRef.current?.flush()\n  }, [activeViewId])'
 
   const at = (needle: string, from = 0): number => {
@@ -128,20 +133,10 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     return found
   }
 
-  it('flushes on a view change before anything moves the canvas to the new view', () => {
-    // Same-phase effects commit in source order. Until the effect that moves
-    // `activeViewIdRef`, the one that rebuilds the elements and the one that
-    // reapplies the filter have run, the canvas still draws the view the box
-    // was dragged in, so the save carries that view's positions and routes.
-    const flush = at(FLUSH_ON_VIEW)
-    expect(flush).toBeLessThan(at('activeViewIdRef.current = activeViewId'))
-    expect(flush).toBeLessThan(at('const elements = graphToElements('))
-    expect(flush).toBeLessThan(at('applyFilter(cyRef.current, matchedIds, quickFilterText)'))
-    // And after the one that hands it the current `onSaveLayout`, so it
-    // saves through the latest closure rather than the previous render's.
-    expect(flush).toBeGreaterThan(
-      at('onSaveLayoutRef.current = onSaveLayout'),
-    )
+  it('flushes on a view change, through the latest onSaveLayout', () => {
+    // After the effect that hands the canvas the current `onSaveLayout`, so
+    // the flushed save goes through this render's closure, not the last one's.
+    expect(at(FLUSH_ON_VIEW)).toBeGreaterThan(at('onSaveLayoutRef.current = onSaveLayout'))
   })
 
   it('flushes on unmount from a layout effect, which cleans up before the session stops its host', () => {
@@ -160,6 +155,17 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(mountCleanup).not.toContain('.flush()')
   })
 
+  it("keeps the session's host open and stop in a plain useEffect, so the canvas's layout cleanup runs first", () => {
+    // The mirror of the pin above. A `useLayoutEffect` here cleans up in the
+    // layout phase too, and being the parent, before the canvas: `stop` and
+    // then `send`, the #641 bug again, with every test green.
+    const open = SESSION.indexOf('hostRef.current.open({')
+    expect(open).toBeGreaterThan(-1)
+    const declaration = SESSION.slice(SESSION.lastIndexOf('useEffect(', open) - 20, open)
+    expect(declaration).toMatch(/\n\s*useEffect\(\(\) => \{\s*const stop = $/)
+    expect(declaration).not.toContain('useLayoutEffect')
+  })
+
   it('flushes in exactly those two places, and a discard still cancels', () => {
     expect(SOURCE.split('dragSaveHandleRef.current?.flush()').length - 1).toBe(2)
     const discard = SOURCE.slice(
@@ -168,6 +174,15 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     )
     expect(discard).toContain('dragSaveHandleRef.current?.cancelPending()')
     expect(discard).not.toContain('.flush()')
+  })
+
+  it("registers route invalidation before the drag-save, so the drop's snapshot has the routes cleared", () => {
+    // Both listen to `dragfree` and cytoscape runs them in registration order.
+    // The unit tests show what each order does to the save; this pins which
+    // order the canvas registers them in.
+    expect(at('= registerRouteInvalidation(cy)')).toBeLessThan(
+      at('dragSaveHandleRef.current = registerDragSave('),
+    )
   })
 
   it('hands a read-only editor a save that writes nothing, flushed or not', () => {

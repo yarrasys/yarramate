@@ -1,5 +1,5 @@
 import cytoscape from 'cytoscape'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   applyFilter,
   applySavedPositions,
@@ -18,7 +18,7 @@ import { ASPECT_SHAPES, RELATIONSHIP_NOTATION } from '../src/notation/archimate.
 import { DEFAULT_DIRECTION } from '../src/layout-direction.js'
 import { LAYOUT_MODES } from '../src/layout-mode.js'
 import { rootLayoutOptions } from '../src/visual-app/elk-layout.js'
-import { buildRouteMap } from '../src/visual-app/edge-routes.js'
+import { buildRouteMap, registerRouteInvalidation } from '../src/visual-app/edge-routes.js'
 import type {
   VisualLayoutPositions,
   VisualLayoutSavePayload,
@@ -38,6 +38,13 @@ const canvasWith = (positions: readonly (readonly [string, number, number])[]) =
   })
 
 describe('layout drag-save and position pinning', () => {
+  // The tests below fake the clock and the platform's reportError; a failing
+  // assertion must not leave either behind for the next test.
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
   it('buildPositionMap captures all node positions keyed by id', () => {
     const cy = canvasWith([
       ['node1', 100, 200],
@@ -381,6 +388,181 @@ describe('layout drag-save and position pinning', () => {
 
     handle.dispose()
     vi.useRealTimers()
+  })
+
+  // The payload is taken at the drop. A model refresh or a fold removes and
+  // re-adds every element, and they sit at (0,0) until the layout answers: a
+  // save read off the canvas when it was SENT wrote every node there.
+  const replaceElementsAtOrigin = (cy: cytoscape.Core): void => {
+    const ids = cy.nodes().map((node) => node.id())
+    cy.elements().remove()
+    cy.add(ids.map((id) => ({ group: 'nodes' as const, data: { id }, position: { x: 0, y: 0 } })))
+  }
+
+  it('flush saves the positions of the drop when the elements were replaced after it (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([
+      ['node1', 10, 20],
+      ['node2', 30, 40],
+    ])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    replaceElementsAtOrigin(cy)
+    handle.flush()
+
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    expect(onSaveLayout.mock.calls[0]![0].positions).toEqual({
+      node1: { x: 10, y: 20 },
+      node2: { x: 30, y: 40 },
+    })
+
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  it('the delay saves the positions of the drop when the elements were replaced after it (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([
+      ['node1', 10, 20],
+      ['node2', 30, 40],
+    ])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    replaceElementsAtOrigin(cy)
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    expect(onSaveLayout.mock.calls[0]![0].positions).toEqual({
+      node1: { x: 10, y: 20 },
+      node2: { x: 30, y: 40 },
+    })
+
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  it('a second drop inside the delay replaces the first: the newest snapshot is the one sent (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([
+      ['node1', 10, 20],
+      ['node2', 30, 40],
+    ])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS - 1)
+    cy.getElementById('node2').position({ x: 300, y: 400 })
+    cy.getElementById('node2').emit('dragfree')
+    // Moved after the second drop and before the send: not part of the save.
+    cy.getElementById('node1').position({ x: 999, y: 999 })
+    handle.flush()
+
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    expect(onSaveLayout.mock.calls[0]![0].positions).toEqual({
+      node1: { x: 10, y: 20 },
+      node2: { x: 300, y: 400 },
+    })
+
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  it('a save the store throws on is reported and does not escape flush or the delay (#641)', () => {
+    vi.useFakeTimers()
+    const reported = vi.fn()
+    vi.stubGlobal('reportError', reported)
+    const cy = canvasWith([['node1', 10, 20]])
+    const refused = new Error('QuotaExceededError')
+    const handle = registerDragSave(cy, () => 'view1', () => {
+      throw refused
+    })
+
+    cy.getElementById('node1').emit('dragfree')
+    expect(() => handle.flush()).not.toThrow()
+    expect(reported).toHaveBeenCalledExactlyOnceWith(refused)
+
+    cy.getElementById('node1').emit('dragfree')
+    expect(() => vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)).not.toThrow()
+    expect(reported).toHaveBeenCalledTimes(2)
+
+    handle.dispose()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('falls back to the console where the platform has no reportError (#641)', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('reportError', undefined)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const cy = canvasWith([['node1', 10, 20]])
+    const refused = new Error('refused')
+    const handle = registerDragSave(cy, () => 'view1', () => {
+      throw refused
+    })
+
+    cy.getElementById('node1').emit('dragfree')
+    expect(() => handle.flush()).not.toThrow()
+    expect(logged).toHaveBeenCalledExactlyOnceWith(refused)
+
+    handle.dispose()
+    logged.mockRestore()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  // The snapshot is taken in the drag-save's own `dragfree` handler, so what
+  // the drop does to the canvas has to be done before it. Route invalidation
+  // listens to the same event; registered first, the snapshot leaves out the
+  // dragged node's routes, which were computed for where it was.
+  const droppedRoutes = async (invalidationFirst: boolean) => {
+    const cy = cytoscape({
+      styleEnabled: true,
+      style: buildStylesheet(true, true, false, true, true, 'routed'),
+      layout: { name: 'null' },
+      elements: buildLayoutFixture().elements().jsons() as cytoscape.ElementDefinition[],
+    })
+    await relayoutVisible(cy, 'top-down', 'routed')
+    vi.useFakeTimers()
+    let saved: VisualLayoutSavePayload | null = null
+    const save = (payload: VisualLayoutSavePayload) => {
+      saved = payload
+    }
+    let handle: ReturnType<typeof registerDragSave>
+    let stopInvalidation: () => void
+    if (invalidationFirst) {
+      stopInvalidation = registerRouteInvalidation(cy)
+      handle = registerDragSave(cy, () => 'view1', save)
+    } else {
+      handle = registerDragSave(cy, () => 'view1', save)
+      stopInvalidation = registerRouteInvalidation(cy)
+    }
+    const dragged = cy.getElementById('a')
+    const onDragged = dragged.connectedEdges().map((edge) => edge.id())
+    expect(onDragged.length).toBeGreaterThan(0)
+    dragged.emit('dragfree')
+    handle.flush()
+    handle.dispose()
+    stopInvalidation()
+    vi.useRealTimers()
+    const routes = Object.keys((saved as VisualLayoutSavePayload | null)?.routes ?? {})
+    return { onDragged, routes }
+  }
+
+  it("leaves the dragged node's stale routes out of the save when invalidation is registered first (#641)", async () => {
+    const { onDragged, routes } = await droppedRoutes(true)
+    expect(routes.filter((id) => onDragged.includes(id))).toEqual([])
+    // The rest keep theirs: the save is not emptied of routes wholesale.
+    expect(routes.length).toBeGreaterThan(0)
+  })
+
+  it('keeps them when the drag-save is registered first, which is why the order matters (#641)', async () => {
+    const { onDragged, routes } = await droppedRoutes(false)
+    expect(routes.filter((id) => onDragged.includes(id)).length).toBeGreaterThan(0)
   })
 
   it('flush skips the unfiltered pseudo-view like the delay does (#641)', () => {
