@@ -237,6 +237,14 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(run.indexOf('if (cy.destroyed() || cy.scratch(LAYOUT_GENERATION) !== generation) return')).toBeLessThan(
       run.indexOf('node.scratch(PLACED, true)'),
     )
+    // Cleared from every node, after the layout was applied and before the new
+    // marks: it means "placed by the latest applied layout", and a run that was
+    // superseded or failed changed no position and leaves the marks alone.
+    const clear = run.indexOf('node.removeScratch(PLACED)')
+    expect(clear).toBeGreaterThan(run.indexOf('.run()'))
+    expect(clear).toBeGreaterThan(run.indexOf('if (cy.destroyed() || cy.scratch(LAYOUT_GENERATION) !== generation) return'))
+    expect(clear).toBeLessThan(run.indexOf('node.scratch(PLACED, true)'))
+    expect(run.slice(Math.max(0, clear - 40), clear)).toContain('cy.nodes().forEach')
     // Nothing else stamps it: a rebuild, a pin and a drag leave it as it was.
     expect(SOURCE.split('scratch(PLACED, true)').length - 1).toBe(1)
   })

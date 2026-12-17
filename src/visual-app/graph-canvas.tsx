@@ -1027,10 +1027,10 @@ const LAYOUT_GENERATION = '_layoutGeneration'
 // `LAYOUT_GENERATION`, and not before (#641).
 const SETTLED_GENERATION = '_layoutSettled'
 
-// Set on a node once a layout run has placed it, and so only ever on a node a
-// layout was run over. A rebuild adds new nodes at (0,0), and one nobody draws
-// (a member of a folded box, a subject the quick filter hid) is never run
-// over, so its position is whatever the rebuild left. The editor keeps a save
+// Set on a node by the latest layout that was applied and placed it, and so only
+// ever on a node that layout was run over. A rebuild adds new nodes at (0,0),
+// and one nobody draws (a member of a folded box, a subject the quick filter
+// hid) is never run over, so its position is whatever the rebuild left. The editor keeps a save
 // as its own layout only when every box in it carries this (#645); the write
 // to the host never looks at it.
 const PLACED = '_placed'
@@ -1261,6 +1261,15 @@ async function runLayout(
         animate: false,
       } as unknown as cytoscape.LayoutOptions)
       .run()
+    // The mark means "placed by the latest layout that was applied", so it is
+    // cleared from every node first: a box hidden by the quick filter keeps no
+    // mark from an earlier run that placed it for another view. Cleared only
+    // here, after the superseded check: a run that was superseded or failed
+    // changed no position, so the marks it leaves are still true of the
+    // positions on screen, and a newer applied run clears them itself.
+    cy.nodes().forEach((node) => {
+      node.removeScratch(PLACED)
+    })
     // A container's own box is derived from its members, so it is placed when
     // it was laid out over; a leaf is placed only if ELK gave it a place.
     forLayout.nodes().forEach((node) => {

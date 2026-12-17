@@ -17,8 +17,10 @@ with both where they were dropped. Nothing is redrawn when the save lands.
 What is written is unchanged. The editor keeps a save as its own layout only
 when the canvas can vouch for it as it goes out: no layout is running, the
 view's matches are drawn, and a layout has placed every box in it. While a box
-is folded in the view, or a layout is running when the save goes out, the editor
-does not keep that save and the view behaves as before (#646, #647).
+is folded in the view, a layout is running when the save goes out, or a quick
+filter was on when the view was opened or refreshed (saves are kept again after
+the next layout, such as leaving and returning), the editor does not keep that
+save and the view behaves as before (#646, #647).
 Three things now show that did not. The "Saved layout in force" note appears
 after the first kept drag in a view, where it used to appear only once the page
 was reloaded. From then on, the Layout and Direction controls no longer move the

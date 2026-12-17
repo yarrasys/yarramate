@@ -697,6 +697,32 @@ describe('layout drag-save and position pinning', () => {
     expect(sentWith(cy).drawn).toBe(true)
   })
 
+  it('does not vouch for a box one layout placed and the latest layout skipped (#645)', async () => {
+    // The quick filter hid node2 when the second layout ran: its position is
+    // the first layout's, made for what was on screen then.
+    answeringEngine()
+    const cy = twoNodes()
+    await relayoutVisible(cy, 'top-down')
+    expect(sentWith(cy).drawn).toBe(true)
+    cy.getElementById('node2').style('display', 'none')
+    await relayoutVisible(cy, 'top-down')
+    expect(sentWith(cy).drawn).toBe(false)
+  })
+
+  it('a layout that failed leaves the marks of the last one applied, which still describe the positions (#645)', async () => {
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const first = relayoutVisible(cy, 'top-down')
+    calls[0]!.resolve()
+    await first
+    cy.getElementById('node2').style('display', 'none')
+    const failing = relayoutVisible(cy, 'top-down')
+    calls[1]!.reject(new Error('refused'))
+    await expect(failing).rejects.toThrow('refused')
+    // Nothing moved, so the earlier layout's marks are still true of both boxes.
+    expect(sentWith(cy).drawn).toBe(true)
+  })
+
   it('does not vouch for a leaf the layout engine gave no place (#645)', async () => {
     installLayoutEngine({
       layout: async (graph) => ({

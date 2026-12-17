@@ -388,3 +388,28 @@ describe("the session client keeps a save until it is answered (#645)", () => {
     expect(between).not.toContain("return");
   });
 });
+
+// The vouch has to reach the reducer as the canvas computed it. Passing `true`
+// in either place below brought back both blockers of the review of #649 with
+// every behavioural test green, because no test mounts the component.
+describe("the canvas's answer to 'may the editor keep this save' travels unchanged (#645)", () => {
+  it("passes the canvas's own answer from the drag-save to the callback, and from App to the session", () => {
+    const canvas = readFileSync(
+      new URL("../src/visual-app/graph-canvas.tsx", import.meta.url),
+      "utf8",
+    );
+    const app = readFileSync(
+      new URL("../src/visual-app/App.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(canvas).toContain("(payload, drawn) => {");
+    expect(canvas).toContain("onSaveLayoutRef.current(payload, drawn)");
+    expect(app).toContain("onSaveLayout={(payload, drawn) =>");
+    expect(app).toMatch(/unfolded: \[\.\.\.workspace\.unfolded\],\s*\}, drawn\)/);
+    // And nowhere is a literal vouch handed on.
+    for (const source of [canvas, app]) {
+      expect(source).not.toMatch(/onSaveLayout(Ref\.current)?\([^)]*,\s*true\)/);
+      expect(source).not.toMatch(/saveLayout\([^]*?\}, true\)/);
+    }
+  });
+});
