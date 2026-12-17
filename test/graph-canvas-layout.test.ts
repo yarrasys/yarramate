@@ -709,7 +709,7 @@ describe('layout drag-save and position pinning', () => {
     expect(sentWith(cy).drawn).toBe(false)
   })
 
-  it('a layout that failed leaves the marks of the last one applied, which still describe the positions (#645)', async () => {
+  it('a layout that failed leaves no marks, so the next save is not vouched for (#645)', async () => {
     const calls = deferredEngine()
     const cy = twoNodes()
     const first = relayoutVisible(cy, 'top-down')
@@ -719,8 +719,37 @@ describe('layout drag-save and position pinning', () => {
     const failing = relayoutVisible(cy, 'top-down')
     calls[1]!.reject(new Error('refused'))
     await expect(failing).rejects.toThrow('refused')
-    // Nothing moved, so the earlier layout's marks are still true of both boxes.
+    // The positions on screen were made for what the first layout was asked
+    // for, not for this one, so nothing vouches for them.
+    expect(sentWith(cy).drawn).toBe(false)
+  })
+
+  it('a run with nothing visible clears the marks the last run left, and the next save is not vouched for (#645)', async () => {
+    answeringEngine()
+    const cy = twoNodes()
+    await relayoutVisible(cy, 'top-down')
     expect(sentWith(cy).drawn).toBe(true)
+    // A quick filter that matches nothing: the run finds nothing to lay out and
+    // returns at once, long before anything is placed.
+    cy.nodes().style('display', 'none')
+    await relayoutVisible(cy, 'top-down')
+    cy.nodes().style('display', 'element')
+    expect(sentWith(cy).drawn).toBe(false)
+  })
+
+  it('a layout that was superseded leaves no marks of the run before it (#645)', async () => {
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const first = relayoutVisible(cy, 'top-down')
+    calls[0]!.resolve()
+    await first
+    const older = relayoutVisible(cy, 'top-down')
+    const newer = relayoutVisible(cy, 'top-down')
+    calls[1]!.resolve()
+    await older
+    calls[2]!.reject(new Error('refused'))
+    await expect(newer).rejects.toThrow('refused')
+    expect(sentWith(cy).drawn).toBe(false)
   })
 
   it('does not vouch for a leaf the layout engine gave no place (#645)', async () => {
