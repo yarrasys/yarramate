@@ -311,6 +311,7 @@ describe('QueryPanel', () => {
             { id: 'billing', facet: 'layers' },
           ],
           source: 'editor',
+          picture: { viewId: "", own: false },
         },
         view,
         open: true,
@@ -471,6 +472,7 @@ describe('QueryPanel', () => {
         matchedIds: [],
         excluded: nodes.map(({ id }) => ({ id, facet: 'layers' as const })),
         source: 'editor',
+        picture: { viewId: "", own: false },
       },
     })
 
@@ -495,6 +497,7 @@ describe('QueryPanel', () => {
         matchedIds: [],
         excluded: many.map(({ id }) => ({ id, facet: 'layers' as const })),
         source: 'editor',
+        picture: { viewId: "", own: false },
       },
     })
 

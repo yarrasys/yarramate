@@ -135,9 +135,11 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
   }
 
   it('flushes on a view change before any effect that moves the canvas to the new view, all of them plain useEffects', () => {
-    // The early send reads the canvas again, so it has to run while the canvas
-    // still draws the view that was dragged. Same-phase effects commit in
-    // source order, so it is declared above every one that moves the canvas.
+    // The early send writes the record of the view that was dragged (ADR 0170),
+    // and the fold overrides that ride with it are the shell's at that moment,
+    // so it has to run before the canvas moves to the new view. Same-phase
+    // effects commit in source order, so it is declared above every one that
+    // moves the canvas.
     // And they must be plain `useEffect`s: a `useLayoutEffect` runs before
     // every `useEffect` wherever it is written, so the order alone proves
     // nothing for one (the reviewer's mutation went unseen by a position check).
@@ -191,65 +193,75 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(declaration).not.toContain('useLayoutEffect')
   })
 
-  it('flushes in exactly those two places, and a discard still cancels', () => {
+  it('flushes in exactly those two places, and a discard empties the record and forgets the save', () => {
     expect(SOURCE.split('dragSaveHandleRef.current?.flush()').length - 1).toBe(2)
     const discard = SOURCE.slice(
       at('const discardSavedLayout = (): void => {'),
       at('const zoomStep = '),
     )
-    expect(discard).toContain('dragSaveHandleRef.current?.cancelPending()')
+    expect(discard).toContain('arrangements.discard(view)')
+    expect(discard).toContain('dragSaveHandleRef.current?.forget(view)')
     expect(discard).not.toContain('.flush()')
+    // Emptied before the layout starts, so the layout has nothing to pin.
+    expect(discard.indexOf('arrangements.discard(view)')).toBeLessThan(discard.indexOf('relayoutVisible('))
   })
 
-  // Nothing about "unsettled" may stop a drop being queued: the delay saves as
-  // it always did. The checks are on the early send alone, so a condition that
-  // never clears costs that send and nothing more.
-  it('checks the canvas on the early send only, never on the drop or the delay', () => {
-    const register = SOURCE.slice(at('export function registerDragSave('), at('interface GraphCanvasProps {'))
-    const flush = register.slice(register.indexOf('const flush = () => {'), register.indexOf('const handler = () => {'))
-    expect(flush).toContain('layoutSettled(cy)')
-    expect(flush).toContain('viewSettled()')
-    expect(flush).toContain('dropGeneration === cy.scratch(LAYOUT_GENERATION)')
-    const rest = register.replace(flush, '')
-    expect(rest).not.toContain('layoutSettled(cy)')
-    expect(rest).not.toContain('viewSettled()')
+  // #644 put four checks on the early send because a save read the canvas, and
+  // the canvas could be something else by then. A save reads the record
+  // (ADR 0170), so there is nothing to check and nothing that can stay "in
+  // flight": the send is unconditional, and none of the state that fed the
+  // checks exists any more.
+  it('has no canvas check on the early send, and none of the state that fed them', () => {
+    const register = SOURCE.slice(at('export function registerDragSave('), at('// What the canvas knows about its boxes'))
+    const flush = register.slice(register.indexOf('const flush = () => {'), register.indexOf('const handler = '))
+    expect(flush).not.toMatch(/inside\(\)|layoutSettled|viewSettled|dropGeneration|LAYOUT_GENERATION/)
+    expect(SOURCE).not.toContain('layoutSettled')
+    expect(SOURCE).not.toContain('SETTLED_GENERATION')
+    expect(SOURCE).not.toContain('drawnViewIdRef')
+    expect(SOURCE).not.toContain('viewSettled')
   })
 
-  it('lets go of the dropped box at the save and at a cancel, and reads it before cancelling', () => {
-    const register = SOURCE.slice(at('export function registerDragSave('), at('interface GraphCanvasProps {'))
-    const cancel = register.slice(register.indexOf('const cancelPending = () => {'), register.indexOf('const send = () => {'))
-    expect(cancel).toContain('dropped = null')
-    const send = register.slice(register.indexOf('const send = () => {'), register.indexOf('const flush = () => {'))
-    expect(send).toContain('dropped = null')
-    const flush = register.slice(register.indexOf('const flush = () => {'), register.indexOf('const handler = ')
-    )
-    expect(flush.indexOf('const box = dropped')).toBeGreaterThan(-1)
-    expect(flush.indexOf('const box = dropped')).toBeLessThan(flush.indexOf('cancelPending()'))
+  it('reads nothing off the canvas to build a save', () => {
+    // The two things that fill the record read the canvas at the moment they
+    // happen: the boxes a drop moved, and the boxes a layout placed. A save
+    // reads the record, and the send is a callback into the shell.
+    const register = SOURCE.slice(at('export function registerDragSave('), at('// What the canvas knows about its boxes'))
+    expect(register).not.toContain('positionsOf(')
+    expect(register).not.toContain('buildRouteMap(')
+    expect(SOURCE).not.toContain('buildPositionMap')
+    expect(APP).toContain('layoutPayload(')
   })
 
-  it('settles a layout in a finally, so one failed run cannot leave the canvas in flight', () => {
-    const run = SOURCE.slice(at('async function runLayout('), at('const nestedPairEdges = ('))
-    const finallyAt = run.indexOf('} finally {')
-    expect(finallyAt).toBeGreaterThan(-1)
-    expect(run.slice(finallyAt)).toContain('cy.scratch(SETTLED_GENERATION, Math.max(settled, generation))')
-  })
-
-  it('compares the active view with the view whose matches were drawn, not a flag', () => {
-    expect(SOURCE).not.toContain('viewMatchesPendingRef')
-    expect(SOURCE).toContain("const drawnViewIdRef = useRef(matchedIds === null ? '' : activeViewId)")
+  it('takes the picture when the matches land, and a layout takes its ticket when it starts', () => {
     const landed = SOURCE.slice(at('const matchedChanged = '), at('const quickFilterChanged = '))
-    expect(landed).toContain('if (matchedChanged) drawnViewIdRef.current = activeViewId')
+    expect(landed).toContain('if (matchedChanged) pictureRef.current = picture')
+    // The ticket is made with the call, so it names the picture then on screen;
+    // it is not rebuilt where the run lands.
+    expect(SOURCE).toContain('arrangementTicket(cy, arrangements, pictureRef.current, quickFilterTextForTicket())')
     const registration = SOURCE.slice(
       at('dragSaveHandleRef.current = registerDragSave('),
       at('// A dragged node\'s edges go back'),
     )
-    expect(registration).toContain('() => drawnViewIdRef.current === activeViewIdRef.current')
+    expect(registration).toContain('pictureRef.current')
+    expect(registration).not.toContain('activeViewIdRef.current')
   })
 
-  it('hands a read-only editor a save that writes nothing, flushed or not', () => {
-    // Every save, the flushed ones included, leaves the canvas through this
-    // one prop, so a viewer's is the no-op.
-    expect(APP).toContain('onSaveLayout={readOnly ? () => undefined : onSaveLayout}')
+  it('applies the record\'s pins when a run lands and reports what it placed in a finally', () => {
+    const run = SOURCE.slice(at('async function runLayout('), at('const nestedPairEdges = ('))
+    // Pins are read after the awaited layout, not before it (rule 4).
+    expect(run.indexOf('ticket?.pins()')).toBeGreaterThan(run.indexOf('await layoutWithElk('))
+    const finallyAt = run.indexOf('} finally {')
+    expect(finallyAt).toBeGreaterThan(-1)
+    expect(run.slice(finallyAt)).toContain('ticket?.landed(forLayout, ids)')
+    // The old pin on `layoutstop` is gone: pins come from the ticket alone.
+    expect(SOURCE).not.toContain("cy.on('layoutstop'")
+  })
+
+  it('hands a read-only editor no record: it keeps no drops, so nothing is queued or saved', () => {
+    expect(APP).toContain('keepsDrops={!readOnly}')
+    expect(APP).not.toContain('readOnly ? () => undefined : onSaveLayout')
+    const record = SOURCE.slice(at('export function recordDrop('), at('interface GraphCanvasProps {'))
+    expect(record).toContain("if (picture.viewId === '' || !keepsDrops) return ''")
   })
 })
 
@@ -298,5 +310,42 @@ describe('a fold pans the viewport and never slides a box (#647)', () => {
     expect(fold.indexOf('cy.scratch(LAYOUT_GENERATION) !== generation')).toBeLessThan(
       fold.indexOf('cy.panBy('),
     )
+  })
+})
+
+// A filter answer repeats the query and not the Responsibility setting, so the
+// editor remembers which setting each ask carried and hands it to the answer
+// (ADR 0170, rule 1). The session hook is not mounted in a test, so the wiring
+// is pinned here; the bookkeeping itself is `settleAsk`, tested in
+// `visual-app-state.test.ts`.
+describe('a filter answer is settled against the ask that carried its Responsibility setting (rule 1)', () => {
+  const SESSION = readFileSync(
+    new URL('../src/visual-app/session-client.tsx', import.meta.url),
+    'utf8',
+  )
+  const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+
+  it('records every ask, the re-ask a model frame causes included', () => {
+    expect(SESSION).toContain('asksRef.current = [...asksRef.current, { query, showResponsibility }]')
+    expect(SESSION).toContain(
+      'showResponsibility: filterExtrasRef.current.showResponsibility',
+    )
+  })
+
+  it('settles the answer against its own ask, not against whatever was asked last', () => {
+    expect(SESSION).toContain('const settled = settleAsk(asksRef.current, frame.result.query)')
+    expect(SESSION).toContain('showResponsibility: settled.showResponsibility')
+    expect(SESSION).toContain('tie: settled.tie')
+    expect(SESSION).toMatch(/visualAppActionsForFrame\(\s*frame,\s*filterOriginRef\.current,\s*asked,\s*\)/)
+  })
+
+  it('forgets every waiting ask when the connection goes, so a late answer is unasked', () => {
+    const connected = SESSION.slice(SESSION.indexOf('connected: (up) => {'), SESSION.indexOf('session: () => ({'))
+    expect(connected).toContain('if (!up) asksRef.current = []')
+    expect(connected).toContain('lost: () => {\n        asksRef.current = []')
+  })
+
+  it('hands the canvas the picture the answer drew, and nothing before there is one', () => {
+    expect(APP).toContain('picture={state.activeFilter?.picture ?? NO_PICTURE}')
   })
 })

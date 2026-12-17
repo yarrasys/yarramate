@@ -319,6 +319,7 @@ describe('visual conversation rendering', () => {
           matchedIds: ['a'],
           excluded: [],
           source,
+          picture: { viewId: '', own: false },
         },
       })
 
@@ -336,6 +337,7 @@ describe('visual conversation rendering', () => {
         matchedIds: ['a'],
         excluded: [],
         source: 'view',
+        picture: { viewId: "", own: false },
       },
     })
 
@@ -460,6 +462,7 @@ describe('visual conversation rendering', () => {
         matchedIds: ['app.checkout', 'checkout-serves-ledger'],
         excluded: [],
         source: 'view',
+        picture: { viewId: "", own: false },
       },
     })
 
@@ -675,6 +678,8 @@ describe('saved layout indicator (#273)', () => {
     matchedIds: ['app.checkout'],
     excluded: [],
     source: 'view' as const,
+    // The view whose picture this is: the pill is read off its record.
+    picture: { viewId: 'v1', own: true },
   }
 
   it('shows the pill, with a discard affordance, when the sidecar pins a drawn subject', () => {
@@ -757,6 +762,7 @@ describe('an empty filter result says so on the canvas (#307)', () => {
         matchedIds: [],
         excluded: [],
         source: 'panel',
+        picture: { viewId: "", own: false },
       },
     })
 
@@ -775,6 +781,7 @@ describe('an empty filter result says so on the canvas (#307)', () => {
         matchedIds: ['checkout-serves-ledger'],
         excluded: [],
         source: 'panel',
+        picture: { viewId: "", own: false },
       },
     })
 
@@ -793,6 +800,7 @@ describe('an empty filter result says so on the canvas (#307)', () => {
         matchedIds: [],
         excluded: [],
         source: 'view',
+        picture: { viewId: "", own: false },
       },
     })
 
@@ -812,6 +820,7 @@ describe('an empty filter result says so on the canvas (#307)', () => {
         matchedIds: [],
         excluded: [],
         source: 'panel',
+        picture: { viewId: "", own: false },
       },
     })
 

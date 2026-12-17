@@ -21,7 +21,6 @@ import { DEFAULT_STYLE_PRESET, presetBlocks, stylePresetOf, type StylePresetId }
 import type {
   VisualLayoutPositions,
   VisualLayoutRoutes,
-  VisualLayoutSavePayload,
 } from '../adapters/visual/protocol-contract.js'
 import {
   EVIDENCE_BADGE_URI,
@@ -49,6 +48,12 @@ import {
   readElkLayout,
   type EdgeLabelData,
 } from './elk-layout.js'
+import {
+  type Arrangements,
+  type BoxInfo,
+  type Folds,
+  type Picture,
+} from './arrangements.js'
 import {
   applyEdgeRoutes,
   applySavedRoutes,
@@ -1022,22 +1027,7 @@ export function viewNodeIds(cy: Core): ReadonlySet<string> | null {
 // The scratch key a layout run stamps its generation under, so a run that
 // resolves after a later one was requested applies nothing.
 const LAYOUT_GENERATION = '_layoutGeneration'
-// The newest generation whose run has finished, however it ended: placed,
-// superseded, or failed. A canvas is settled while this has caught up with
-// `LAYOUT_GENERATION`, and not before (#641).
-const SETTLED_GENERATION = '_layoutSettled'
 
-/**
- * Whether no layout is in flight. Between a layout being requested and its
- * answer being applied every element sits wherever the last run, or the
- * rebuild, left it, (0,0) after one: a position read then is not the
- * reviewer's arrangement.
- */
-export function layoutSettled(cy: Core): boolean {
-  const settled = (cy.scratch(SETTLED_GENERATION) as number | undefined) ?? 0
-  const requested = (cy.scratch(LAYOUT_GENERATION) as number | undefined) ?? 0
-  return settled >= requested
-}
 // The band at the top of the canvas the toolbar overlays (#533), in CSS px,
 // kept in cytoscape's scratch so every fit - the first placement, the Fit
 // button, a filter's reframe, a resize - reads the same number without each
@@ -1203,10 +1193,21 @@ function fitReserved(cy: Core, eles: CollectionReturnValue, padding: number): vo
  * drops its answer, positions, routes and fit alike, rather than laying a
  * previous view's geometry over the current one's ids.
  */
-/** What a saved layout holds for the active view, as the canvas honours it. */
-export interface SavedLayout {
-  readonly positions?: VisualLayoutPositions
-  readonly routes?: VisualLayoutRoutes
+/**
+ * What a layout run is told about the arrangement record (ADR 0170): the pins
+ * it must leave where they are, and where to report what it placed. Both are
+ * read when the run LANDS, not when it started, so a run that began before a
+ * drop still leaves the dropped box where it was dropped, and a run that lands
+ * after a view switch reports to the view it was started for.
+ */
+export interface LayoutTicket {
+  /** The positions and routes nobody may move, or null where nothing is pinned. */
+  readonly pins: () => {
+    readonly positions: VisualLayoutPositions
+    readonly routes: VisualLayoutRoutes
+  } | null
+  /** The run finished: `placed` is what it laid out, `ids` the boxes it placed. */
+  readonly landed: (placed: CollectionReturnValue, ids: ReadonlySet<string>) => void
 }
 
 async function runLayout(
@@ -1214,7 +1215,7 @@ async function runLayout(
   direction: LayoutDirection,
   mode: LayoutMode,
   showKindLabels: boolean,
-  saved?: SavedLayout,
+  ticket?: LayoutTicket,
 ): Promise<void> {
   const cy: Core = 'elements' in eles ? eles : eles.cy()
   const collection = 'elements' in eles ? eles.elements() : eles
@@ -1228,10 +1229,11 @@ async function runLayout(
   const generation =
     ((cy.scratch(LAYOUT_GENERATION) as number | undefined) ?? 0) + 1
   cy.scratch(LAYOUT_GENERATION, generation)
-  // Settled in a `finally`: a layout that throws (ELK refusing a graph) still
-  // ends. A canvas stuck "in flight" would cost the early send on a view switch
-  // or an unmount (see `DragSaveHandle.flush`) and nothing else: the delay's
-  // save does not look at it.
+  // Reported in a `finally`: a layout that threw after it had placed the boxes
+  // (routing refusing a graph) still placed them, and what is on screen is what
+  // the record is told. A run that was superseded, or that failed before it
+  // placed anything, reports nothing.
+  let ids: ReadonlySet<string> | null = null
   try {
     const { graph, reversed } = buildElkGraph(forLayout, {
       direction,
@@ -1253,6 +1255,18 @@ async function runLayout(
         animate: false,
       } as unknown as cytoscape.LayoutOptions)
       .run()
+    // The record's pins, read now: a box dropped while this run waited for ELK
+    // is where it was dropped, and a pinned box is never moved by a layout
+    // (ADR 0170, rule 4). The run fits after this, around the pinned positions
+    // too, and says so with `LAYOUT_FRAMED` (#619).
+    const pins = ticket?.pins() ?? null
+    if (pins !== null) applySavedPositions(cy, pins.positions)
+    ids = new Set(
+      forLayout
+        .nodes()
+        .filter((node: NodeSingular) => node.isParent() || placement.nodes.has(node.id()))
+        .map((node: NodeSingular) => node.id()),
+    )
     fitReserved(cy, forLayout, FIT_PADDING)
     cy.emit(LAYOUT_FRAMED)
     if (!routesEdges(mode)) return
@@ -1269,14 +1283,9 @@ async function runLayout(
     // unrouted: an edge between two pinned subjects draws the route it was
     // saved with, and only an edge touching a subject the reader has since
     // moved stays on the straight line (ADR 0147).
-    if (saved?.routes !== undefined) {
-      applySavedRoutes(cy, saved.routes, saved.positions ?? {})
-    }
+    if (pins !== null) applySavedRoutes(cy, pins.routes, pins.positions)
   } finally {
-    if (!cy.destroyed()) {
-      const settled = (cy.scratch(SETTLED_GENERATION) as number | undefined) ?? 0
-      cy.scratch(SETTLED_GENERATION, Math.max(settled, generation))
-    }
+    if (ids !== null && !cy.destroyed()) ticket?.landed(forLayout, ids)
   }
 }
 
@@ -1334,9 +1343,9 @@ export function relayoutVisible(
   direction: LayoutDirection,
   mode: LayoutMode = DEFAULT_LAYOUT,
   showKindLabels: boolean = true,
-  saved?: SavedLayout,
+  ticket?: LayoutTicket,
 ): Promise<void> {
-  return runLayout(cy.elements(':visible'), direction, mode, showKindLabels, saved)
+  return runLayout(cy.elements(':visible'), direction, mode, showKindLabels, ticket)
 }
 
 /**
@@ -1378,7 +1387,7 @@ export async function relayoutAfterFold(
   mode: LayoutMode,
   showKindLabels: boolean,
   anchorId: string | null,
-  saved?: SavedLayout,
+  ticket?: LayoutTicket,
   anchorScreen?: { readonly x: number; readonly y: number } | null,
 ): Promise<boolean> {
   const anchor = anchorId === null ? null : cy.getElementById(anchorId)
@@ -1391,7 +1400,7 @@ export async function relayoutAfterFold(
   // Awaited, so the anchor is read from the finished layout. Layout has
   // always resolved asynchronously, and before ADR 0147 this read it before
   // ELK had run: the pan below never fired.
-  const run = relayoutVisible(cy, direction, mode, showKindLabels, saved)
+  const run = relayoutVisible(cy, direction, mode, showKindLabels, ticket)
   // Stamped by the call above, before it first waited.
   const generation = cy.destroyed() ? undefined : cy.scratch(LAYOUT_GENERATION)
   await run
@@ -1457,25 +1466,13 @@ export function fitVisible(cy: Core): boolean {
 // coalesce into one save carrying the final layout, not one write per node.
 export const DRAG_SAVE_DEBOUNCE_MS = 500
 
-// Whole-sidecar snapshot of every node's current position, keyed by subject
-// id. `layout.save` always writes the full map, never a partial patch, so
-// the server's `yarramate/visual-layout/v1` document stays self-consistent
-// with whatever the canvas showed at save time.
-//
-// Scoped to the view's own subjects when `inView` is given (#578). The canvas
-// holds the whole model, so an unscoped map was model-sized: 306 entries for
-// a six-subject view, nearly all for subjects the view never draws, which
-// `applySavedPositions` skips (#273). Scoped by the VIEW, not by what is on
-// screen: a subject the quick filter hides right now, or a member inside a
-// folded box, keeps its entry, so a drag made with the filter on does not
-// erase it and opening the box restores its members where they were.
-export function buildPositionMap(
-  nodes: NodeCollection,
-  inView: ReadonlySet<string> | null = null,
-): VisualLayoutPositions {
-  const positions: Record<string, { readonly x: number; readonly y: number }> = {}
+// Where a collection of nodes is right now, keyed by subject id. Read for the
+// boxes a DROP moved and for the boxes a finished layout placed, which are
+// facts about those boxes at that moment; a save never reads the canvas (ADR
+// 0170), it writes the record those two fill.
+export function positionsOf(nodes: NodeCollection): Record<string, { x: number; y: number }> {
+  const positions: Record<string, { x: number; y: number }> = {}
   nodes.forEach((node) => {
-    if (inView !== null && !inView.has(node.id())) return
     const { x, y } = node.position()
     positions[node.id()] = { x, y }
   })
@@ -1515,28 +1512,6 @@ export function applySavedPositions(cy: Core, saved: VisualLayoutPositions | und
   })
 }
 
-// The sidecar the canvas actually honours: a view the reviewer discarded this
-// session yields nothing to pin, every other view passes its sidecar through
-// untouched. Session-local by design - the sidecar document stays on disk
-// (deleting it is a staged, committed write this canvas does not own), so the
-// discard lives beside the canvas instead of pretending to be a file change.
-export function effectiveSavedPositions(
-  saved: VisualLayoutPositions | undefined,
-  viewId: string,
-  discardedViews: ReadonlySet<string>,
-): VisualLayoutPositions | undefined {
-  return discardedViews.has(viewId) ? undefined : saved
-}
-
-/** The same session-local discard, for the routes saved beside the positions. */
-export function effectiveSavedRoutes(
-  saved: VisualLayoutRoutes | undefined,
-  viewId: string,
-  discardedViews: ReadonlySet<string>,
-): VisualLayoutRoutes | undefined {
-  return discardedViews.has(viewId) ? undefined : saved
-}
-
 // Whether a saved layout is actually in force for what is on screen: the
 // sidecar names at least one subject the active view draws. Derived from the
 // view's own match set (`matchedIds ?? every node` - the same base
@@ -1568,17 +1543,17 @@ export function modelPositionOf(
 }
 
 export interface DragSaveHandle {
-  /** Cancels a queued save without unbinding the drag listener. */
+  /** Forgets a queued save for one view, without unbinding the drag listener. */
+  readonly forget: (viewId: string) => void
+  /** Cancels every queued save without unbinding the drag listener. */
   readonly cancelPending: () => void
   /**
-   * Sends a queued save now, for a view switch or an unmount (#641), but only
-   * if the canvas is still the one the box was dropped on: the dropped box is
-   * still on the canvas (the elements were not rebuilt), no layout was in flight
-   * at the drop or has been requested since, none is in flight now, and
-   * `viewSettled` says the view on screen is the one whose matches were drawn.
-   * On any other canvas the queued save is dropped, as it always was, rather
-   * than read off elements that are being rebuilt. Does nothing when no save is
-   * queued, so a switch or an unmount with no drag behind it writes nothing.
+   * Sends every queued save now, for a view switch or an unmount (#641). There
+   * is nothing to check first: a drop is recorded the moment it happens, for
+   * the view whose picture it was dropped on, and what is sent is that record
+   * (ADR 0170), not whatever the canvas has become since. Does nothing when no
+   * save is queued, so a switch or an unmount with no drag behind it writes
+   * nothing.
    */
   readonly flush: () => void
   /** Unbinds the drag listener and cancels any queued save. */
@@ -1594,89 +1569,130 @@ const reportSaveFailure = (error: unknown): void => {
   else console.error(error)
 }
 
-// Wires cytoscape's `dragfree` to a debounced whole-layout save. `getActiveViewId`
-// and `onSaveLayout` are read through indirection functions (rather than closed
-// over directly) so the component can keep this registration alive for its
-// whole lifetime while still always saving against the current view and
-// calling the current prop.
+// Wires cytoscape's `dragfree` to a debounced save of the arrangement record.
+// `drop` records the drop and answers which view's record it went into, or ''
+// when it went into none (no picture of a view on screen yet, the unfiltered
+// pseudo-view, a read-only editor); `send` writes that view's record. Both are
+// read through functions so the component keeps this registration alive for its
+// whole life and still acts on the current picture and the current prop.
 //
-// The save reads the canvas when it is SENT, at the end of the delay or from
-// `flush`, never at the drop. `flush` is the only early send, and it checks
-// that the canvas has not changed under the drop first (see `DragSaveHandle`;
-// the dropped box is remembered for that check and let go at the save or a
-// cancel);
-// a canvas that failed the check costs the early send and nothing more, since
-// the delay still saves as it always did. `viewSettled` is the component's
-// answer to "is the view on screen the one whose matches were drawn".
+// A burst of drops is one save per view, sent half a second after the last.
 export function registerDragSave(
   cy: Core,
-  getActiveViewId: () => string,
-  onSaveLayout: (payload: VisualLayoutSavePayload) => void,
-  viewSettled: () => boolean = () => true,
+  drop: (node: NodeSingular) => string,
+  send: (viewId: string) => void,
 ): DragSaveHandle {
   let timer: NodeJS.Timeout | null = null
-  let dropGeneration: unknown
-  // The box that was dropped, kept only while its save is queued.
-  let dropped: NodeSingular | null = null
-  const cancelPending = () => {
-    if (timer !== null) {
-      clearTimeout(timer)
-      timer = null
-    }
-    dropped = null
-  }
-  const send = () => {
+  const queued = new Set<string>()
+  const stop = () => {
+    if (timer !== null) clearTimeout(timer)
     timer = null
-    dropped = null
-    const projectionId = getActiveViewId()
-    // The unfiltered pseudo-view is not a saved projection; the server
-    // rejects a save aimed at it.
-    if (projectionId === '') return
-    // The routes in force beside the positions they were computed for
-    // (ADR 0147); a canvas drawing none writes none, so a `layered` save
-    // produces the bytes it always did.
-    const routes = buildRouteMap(cy.edges())
-    try {
-      onSaveLayout({
-        projectionId,
-        positions: buildPositionMap(cy.nodes(), viewNodeIds(cy)),
-        ...(Object.keys(routes).length === 0 ? {} : { routes }),
-      })
-    } catch (error) {
-      reportSaveFailure(error)
-    }
   }
   const flush = () => {
-    if (timer === null) return
-    const box = dropped
-    cancelPending()
-    if (
-      dropGeneration === cy.scratch(LAYOUT_GENERATION) &&
-      box?.inside() === true &&
-      layoutSettled(cy) &&
-      viewSettled()
-    ) {
-      send()
+    stop()
+    const views = [...queued]
+    queued.clear()
+    for (const view of views) {
+      try {
+        send(view)
+      } catch (error) {
+        reportSaveFailure(error)
+      }
     }
   }
   const handler = (event: cytoscape.EventObject) => {
-    cancelPending()
-    // A drop on a canvas that is not settled can never match at flush: the
-    // layout in flight may land before the person leaves, and would then look
-    // like an unchanged canvas. NaN equals nothing.
-    dropGeneration = layoutSettled(cy) ? cy.scratch(LAYOUT_GENERATION) : NaN
-    dropped = event.target as NodeSingular
-    timer = setTimeout(send, DRAG_SAVE_DEBOUNCE_MS)
+    const view = drop(event.target as NodeSingular)
+    if (view === '') return
+    queued.add(view)
+    stop()
+    timer = setTimeout(flush, DRAG_SAVE_DEBOUNCE_MS)
   }
   cy.on('dragfree', 'node', handler)
   return {
-    cancelPending,
+    forget: (view) => {
+      queued.delete(view)
+    },
+    cancelPending: () => {
+      stop()
+      queued.clear()
+    },
     flush,
     dispose: () => {
       cy.off('dragfree', 'node', handler)
-      cancelPending()
+      stop()
+      queued.clear()
     },
   }
+}
+
+// What the canvas knows about its boxes that the record needs and cannot know:
+// which box is folded and what it stands for, and which is a container.
+export const boxInfoOf = (cy: Core): BoxInfo => ({
+  members: (id) => {
+    const node = cy.getElementById(id)
+    if (node.empty() || !node.hasClass('folded')) return []
+    const inside = node.data('insideIds') as unknown
+    return Array.isArray(inside) ? (inside as string[]) : []
+  },
+  isBox: (id) => cy.getElementById(id).isParent(),
+})
+
+/**
+ * A layout run's ticket (ADR 0170). The pins are the record's for the view the
+ * run was started for, read when the run lands. What the run placed is reported
+ * to that same view, and only when it laid out the view's WHOLE OWN picture:
+ * its own query and Responsibility setting, with no quick filter. A narrowed
+ * picture, another view's picture or a filtered one places nothing in the
+ * record, because the boxes it left out were not placed by it.
+ */
+export function arrangementTicket(
+  cy: Core,
+  arrangements: Arrangements,
+  picture: Picture,
+  quickFilterText: string,
+): LayoutTicket {
+  const whole = picture.own && quickFilterText === ''
+  // The view's own subjects, read as the picture is built, not when it lands.
+  const inView = viewNodeIds(cy)
+  return {
+    pins: () => (picture.viewId === '' ? null : arrangements.pins(picture.viewId)),
+    landed: (placed, ids) => {
+      if (!whole || picture.viewId === '') return
+      arrangements.placed(
+        picture.viewId,
+        positionsOf(placed.nodes().filter((node) => ids.has(node.id()))),
+        inView,
+        buildRouteMap(cy.edges()),
+        boxInfoOf(cy),
+      )
+    },
+  }
+}
+
+/**
+ * A box was dropped: record it, and what its move moved, in the record of the
+ * view whose picture is on screen. Returns that view, or '' when the drop is
+ * recorded nowhere (no view's picture yet, the unfiltered pseudo-view, a
+ * read-only editor, which records no drops).
+ */
+export function recordDrop(
+  cy: Core,
+  arrangements: Arrangements,
+  picture: Picture,
+  keepsDrops: boolean,
+  node: NodeSingular,
+): string {
+  if (picture.viewId === '' || !keepsDrops) return ''
+  // A dropped container moves its parts, and a part's drop moves its
+  // container's derived centre: all of them are where the drop left them.
+  const touched = node.union(node.ancestors()).union(node.descendants())
+  arrangements.dropped(
+    picture.viewId,
+    positionsOf(touched.nodes()),
+    new Set(touched.connectedEdges().map((edge) => edge.id())),
+    boxInfoOf(cy),
+  )
+  return picture.viewId
 }
 
 interface GraphCanvasProps {
@@ -1746,11 +1762,31 @@ interface GraphCanvasProps {
   readonly showKindLabels: boolean
   /** Which dress the canvas wears (ADR 0148). */
   readonly stylePreset: StylePresetId
-  /** Saved layout for the active view, or undefined when it has none yet. */
-  readonly savedPositions: VisualLayoutPositions | undefined
-  /** The routes that layout was drawing when saved (ADR 0147), if it kept any. */
-  readonly savedRoutes?: VisualLayoutRoutes
-  readonly onSaveLayout: (payload: VisualLayoutSavePayload) => void
+  /**
+   * The arrangement record of every view (ADR 0170), one per editor and kept
+   * by the shell so it outlives this canvas. What a layout places and what is
+   * dropped go into it, and a save writes it; this canvas never reads its own
+   * boxes to build one.
+   */
+  readonly arrangements: Arrangements
+  /**
+   * What the host holds in each view's sidecar, for every view (ADR 0085). The
+   * record adopts a copy only where it says something the editor has neither
+   * loaded nor sent.
+   */
+  readonly hostedLayouts: Readonly<Record<string, VisualLayoutPositions>>
+  readonly hostedRoutes: Readonly<Record<string, VisualLayoutRoutes>>
+  readonly hostedFolds: Readonly<Record<string, Folds>>
+  /**
+   * Whose picture the standing filter answered: the view it belongs to and
+   * whether it is that view's own. The record is written for THIS view, not for
+   * `activeViewId`, which moves before the answer to its query lands.
+   */
+  readonly picture: Picture
+  /** False for a read-only editor, which records no drops. */
+  readonly keepsDrops: boolean
+  /** The record of this view is ready to write: the shell sends it. */
+  readonly onSaveLayout: (viewId: string) => void
   /**
    * A kind dropped from the palette (#295): the kind's label and the model
    * position under the pointer. Optional because only a shell with a palette
@@ -1796,8 +1832,12 @@ export function GraphCanvas({
   layout,
   showKindLabels,
   stylePreset,
-  savedPositions,
-  savedRoutes,
+  arrangements,
+  hostedLayouts,
+  hostedRoutes,
+  hostedFolds,
+  picture,
+  keepsDrops,
   onSaveLayout,
   onKindDrop,
   onCanvasReady,
@@ -1814,24 +1854,48 @@ export function GraphCanvas({
 }: GraphCanvasProps): React.ReactElement {
   const containerRef = useRef<HTMLDivElement>(null)
   const cyRef = useRef<Core | null>(null)
-  // Views whose saved layout the reviewer discarded this session. Per view id,
-  // not one flag: discarding view A's pin says nothing about view B's, and
-  // returning to A later must not resurrect what was discarded. A drag-save
-  // re-arms its view (see `registerDragSave` below): the reviewer's own fresh
-  // sidecar supersedes the discard that cleared the old one.
-  const [discardedViews, setDiscardedViews] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  )
-  const effectiveSaved = effectiveSavedPositions(
-    savedPositions,
-    activeViewId,
-    discardedViews,
-  )
-  const effectiveRoutes = effectiveSavedRoutes(
-    savedRoutes,
-    activeViewId,
-    discardedViews,
-  )
+  // The record changes without a prop changing (a drop, a save, a layout
+  // landing), and the "Saved layout in force" note is derived from it: this
+  // asks for a render when it does.
+  const [, redraw] = useState(0)
+  const hostedRef = useRef<{ layouts: unknown; routes: unknown; folds: unknown } | null>(null)
+  // The host's copies go into the record where they say something new. Done
+  // while rendering, so the note is right on the first paint, and idempotent:
+  // the record compares by content, so a frame that adds nothing changes nothing.
+  if (
+    hostedRef.current === null ||
+    hostedRef.current.layouts !== hostedLayouts ||
+    hostedRef.current.routes !== hostedRoutes ||
+    hostedRef.current.folds !== hostedFolds
+  ) {
+    hostedRef.current = { layouts: hostedLayouts, routes: hostedRoutes, folds: hostedFolds }
+    let boxes: ReadonlySet<string> | null = null
+    const isBox = (id: string): boolean => {
+      // Containers by what the graph says, whether or not they are open now.
+      boxes ??= new Set(
+        graphToElements(graph, nesting, openQuestionCounts, {
+          nextQuestionSubjectId,
+          folded: new Set(),
+          memberships,
+          showResponsibility,
+        }).flatMap((element) =>
+          typeof element.data.parent === 'string' ? [element.data.parent] : [],
+        ),
+      )
+      return boxes.has(id)
+    }
+    for (const view of Object.keys(hostedLayouts)) {
+      arrangements.hosted(
+        view,
+        {
+          positions: hostedLayouts[view],
+          routes: hostedRoutes[view],
+          folds: hostedFolds[view],
+        },
+        isBox,
+      )
+    }
+  }
   const onSelectRef = useRef(onSelect)
   const onCanvasReadyRef = useRef(onCanvasReady)
   onCanvasReadyRef.current = onCanvasReady
@@ -1844,19 +1908,24 @@ export function GraphCanvas({
   const directionRef = useRef(direction)
   const layoutRef = useRef(layout)
   const pendingViewFitRef = useRef(false)
-  // The view whose matches were last drawn, '' while there are none (#641).
-  // Compared with the active view, never a flag that something has to clear: a
-  // view that asks for no new matches (back to one already applied) just stays
-  // different, which costs the early send on a switch and nothing else.
-  const drawnViewIdRef = useRef(matchedIds === null ? '' : activeViewId)
   const matchedIdsRef = useRef(matchedIds)
   // Seeded with the prop so the mount render never reads as "the quick filter
   // just changed" - the mount effect's own layout frames the first paint.
   const quickFilterTextRef = useRef(quickFilterText)
-  // Keep latest onSaveLayout and savedPositions for the drag-save handler
+  // Keep the latest save callback and the facts a drop is recorded against
+  // for the drag-save handler, which lives as long as the canvas does.
   const onSaveLayoutRef = useRef(onSaveLayout)
-  const savedPositionsRef = useRef(effectiveSaved)
-  const savedRoutesRef = useRef(effectiveRoutes)
+  // The picture last APPLIED to the canvas, with the matches it came with: the
+  // view whose boxes are on screen, which is not `activeViewId` while the
+  // answer to a newly opened view's query is on its way (ADR 0170, rule 3).
+  const pictureRef = useRef(picture)
+  const keepsDropsRef = useRef(keepsDrops)
+  keepsDropsRef.current = keepsDrops
+  // A layout's ticket, taken when the layout STARTS: it names the picture then
+  // on screen, so the run reports to that view even if it lands after a switch.
+  const quickFilterTextForTicket = () => quickFilterTextRef.current
+  const ticketFor = (cy: Core): LayoutTicket =>
+    arrangementTicket(cy, arrangements, pictureRef.current, quickFilterTextForTicket())
   const dragSaveHandleRef = useRef<DragSaveHandle | null>(null)
   // The viewport a layout (or a resize refit) last left behind. Anything else
   // on screen is the reviewer's own pan/zoom, which a resize must not discard.
@@ -1879,24 +1948,14 @@ export function GraphCanvas({
     onSaveLayoutRef.current = onSaveLayout
   }, [onSaveLayout])
 
-  // Keep savedPositionsRef up-to-date for the layoutstop handler. The ref
-  // holds the *effective* sidecar - a discarded view's pin is already gone
-  // here, so the layoutstop handler never has to know discards exist.
-  useEffect(() => {
-    savedPositionsRef.current = effectiveSaved
-  }, [effectiveSaved])
-  useEffect(() => {
-    savedRoutesRef.current = effectiveRoutes
-  }, [effectiveRoutes])
-
   // Send a pending drag-save when the active view changes, instead of
-  // dropping the reviewer's last drag (#641). The send reads the canvas again,
-  // so this effect has to run while the canvas still draws the view that was
-  // dragged: it is declared before every effect that moves the canvas to the
-  // new view (the one below that moves `activeViewIdRef`, the elements rebuild,
-  // the filter apply and the fold rebuild), and those are all plain `useEffect`s,
-  // which commit in source order. A `useLayoutEffect` anywhere in that set would
-  // run before this one whatever its position.
+  // dropping the reviewer's last drag (#641). What is sent is the record of the
+  // view that was dragged (ADR 0170), so nothing here depends on what the canvas
+  // draws by now; it is still declared before the effects that move the canvas
+  // to the new view so the shell's fold overrides, which ride with the save,
+  // are still the dragged view's: those are all plain `useEffect`s, which commit
+  // in source order. A `useLayoutEffect` anywhere in that set would run before
+  // this one whatever its position.
   // `test/graph-canvas-effect-deps.test.ts` pins both. It goes through the
   // latest `onSaveLayout`, which the effect above has just refreshed.
   useEffect(() => {
@@ -2034,36 +2093,31 @@ export function GraphCanvas({
       onContextMenuRef.current({ type: 'canvas', id: null }, pointerOf(evt))
     })
 
-    // Drag-end → debounced layout save with full position snapshot
+    // Drag-end: the drop goes into the record of the view whose picture is on
+    // screen, and the record is saved half a second after the last drop.
     dragSaveHandleRef.current = registerDragSave(
       cy,
-      () => activeViewIdRef.current,
-      (payload) => {
-        // A drag-save writes a fresh sidecar for this view, superseding
-        // whatever the reviewer discarded - the new pin is their own work,
-        // so it re-arms (#273). Untouched views keep their discards.
-        setDiscardedViews((prev) => {
-          if (!prev.has(payload.projectionId)) return prev
-          const next = new Set(prev)
-          next.delete(payload.projectionId)
-          return next
-        })
-        onSaveLayoutRef.current(payload)
+      (node) => {
+        const view = recordDrop(
+          cy,
+          arrangements,
+          pictureRef.current,
+          keepsDropsRef.current,
+          node,
+        )
+        if (view !== '') redraw((n) => n + 1)
+        return view
       },
-      () => drawnViewIdRef.current === activeViewIdRef.current,
+      (view) => {
+        onSaveLayoutRef.current(view)
+        redraw((n) => n + 1)
+      },
     )
 
     // A dragged node's edges go back to the stylesheet's straight lines: the
     // routes they carried were computed for where the node was (ADR 0147).
     const disposeRoutes = registerRouteInvalidation(cy)
 
-    // After each layout run places its nodes, pin nodes to their saved
-    // positions. The run fits after this, around the pinned positions too, and
-    // says so with `LAYOUT_FRAMED`: that framing, not the one standing at
-    // `layoutstop`, is the layout's (#619).
-    cy.on('layoutstop', () => {
-      applySavedPositions(cy, savedPositionsRef.current)
-    })
     const framing = trackFraming(cy)
     framingRef.current = framing
 
@@ -2160,7 +2214,7 @@ export function GraphCanvas({
       direction,
       layout,
       showKindLabels,
-      { positions: savedPositionsRef.current, routes: savedRoutesRef.current },
+      ticketFor(cyRef.current),
     )
     // EVERY input passed to `graphToElements` above, because an input this
     // effect reads and does not depend on cannot rebuild anything: the
@@ -2234,7 +2288,7 @@ export function GraphCanvas({
       layout,
       showKindLabels,
       anchorId,
-      { positions: savedPositionsRef.current, routes: savedRoutesRef.current },
+      ticketFor(cy),
       anchorScreen,
     )
   }, [folded])
@@ -2326,16 +2380,21 @@ export function GraphCanvas({
     // `filter-result` frame.
     const matchedChanged = matchedIds !== matchedIdsRef.current
     matchedIdsRef.current = matchedIds
-    // These matches are the active view's (#641).
-    if (matchedChanged) drawnViewIdRef.current = activeViewId
+    // These matches are the picture's (ADR 0170): the boxes the canvas draws
+    // from here on belong to the view that picture belongs to, which is not
+    // `activeViewId` while a newly opened view's answer is still on its way.
+    if (matchedChanged) pictureRef.current = picture
     const quickFilterChanged = quickFilterText !== quickFilterTextRef.current
     quickFilterTextRef.current = quickFilterText
     if (pendingViewFitRef.current || matchedChanged) {
       pendingViewFitRef.current = false
-      void relayoutVisible(cyRef.current, direction, layout, showKindLabels, {
-        positions: savedPositionsRef.current,
-        routes: savedRoutesRef.current,
-      })
+      void relayoutVisible(
+        cyRef.current,
+        direction,
+        layout,
+        showKindLabels,
+        ticketFor(cyRef.current),
+      )
     } else if (quickFilterChanged) {
       // A quick-filter keystroke never relayouts - the survivors keep their
       // positions (a reviewer's drags included) and the viewport re-frames
@@ -2350,21 +2409,24 @@ export function GraphCanvas({
     }
   }, [matchedIds, quickFilterText, graph, direction, layout])
 
-  // Session-local discard of the active view's saved layout: record the
-  // discard, drop the pin the layoutstop handler would re-apply, and run a
-  // fresh layout over what is drawn. The ref is cleared synchronously rather
-  // than left to the sync effect above, because `relayoutVisible`'s
-  // `layoutstop` can land before React commits the state change - and a
-  // discard whose own relayout re-pins the sidecar has discarded nothing.
-  // A queued drag-save is cancelled too: it would snapshot the very
-  // positions the reviewer just asked to be rid of.
+  // Discard the saved layout of the view on screen (#273): its record is
+  // emptied, the queued save is forgotten (it would write the very positions
+  // the reviewer just asked to be rid of), and a fresh layout runs over what is
+  // drawn. The next drop starts a new record. Emptied before the layout starts,
+  // so the layout it runs has nothing to pin.
   const discardSavedLayout = (): void => {
-    setDiscardedViews((prev) => new Set(prev).add(activeViewId))
-    savedPositionsRef.current = undefined
-    savedRoutesRef.current = undefined
-    dragSaveHandleRef.current?.cancelPending()
+    const view = pictureRef.current.viewId
+    arrangements.discard(view)
+    dragSaveHandleRef.current?.forget(view)
+    redraw((n) => n + 1)
     if (cyRef.current !== null) {
-      void relayoutVisible(cyRef.current, direction, layout, showKindLabels)
+      void relayoutVisible(
+        cyRef.current,
+        direction,
+        layout,
+        showKindLabels,
+        ticketFor(cyRef.current),
+      )
     }
   }
 
@@ -2398,7 +2460,9 @@ export function GraphCanvas({
   // this one is state, not an event, and lives bottom-left for as long as
   // the pin does.
   const savedLayoutShown = savedLayoutInForce(
-    effectiveSaved,
+    // From the prop, not the ref: the ref follows the prop in an effect, after
+    // the render that brought the new answer has already been drawn.
+    arrangements.pins(picture.viewId)?.positions,
     graph.nodes.map((node) => node.id),
     matchedIds,
   )
