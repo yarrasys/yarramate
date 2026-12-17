@@ -280,6 +280,19 @@ describe('a fold pans the viewport and never slides a box (#647)', () => {
     expect(effect).toContain('anchorScreen,\n    )')
   })
 
+  it('gives a fold of several boxes no anchor, and passes the one anchor it has to both reads', () => {
+    const effect = SOURCE.slice(
+      SOURCE.indexOf('const previousFoldedRef = useRef'),
+      SOURCE.indexOf('// Mark every subject a diagnostic named.'),
+    )
+    // Exactly one box changed: that box. Fold every instance, Unfold everything
+    // or a selection of several: none, so the layout frames the whole picture.
+    expect(effect).toContain('const anchorId = changed.length === 1 ? changed[0]! : null')
+    // The same id is read for its screen place and handed to the fold.
+    expect(effect).toContain('anchorId === null ? null : cy.getElementById(anchorId)')
+    expect(effect).toMatch(/showKindLabels,\s*anchorId,/)
+  })
+
   it('leaves a run a newer layout superseded alone', () => {
     expect(fold).toContain('cy.scratch(LAYOUT_GENERATION) !== generation')
     expect(fold.indexOf('cy.scratch(LAYOUT_GENERATION) !== generation')).toBeLessThan(

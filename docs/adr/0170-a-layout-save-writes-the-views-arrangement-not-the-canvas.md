@@ -1,7 +1,6 @@
 # A layout save writes the view's arrangement, not the canvas
 
-Status: accepted. The build is in progress (see "Slices"). Amends ADR 0085,
-ADR 0113 and ADR 0143.
+Status: accepted. Amends ADR 0085, ADR 0113 and ADR 0143.
 
 > Amends [ADR 0085](0085-a-dragged-position-is-presentation-the-repository-keeps.md)
 > (what a save contains), [ADR 0113](0113-a-saved-layout-is-visible-and-view-scoped.md)
@@ -36,9 +35,9 @@ arrangement:
 | 13 | A refused save, then another drag | the first drag is missing |
 | 14 | A save with no routes (#650) | old routes come back on the next model |
 
-Each was fixed, one at a time, by a guard that asked whether the canvas was fit
-to be read (a settled mark, a mark per box, a queue of saves waiting for an
-answer). Repeated rounds of review found another state in which the guard stuck or
+The attempts before this one (#644, #649) added guards that asked whether the
+canvas was fit to be read: a settled mark, a mark per box, a queue of saves
+waiting for an answer. Repeated rounds of review found another state in which the guard stuck or
 let a bad save through. The fault is not in any one guard. It is that a save
 reads the canvas at all.
 
@@ -93,15 +92,17 @@ The owner approved the design and these four answers on 2026-12-18.
 
 1. **#645 lands inside the record slice.** A save that leaves every other box as
    it was needs a copy that includes the drags already made, and that copy is
-   #645 (a saved drag is undone by leaving the view and returning). Landing it
-   first would mean writing code the record then throws away on every view
-   switch. The cost is that the record slice is the larger change, and PR #649 is
+   #645 (a saved drag is undone by leaving the view and returning). Building the
+   record without it would mean writing code that throws the record away on every
+   view switch, and then removing that code. The cost is that the record slice is the larger change, and PR #649 is
    closed: its test sequences and its description of what the person sees are
    kept, its guards are not.
 2. **After the first drag the whole view is pinned.** The first drag makes the
    whole view's arrangement the person's, not only the dragged box. The cost is
    that opening a folded box can then cover a neighbour: one overlap in the test
-   fixture, none on `6b15e7eb` until a reload, and one there too after it. The
+   fixture, none on `6b15e7eb` until a reload, and one there too after it. A drop
+   in a narrowed query, in a view never arranged, can likewise overlap a
+   neighbour when the full view returns (3 of 4 variants in the prototype). The
    other way, pinning only the dropped boxes until a reload, makes the view
    change when it is reloaded, which is worse. Also visible: after the first
    drag, Layout and Direction stop moving that view until Discard, as `6b15e7eb`
@@ -115,8 +116,7 @@ The owner approved the design and these four answers on 2026-12-18.
    replaced cannot be recovered by anyone.
 4. **Dragging a folded box carries its parts.** On `6b15e7eb` the parts of a
    dragged folded box were saved on one point (row 5). They now move with the
-   box and keep their offsets from it. No cost beyond that was named when this
-   was approved.
+   box and keep their offsets from it.
 
 ## What does not change
 
@@ -143,6 +143,9 @@ next starts.
 | 3 | Reading folds back (the rest of #646). | Row 6; views that fold by default |
 | 4 | `saveLayout()` (#642): the record saved on request. | That issue's cases |
 
+Slice 1 puts rows 4 and 5 in one coordinate frame. It does not finish them: the
+parts of a folded box are still saved on one point, (0,0), until slice 2.
+
 **Why the fold moves the viewport (slice 1).** ADR 0143 says a folded box stays
 under the reader's eye, and it kept that promise by moving every box by one
 offset after the layout. That breaks the record twice: positions saved before
@@ -162,6 +165,26 @@ viewport move are written. Slices 2 to 4 are not built. The prototype of the
 record is a reference for them, not a patch to merge: it changes about 140 lines
 of the canvas and breaks 23 of 1,209 related tests, most of which pin the old
 save rule by name.
+
+## Rules for slice 2
+
+These are rules the build must follow that the design left unstated. They are the
+reviewer's recommendations, not separate decisions of the owner.
+
+1. The filter answer repeats the query but not the Responsibility setting. The
+   editor must remember which setting it asked with, or it will take a
+   Responsibility picture for the view's own.
+2. If two views have the same query, the answer belongs to the open one.
+3. A layout's result belongs to the view it was started for, even when it lands
+   after a switch.
+4. A layout never moves a pinned box, even if the layout started before the drop.
+5. "Two boxes on one point" means two boxes that contain nothing. A container and
+   its only part share a centre legitimately.
+6. A folded box with one hidden part leaves one entry at (0,0), and the damage
+   rule cannot see it. `6b15e7eb` has the same gap at a different point. It
+   affects old files only, because slice 2 stops writing such entries.
+7. Compare `model` frames by content: positions, routes and folds.
+8. A read-only editor records no drops.
 
 ## Rejected
 

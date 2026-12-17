@@ -2,7 +2,8 @@
 
 Status: accepted
 
-> Amended by [ADR 0170](0170-a-layout-save-writes-the-views-arrangement-not-the-canvas.md):
+> Amended by [ADR 0170](0170-a-layout-save-writes-the-views-arrangement-not-the-canvas.md),
+> from its slice 2 on:
 > a drag-save no longer snapshots the whole canvas, hidden nodes included, so
 > the stale entry it copied forward is no longer written back by a save. Discard
 > empties the view's arrangement record, and the next drop starts a new one. The

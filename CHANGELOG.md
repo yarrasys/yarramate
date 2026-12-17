@@ -19,9 +19,11 @@ layout in force and after you have zoomed or panned. The zoom is still the
 layout's fit, so a view folded down to one box is zoomed in on it as before. A
 fold with no single box to keep ("Fold every instance") is not panned, and a
 fold whose layout a newer one replaced while it waited moves nothing. No save
-rule changes: a drag after a fold writes the same sidecar as before, now in the
-layout's own coordinates. The parts of a folded box are still saved on one point,
-as before; that is the next change (ADR 0170).
+rule changes. What a save contains has not changed, but positions saved after a
+fold are now in the layout's own coordinates. The parts of a folded box are still
+saved on one point, as before; that is the next change (ADR 0170). Keeping the
+folded box in place can leave other boxes off the canvas when a fold reorders the
+layout, most in a view that folds by default; Fit brings the drawing back.
 
 ### A layout save without routes or folds no longer brings the old ones back on the next refresh (#650)
 
