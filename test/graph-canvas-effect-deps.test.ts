@@ -353,4 +353,39 @@ describe('a filter answer is settled against the ask that carried its Responsibi
   it('hands the canvas the picture the answer drew, and nothing before there is one', () => {
     expect(APP).toContain('picture={state.activeFilter?.picture ?? NO_PICTURE}')
   })
+  // Slice 3 (#646): saved folds are read back. The suite has no DOM to mount
+  // the shell in, so the wiring is pinned from the source and was proven in a
+  // browser: the record's folds go into the view application, the folds of a
+  // host copy that was news are reported after the render, and the person's
+  // unsaved-fold flag is settled by a save, Discard and leaving every view.
+  it('applies the record\'s folds when a view is applied, not the raw model frame', () => {
+    expect(APP).toMatch(/presentationActionsFor\(\s*view\.presentation,\s*arrangements\.foldsOf\(view\.id\),\s*\)/)
+    expect(APP).not.toContain('presentationActionsFor(view.presentation)')
+  })
+
+  it('reports the folds of a host copy the record took after the render, never from inside it', () => {
+    expect(SOURCE).toContain('if (took && !tookCopyRef.current.includes(view)) tookCopyRef.current.push(view)')
+    const drain = SOURCE.slice(SOURCE.indexOf('const views = tookCopyRef.current.splice(0)'))
+    expect(drain.slice(0, 400)).toContain('if (arrangements.pins(view) === null) continue')
+    expect(drain.slice(0, 400)).toContain('onHostFoldsRef.current?.(view, arrangements.foldsOf(view) ?? NO_HELD_FOLDS)')
+    // The call sits in an effect, not in the render that took the copy.
+    expect(SOURCE.slice(SOURCE.indexOf('onHostFoldsRef.current = onHostFolds'), SOURCE.indexOf('const views = tookCopyRef')))
+      .toContain('useEffect(() => {')
+  })
+
+  it('applies a host copy\'s folds only through the shell\'s rule', () => {
+    expect(APP).toContain('const action = foldActionFromHost(')
+    expect(APP).toContain('if (action !== null) dispatchWorkspace(action)')
+  })
+
+  it('settles the person\'s unsaved folds on a save of the view on screen, on Discard and on leaving every view', () => {
+    const save = APP.slice(APP.indexOf('saveLayout(payload);'), APP.indexOf('saveLayout(payload);') + 300)
+    expect(save).toContain('if (viewId === state.activeView)')
+    expect(save).toContain('dispatchWorkspace({ type: "fold.settled" })')
+    expect(APP).toContain('onDiscardLayout={() => dispatchWorkspace({ type: "fold.settled" })}')
+    const leave = APP.slice(APP.indexOf('if (state.activeView === "") {'), APP.indexOf('if (state.activeView === "") {') + 400)
+    expect(leave).toContain('dispatchWorkspace({ type: "fold.settled" })')
+    // The canvas tells the shell when Discard is pressed.
+    expect(SOURCE).toContain('onDiscardLayout?.()')
+  })
 })

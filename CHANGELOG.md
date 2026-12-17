@@ -44,6 +44,35 @@ places the others around it and pins the view); see
 early send at a view switch or unmount: a drop is always in the record, so there
 is nothing to check.
 
+### A view reopens with the folds it was saved with (#646, ADR 0170)
+
+**fix:** a save has always written which boxes were folded or opened by hand, and
+nothing read it back, so a folded box opened unfolded and a box opened by hand in
+a view that folds by default shut again. Measured on main in a view of 15 boxes,
+reopened from the saved file: fold a box, drag another, reopen, and the box is
+open; open one box by hand in a `fold: instances` view, drag, reopen, and it is
+shut again. Now the view opens with the folds it was saved with, laid over the
+view's own default, and a box whose parts you had placed unfolds with its parts
+where they were.
+
+What you see:
+
+- A fold alone still saves nothing; only a drag does. Fold a box, do not drag,
+  leave the view and come back: the fold is gone, as before. Fold, drag, leave,
+  come back, or reopen the file: it is folded. A fold change that is not saved
+  is filed as #658.
+- A copy of the view's file that another writer changed, with new folds, is
+  taken while the view is open, unless you have folded or unfolded something
+  since the folds were last applied or saved: then your change stands and goes
+  out with your next save, as a box you dropped does. The other writer's box
+  positions are taken either way.
+- Discard does not change the folds on screen; it forgets the saved arrangement,
+  so a view you return to after Discard opens with its own default folds.
+- A file that names folds but no boxes to place (`positions: {}`) has nothing
+  to arrange, so its folds are not read.
+
+The frames, the file's shape and an ordinary save's bytes are unchanged.
+
 ### A fold keeps its box under your eye by moving the view, not the boxes (#647, ADR 0170)
 
 **fix:** folding or unfolding a box laid the view out again and then slid every

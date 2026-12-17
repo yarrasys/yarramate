@@ -678,3 +678,81 @@ describe('what a save remembers and what the host may take back', () => {
     expect(arrangements.pins('v')!.routes).toEqual({ ab: route })
   })
 })
+
+// Slice 3 (#646): the record is where saved folds are read from.
+describe('the folds the record holds', () => {
+  const A = { positions: laid, routes: undefined, folds: { folded: ['fb'], unfolded: ['u'] } }
+
+  it('a copy that is news says so, and its folds are the record\'s', () => {
+    const arrangements = createArrangements()
+    expect(arrangements.hosted('v', A, () => false)).toBe(true)
+    expect(arrangements.foldsOf('v')).toEqual({ folded: ['fb'], unfolded: ['u'] })
+  })
+
+  it('a copy that is not news says so: the same copy, an echo of a save, an old echo', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted('v', A, () => false)
+    expect(arrangements.hosted('v', { ...A }, () => false)).toBe(false)
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const sent = arrangements.save('v', ORDER, { folded: ['x'], unfolded: [] })!
+    const echo = { positions: sent.positions, routes: undefined, folds: { folded: ['x'], unfolded: [] } }
+    expect(arrangements.hosted('v', echo, () => false)).toBe(false)
+    expect(arrangements.hosted('v', echo, () => false)).toBe(false)
+  })
+
+  it('a copy that changes only the folds is news, and the folds follow', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted('v', A, () => false)
+    expect(
+      arrangements.hosted('v', { ...A, folds: { folded: [], unfolded: ['u', 'w'] } }, () => false),
+    ).toBe(true)
+    expect(arrangements.foldsOf('v')).toEqual({ folded: [], unfolded: ['u', 'w'] })
+  })
+
+  it('what a save sent is what the record holds, so a return to the view reads the folds that went out', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted('v', A, () => false)
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    arrangements.save('v', ORDER, { folded: ['fb', 'g'], unfolded: [] })
+    expect(arrangements.foldsOf('v')).toEqual({ folded: ['fb', 'g'], unfolded: [] })
+  })
+
+  it('a view with no record holds no folds, and Discard takes them away; the old copy does not bring them back', () => {
+    const arrangements = createArrangements()
+    expect(arrangements.foldsOf('v')).toBeNull()
+    arrangements.hosted('v', A, () => false)
+    arrangements.discard('v')
+    expect(arrangements.foldsOf('v')).toBeNull()
+    expect(arrangements.hosted('v', { ...A }, () => false)).toBe(false)
+    expect(arrangements.foldsOf('v')).toBeNull()
+    // New content from the host is taken, folds with it.
+    expect(
+      arrangements.hosted('v', { ...A, folds: { folded: ['other'], unfolded: [] } }, () => false),
+    ).toBe(true)
+    expect(arrangements.foldsOf('v')).toEqual({ folded: ['other'], unfolded: [] })
+  })
+
+  it('a copy without folds holds none: the view goes back to its default', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted('v', A, () => false)
+    arrangements.hosted('v', { positions: { ...laid, c: at(1, 1) }, routes: undefined, folds: undefined }, () => false)
+    expect(arrangements.foldsOf('v')).toBeNull()
+    expect(arrangements.pins('v')).not.toBeNull()
+  })
+
+  it('a sidecar that names folds but pins nothing leaves no record, so its folds are not held (a hand-written file)', () => {
+    const arrangements = createArrangements()
+    // `positions: {}` is a valid file; every entry taken for damage is the same.
+    expect(arrangements.hosted('v', { positions: {}, routes: undefined, folds: { folded: ['fb'], unfolded: [] } }, () => false)).toBe(true)
+    expect(arrangements.pins('v')).toBeNull()
+    expect(arrangements.foldsOf('v')).toBeNull()
+    const piled = { a: at(5, 5), b: at(5, 5) }
+    arrangements.hosted('w', { positions: piled, routes: undefined, folds: { folded: ['fb'], unfolded: [] } }, () => false)
+    expect(arrangements.foldsOf('w')).toBeNull()
+  })
+
+  it('no sidecar at all is not news', () => {
+    const arrangements = createArrangements()
+    expect(arrangements.hosted('v', { positions: undefined, routes: undefined, folds: undefined }, () => false)).toBe(false)
+  })
+})

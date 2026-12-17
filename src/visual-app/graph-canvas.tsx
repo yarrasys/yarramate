@@ -1736,6 +1736,8 @@ export function recordDrop(
   return picture.viewId
 }
 
+const NO_HELD_FOLDS: Folds = { folded: [], unfolded: [] }
+
 interface GraphCanvasProps {
   readonly graph: CanvasGraph
   readonly selectedId: string | null
@@ -1829,6 +1831,16 @@ interface GraphCanvasProps {
   /** The record of this view is ready to write: the shell sends it. */
   readonly onSaveLayout: (viewId: string) => void
   /**
+   * The record took a copy of a view's sidecar that was news, and these are the
+   * folds it now holds for that view (ADR 0170, slice 3). The shell decides
+   * whether they apply: only to the view on screen, and not over folds the
+   * person changed and has not saved. Optional: a shell that folds nothing
+   * has nothing to do with it.
+   */
+  readonly onHostFolds?: (viewId: string, folds: Folds) => void
+  /** Discard was pressed: the record of the view on screen is gone. */
+  readonly onDiscardLayout?: () => void
+  /**
    * A kind dropped from the palette (#295): the kind's label and the model
    * position under the pointer. Optional because only a shell with a palette
    * has anything to drop; a host without one never sees a drop at all - the
@@ -1880,6 +1892,8 @@ export function GraphCanvas({
   picture,
   keepsDrops,
   onSaveLayout,
+  onHostFolds,
+  onDiscardLayout,
   onKindDrop,
   onCanvasReady,
   showLifecycle,
@@ -1900,6 +1914,8 @@ export function GraphCanvas({
   // asks for a render when it does.
   const [, redraw] = useState(0)
   const hostedRef = useRef<{ layouts: unknown; routes: unknown; folds: unknown } | null>(null)
+  // The views whose host copy the record took in a render, not yet reported.
+  const tookCopyRef = useRef<string[]>([])
   // The host's copies go into the record where they say something new. Done
   // while rendering, so the note is right on the first paint, and idempotent:
   // the record compares by content, so a frame that adds nothing changes nothing.
@@ -1920,7 +1936,7 @@ export function GraphCanvas({
       return boxes.has(id)
     }
     for (const view of Object.keys(hostedLayouts)) {
-      arrangements.hosted(
+      const took = arrangements.hosted(
         view,
         {
           positions: hostedLayouts[view],
@@ -1929,6 +1945,9 @@ export function GraphCanvas({
         },
         isBox,
       )
+      // The folds of a copy that was news go to the shell once this render has
+      // committed (see the effect below), never from inside the render.
+      if (took && !tookCopyRef.current.includes(view)) tookCopyRef.current.push(view)
     }
   }
   const onSelectRef = useRef(onSelect)
@@ -1982,6 +2001,20 @@ export function GraphCanvas({
   useEffect(() => {
     onSaveLayoutRef.current = onSaveLayout
   }, [onSaveLayout])
+
+  // A host copy the record took is reported with the folds the record holds for
+  // that view. A record left empty (a sidecar with nothing to pin) reports
+  // nothing: its folds are not held, so there is nothing to apply. A copy with
+  // no folds says the view has none beyond its default.
+  const onHostFoldsRef = useRef(onHostFolds)
+  onHostFoldsRef.current = onHostFolds
+  useEffect(() => {
+    const views = tookCopyRef.current.splice(0)
+    for (const view of views) {
+      if (arrangements.pins(view) === null) continue
+      onHostFoldsRef.current?.(view, arrangements.foldsOf(view) ?? NO_HELD_FOLDS)
+    }
+  })
 
   // Send a pending drag-save when the active view changes, instead of
   // dropping the reviewer's last drag (#641). What is sent is the record of the
@@ -2453,6 +2486,9 @@ export function GraphCanvas({
     const view = pictureRef.current.viewId
     arrangements.discard(view)
     dragSaveHandleRef.current?.forget(view)
+    // The folds on screen stay as they are (Discard is not widened); what the
+    // person changed in them is no longer waiting to be saved.
+    onDiscardLayout?.()
     redraw((n) => n + 1)
     if (cyRef.current !== null) {
       void relayoutVisible(

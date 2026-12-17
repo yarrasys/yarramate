@@ -163,7 +163,7 @@ nothing either.
 **Build state when this was written.** The hosts' half of slice 1 (#650) and the
 viewport move are written, and so is slice 2: the record
 (`src/visual-app/arrangements.ts`), the filter answer's picture, the layout
-ticket, and the drop that goes into the record. Slices 3 and 4 are not built.
+ticket, and the drop that goes into the record.
 The prototype was a reference for slice 2, not a patch, and slice 2 changed its
 shape in three places. A model frame is compared with the record by content,
 folds included, not by JSON text. The first drop pins the whole view at once, not
@@ -179,6 +179,15 @@ differ only in the Responsibility setting cannot be told apart so neither is the
 view's own, and every waiting ask is forgotten when the connection goes. A model
 frame that differs from what the editor sent wins for every box except those
 dropped since the last save.
+
+Slice 3 is built too (#646): the record's folds are applied over the view's
+default when a view is applied and when a host copy that is news is taken for the
+view on screen, never straight from the model frame, so Discard empties them with
+the positions. The person's unsaved fold change (a toggle, Fold all, Unfold
+everything) stands over a host copy until a fold.set, a save, Discard or leaving
+the view clears it; the host's positions are taken either way and drawn under the
+person's folds. Ids no longer in the model stay in the lists. A fold alone still
+saves nothing (#658). Slice 4 is not built.
 
 ## Rules for slice 2
 
