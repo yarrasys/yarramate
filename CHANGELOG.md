@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.44.0
+## Unreleased
 
 ### A layout save without routes or folds no longer brings the old ones back on the next refresh (#650)
 
@@ -17,6 +17,8 @@ server needs nothing. One that answers `layout.save` itself should do the same:
 after a save that carries no routes, or neither fold list, drop what it held for
 that view. Found in a browser on `6b15e7eb`: after
 a refresh, two lines whose boxes had moved got their old routes back.
+
+## 1.44.0
 
 ### A layout save waiting out its delay is sent on a view switch and on unmount (#641)
 
