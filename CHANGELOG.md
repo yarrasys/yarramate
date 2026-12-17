@@ -12,9 +12,10 @@ the next drag wrote them into the file. The same held for the fold state of a
 save that stated neither list, though the editor always sends them. After a save,
 what a host holds for that view (positions, routes, folds) is now exactly what it
 wrote; other views are untouched. The answer to a save, the file written and the
-wire protocol are unchanged. A host written against the frames needs nothing; one
-that keeps its own copy of the model should drop the view's routes and folds the
-same way when a save does not carry them. Found in a browser on `6b15e7eb`: after
+wire protocol are unchanged. A host that uses `createLocalHost` or the session
+server needs nothing. One that answers `layout.save` itself should do the same:
+after a save that carries no routes, or neither fold list, drop what it held for
+that view. Found in a browser on `6b15e7eb`: after
 a refresh, two lines whose boxes had moved got their old routes back.
 
 ### A layout save waiting out its delay is sent on a view switch and on unmount (#641)
