@@ -26,6 +26,7 @@ import {
   isLayoutSidecarPath,
   layoutSidecarPath,
   readLayoutSidecars,
+  withSavedSidecar,
 } from '../adapters/visual/layout-sidecar.js'
 import {
   adoptLandedViews,
@@ -661,24 +662,8 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
             })
             return
           }
-          model = {
-            ...model,
-            layouts: { ...model.layouts, [projectionId]: positions },
-            ...(savedRoutes === undefined
-              ? {}
-              : { routes: { ...model.routes, [projectionId]: savedRoutes } }),
-            ...(folded === undefined && unfolded === undefined
-              ? {}
-              : {
-                  folds: {
-                    ...model.folds,
-                    [projectionId]: {
-                      folded: folded ?? [],
-                      unfolded: unfolded ?? [],
-                    },
-                  },
-                }),
-          }
+          // What the host holds for the view is what it just wrote (#650).
+          model = withSavedSidecar(model, input.payload)
           deliver?.frame({
             kind: 'layout-save-result',
             result: { ok: true, path },

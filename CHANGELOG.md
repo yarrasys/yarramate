@@ -23,6 +23,24 @@ rule changes: a drag after a fold writes the same sidecar as before, now in the
 layout's own coordinates. The parts of a folded box are still saved on one point,
 as before; that is the next change (ADR 0170).
 
+### A layout save without routes or folds no longer brings the old ones back on the next refresh (#650)
+
+**fix:** both hosts (the local host and the session server) wrote a view's
+sidecar without routes when the save carried none, but kept the view's old routes
+in memory. The next `model` frame (a refresh, or any commit) handed those old
+routes back to the editor, which drew lines for boxes that had since moved, and
+the next drag wrote them into the file. The same held for the fold state of a
+save that stated neither list, though the editor always sends them. After a save,
+what a host holds for that view (positions, routes, folds) is now exactly what it
+wrote; other views are untouched. The answer to a save, the file written and the
+wire protocol are unchanged. A host that uses `createLocalHost` or the session
+server needs nothing. One that answers `layout.save` itself should do the same:
+after a save that carries no routes, or neither fold list, drop what it held for
+that view. Found in a browser on `6b15e7eb`: after
+a refresh, two lines whose boxes had moved got their old routes back.
+
+## 1.44.0
+
 ### A layout save waiting out its delay is sent on a view switch and on unmount (#641)
 
 **fix:** a box dropped on the canvas is saved half a second later, and a save

@@ -473,6 +473,88 @@ concepts:
     expect(model.model.layouts.apps).toEqual(positions)
   })
 
+  // What the host holds for a view after a save is what it wrote (#650). A save
+  // that carries no routes (or no fold state) writes a sidecar without them; the
+  // entry kept from the save before would come back on the next `model` frame
+  // and the next drag would write it into the file.
+  it('holds for a view exactly what its last save wrote, routes and folds included (#650)', () => {
+    const route = {
+      points: [{ x: 86, y: 2 }, { x: 150, y: 2 }, { x: 150, y: 60 }],
+      labelAt: 64,
+    }
+    const elsewhere = [
+      'format: yarramate/visual-layout/v1',
+      'projectionId: elsewhere',
+      'positions:',
+      '  a: { x: 1, y: 2 }',
+      'folded: [a]',
+      'unfolded: []',
+      'routes:',
+      '  a-serves-b:',
+      '    points: [{ x: 0, y: 0 }, { x: 10, y: 0 }]',
+      '    labelAt: null',
+      '',
+    ].join('\n')
+    const { store, frames, send } = openHost({
+      'architecture/main.yaml': document,
+      'projections/apps.yaml': projection,
+      '.yarramate/visual-layout/elsewhere.yaml': elsewhere,
+    })
+    const refresh = () => {
+      send(
+        input('changeset.commit', {
+          operations: [
+            {
+              op: 'add-concept',
+              document: 'architecture/main.yaml',
+              concept: { id: `c${frames.length}`, kind: 'applicationComponent', name: 'C' },
+            },
+          ],
+          viewOperations: [],
+          sourceDigests: {},
+        }),
+      )
+      const model = frames.filter((frame) => frame.kind === 'model').at(-1)
+      if (model?.kind !== 'model') throw new Error('no model frame')
+      return model.model
+    }
+    const positions = { checkout: { x: 120, y: 80 }, ledger: { x: 360, y: 240 } }
+    const save = (payload: Record<string, unknown>) =>
+      send(input('layout.save', { projectionId: 'apps', positions, ...payload }))
+
+    save({ routes: { 'checkout-serves-ledger': route }, folded: ['checkout'], unfolded: [] })
+    const withRoutes = refresh()
+    expect(withRoutes.routes?.apps).toEqual({ 'checkout-serves-ledger': route })
+    expect(withRoutes.folds?.apps).toEqual({ folded: ['checkout'], unfolded: [] })
+
+    // Saved again with no routes: the sidecar has none, so neither does the model.
+    save({ folded: ['checkout'], unfolded: [] })
+    const sidecar = parse(store.held.get('.yarramate/visual-layout/apps.yaml') ?? '')
+    expect(sidecar).not.toHaveProperty('routes')
+    const withoutRoutes = refresh()
+    expect(withoutRoutes.routes?.apps).toBeUndefined()
+    expect(withoutRoutes.folds?.apps).toEqual({ folded: ['checkout'], unfolded: [] })
+    expect(withoutRoutes.layouts.apps).toEqual(positions)
+
+    // Saved with neither fold list: the same for the fold state.
+    save({})
+    expect(parse(store.held.get('.yarramate/visual-layout/apps.yaml') ?? '')).toEqual({
+      format: 'yarramate/visual-layout/v1',
+      projectionId: 'apps',
+      positions,
+    })
+    const bare = refresh()
+    expect(bare.folds?.apps).toBeUndefined()
+    expect(bare.routes?.apps).toBeUndefined()
+
+    // Another view's entries are not the save's to touch.
+    expect(bare.routes?.elsewhere).toEqual({
+      'a-serves-b': { points: [{ x: 0, y: 0 }, { x: 10, y: 0 }], labelAt: null },
+    })
+    expect(bare.folds?.elsewhere).toEqual({ folded: ['a'], unfolded: [] })
+    expect(bare.layouts.elsewhere).toEqual({ a: { x: 1, y: 2 } })
+  })
+
   // The sidecar the store already holds is read back on the mounted host the
   // way the session server reads it from disk (#503). Until then a drag was
   // saved faithfully and never applied again on the next visit.
