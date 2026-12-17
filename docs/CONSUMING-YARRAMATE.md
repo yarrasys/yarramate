@@ -663,7 +663,7 @@ the canvas was doing when it was sent: a layout still running, a rebuild, a
 quick filter or another view's picture on screen make no difference to what is
 written. A drag that a host refused stays on screen and goes out again with the
 next save. The frames and the sidecar are unchanged, and a save of a view that
-drew no routes carries none, as before. Three things a host may notice:
+drew no routes carries none, as before. A host may notice:
 
 - A save can name a view the person has just left. It is the view that was
   dragged, sent when they moved on, and it is complete, so a host must key it by
@@ -675,18 +675,24 @@ drew no routes carries none, as before. Three things a host may notice:
   names every box.
 - After the first drag the whole view is pinned. Changing Layout or Direction
   no longer moves it until the person presses Discard on "Saved layout in force".
-  The editor takes a model frame's copy of a view's layout only when it says
-  something the editor neither loaded nor sent, compared by content (positions,
-  routes and folds), so a host that echoes what it was sent changes nothing, and
-  a host that returns a different copy (another writer, a hand edit) replaces
-  what the editor held, except the boxes the person has dropped since the last
-  save: those are not in any file yet, so they stay and go out with the next
-  save. A host that refreshes after every accepted save is therefore harmless.
-  Discard sends nothing to the host: it empties the record of the view on screen,
-  forgets that view's queued save and lays the view out again; a host that then
-  repeats the old content brings nothing back, and new content is taken. Two boxes that contain nothing on exactly one point in an
-  old file are damage an earlier save wrote: the editor treats them as unsaved
-  and lays them out again.
+
+The editor takes a model frame's copy of a view's layout only when it says
+something new, compared by content (positions, routes and folds). It remembers
+the last copy the host showed and the copies it has sent since, so a host that
+echoes what it was sent, once or on every save, changes nothing. A different
+copy (another writer, a hand edit, a file put back to what it was earlier)
+replaces what the editor held, except the boxes the person has dropped since
+the last save: those are not in any file yet, so they stay and go out with the
+next save.
+
+Discard sends nothing to the host. It empties the record of the view on screen,
+forgets that view's queued save and lays the view out again. A host that then
+repeats the old content brings nothing back, and new content is taken.
+
+Two boxes that contain nothing on exactly one point in an old file are damage an
+earlier save wrote: the editor treats them as unsaved and lays them out again. A
+container counts as a box whichever nesting the open view draws, so a container
+that only an assignment nests, with one part, is not mistaken for that damage.
 
 A read-only mount records no drops and writes nothing.
 

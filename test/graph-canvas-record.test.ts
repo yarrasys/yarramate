@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   applyFilter,
   arrangementTicket,
+  containersUnderAnyNesting,
+  graphToElements,
   positionsOf,
   recordDrop,
   registerDragSave,
@@ -18,6 +20,7 @@ import {
 import type { VisualLayoutSavePayload } from '../src/adapters/visual/protocol-contract.js'
 import { installLayoutEngine } from '../src/visual-app/elk-layout.js'
 import type { LayoutDirection } from '../src/layout-direction.js'
+import type { CanvasEdge, CanvasGraph, CanvasNode } from '../src/graph-projection.js'
 
 // The inventory of ADR 0170, run through the canvas the way the editor drives
 // it: a layout takes a ticket when it starts, a drop is recorded for the
@@ -638,5 +641,150 @@ describe('a folded box through the canvas (rows 4, 5 and the writing half of 6)'
     w.handle.flush()
     expect(w.sent[0]!.positions).not.toHaveProperty('m1')
     expect(w.sent[0]!.positions).not.toHaveProperty('m2')
+  })
+})
+
+// B1 of the review of #657: a container that only an assignment nests is a box
+// whichever view is open, so a saved layout of the view that nests it is not
+// taken for a pile of two leaves on one point.
+describe('the damage rule knows a box under any nesting (B1)', () => {
+  const node = (id: string, coreKindLabel: string): CanvasNode =>
+    ({
+      id, localId: id, document: 'main.yaml', kind: `acme/p@1.0#${id}`, kindLabel: id,
+      coreKindLabel, portKinds: [], layer: null, aspect: null, name: id, description: null,
+      aka: [], status: null, owner: null, attestations: [], references: [],
+    }) as unknown as CanvasNode
+  const edge = (id: string, kind: string, from: string, to: string): CanvasEdge =>
+    ({
+      id, localId: id, document: 'main.yaml', kind: `yarramate/core@0.1#${kind}`, kindLabel: kind,
+      coreKindLabel: kind, portKinds: [], from, to, name: null, description: null, mode: null,
+      content: null, status: null, references: [],
+    }) as unknown as CanvasEdge
+  // x5 holds fn1 by assignment only; k holds p by composition only; q is a leaf.
+  const graph = {
+    nodes: [
+      node('x5', 'applicationComponent'),
+      node('fn1', 'applicationFunction'),
+      node('k', 'applicationComponent'),
+      node('p', 'applicationComponent'),
+      node('q', 'applicationComponent'),
+    ],
+    edges: [edge('e1', 'assignment', 'x5', 'fn1'), edge('e2', 'composition', 'k', 'p')],
+  } as unknown as CanvasGraph
+  const boxes = containersUnderAnyNesting(graph, new Map(), {})
+  const saved = { x5: { x: 997, y: 62 }, fn1: { x: 997, y: 62 }, k: { x: 5, y: 5 }, p: { x: 5, y: 5 }, q: { x: 400, y: 400 } }
+
+  it('names the container of an assignment-only nesting, which the default nesting does not draw', () => {
+    const drawnByDefault = new Set(
+      graphToElements(graph, ['composition'], new Map(), { folded: new Set() }).flatMap((e) =>
+        typeof e.data.parent === 'string' ? [e.data.parent] : [],
+      ),
+    )
+    expect(drawnByDefault.has('x5')).toBe(false)
+    expect([...boxes].sort()).toEqual(['k', 'x5'])
+  })
+
+  it('keeps the entries of an assignment-only container and its one part, however the open view nests', () => {
+    // The reviewer's sequence: the layouts reach `hosted` while the open view
+    // still nests by composition (or is another view altogether).
+    const arrangements = createArrangements()
+    arrangements.hosted('assign', { positions: saved, routes: undefined, folds: undefined }, (id) => boxes.has(id))
+    expect(arrangements.pins('assign')?.positions).toEqual(saved)
+    // Switching to the view that nests it changes nothing: the record is the same.
+    arrangements.hosted('assign', { positions: saved, routes: undefined, folds: undefined }, (id) => boxes.has(id))
+    expect(arrangements.pins('assign')?.positions.fn1).toEqual({ x: 997, y: 62 })
+  })
+
+  it('still catches two leaves on one point', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted(
+      'v',
+      { positions: { q: { x: 1, y: 1 }, p: { x: 1, y: 1 }, z: { x: 9, y: 9 } }, routes: undefined, folds: undefined },
+      (id) => boxes.has(id),
+    )
+    expect(arrangements.pins('v')?.positions).toEqual({ z: { x: 9, y: 9 } })
+  })
+
+  it('names a container that a part lost to another nesting kind when both are asked for', () => {
+    // fn1 sits in x5 by assignment and in k by composition: asked for together
+    // it nests under k alone, but x5 is still a container of the view that asks
+    // for assignment alone.
+    const both = {
+      nodes: [node('x5', 'applicationComponent'), node('k', 'applicationComponent'), node('fn1', 'applicationFunction')],
+      edges: [edge('e1', 'assignment', 'x5', 'fn1'), edge('e2', 'composition', 'k', 'fn1')],
+    } as unknown as CanvasGraph
+    expect([...containersUnderAnyNesting(both, new Map(), {})].sort()).toEqual(['k', 'x5'])
+  })
+})
+
+// Review of #657, should-fix 3: lines that no test held.
+describe('what the canvas hands the record', () => {
+  const nested = () =>
+    cytoscape({
+      styleEnabled: true,
+      layout: { name: 'null' },
+      style: [{ selector: 'node', style: { width: 10, height: 10 } }],
+      elements: [
+        { group: 'nodes' as const, data: { id: 'g', label: 'g' } },
+        { group: 'nodes' as const, data: { id: 'k', label: 'k', parent: 'g' } },
+        { group: 'nodes' as const, data: { id: 'p1', label: 'p1', parent: 'k' } },
+        { group: 'nodes' as const, data: { id: 'p2', label: 'p2', parent: 'k' } },
+        { group: 'nodes' as const, data: { id: 'q', label: 'q' } },
+      ],
+    })
+  const ORDER = ['g', 'k', 'p1', 'p2', 'q']
+
+  it('a drop records the box, its container and its parts where the drop left them', async () => {
+    gridEngine()
+    const cy = nested()
+    const w = world(cy, A, ORDER)
+    await w.lay()
+    const before = positionsOf(cy.nodes())
+    const k = cy.getElementById('k').position()
+    w.drop('k', k.x + 40, k.y + 60)
+    w.handle.flush()
+    const saved = w.sent[0]!.positions
+    // The parts moved with the container, and the record says where they are now.
+    for (const id of ['p1', 'p2']) {
+      expect(saved[id]).toEqual(cy.getElementById(id).position())
+      expect(saved[id]).not.toEqual(before[id])
+    }
+    expect(saved.g).toEqual(cy.getElementById('g').position())
+    w.handle.dispose()
+  })
+
+  it('a part dropped moves its container\'s derived centre, and the record has the new centre', async () => {
+    gridEngine()
+    const cy = nested()
+    const w = world(cy, A, ORDER)
+    await w.lay()
+    const p1 = cy.getElementById('p1').position()
+    w.drop('p1', p1.x + 200, p1.y + 200)
+    w.handle.flush()
+    const saved = w.sent[0]!.positions
+    expect(saved.k).toEqual(cy.getElementById('k').position())
+    expect(saved.g).toEqual(cy.getElementById('g').position())
+    w.handle.dispose()
+  })
+
+  it('what the view draws is read when the ticket is taken, not when the layout lands', async () => {
+    const engine = gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    // The host's copy holds a box the view no longer draws.
+    w.arrangements.hosted(
+      'A',
+      { positions: { ...Object.fromEntries(IDS.map((id, i) => [id, { x: i, y: i * 2 }])), gone: { x: 9, y: 9 } }, routes: undefined, folds: undefined },
+      () => false,
+    )
+    cy.scratch('_viewNodeIds', new Set(IDS))
+    engine.hold.on = true
+    const laying = w.lay()
+    // The view changes under the layout, before it lands: `gone` is drawn again.
+    cy.scratch('_viewNodeIds', new Set([...IDS, 'gone']))
+    engine.asked[0]!.resolve()
+    await laying
+    expect(w.arrangements.pins('A')!.positions.gone).toBeUndefined()
+    w.handle.dispose()
   })
 })

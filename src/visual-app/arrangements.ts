@@ -55,8 +55,13 @@ interface Entry {
   held: (Part & { readonly folds: Folds | null }) | null
   /** The last finished layout over the whole of the view's own picture. */
   drawn: Part | null
-  /** Every copy the host has shown or been sent, so only news replaces ours. */
-  readonly known: Set<string>
+  /**
+   * The last copy the host showed, and the copies sent since it (oldest
+   * first), so only news replaces ours. A copy the host showed longer ago is
+   * not remembered: a host that goes back to it has something to say.
+   */
+  shown: string | null
+  sent: string[]
   /**
    * True while `held` is only what was dropped before any layout of the view
    * had landed: the view was never laid out, so it is not pinned whole. The
@@ -156,6 +161,9 @@ const carry = (into: Spots, from: Spots, next: Spots, info: BoxInfo): void => {
   }
 }
 
+// How many saves not yet shown back by the host are remembered per view.
+const SENT_KEPT = 16
+
 export function createArrangements() {
   const entries = new Map<string, Entry>()
   const of = (view: string): Entry => {
@@ -164,7 +172,8 @@ export function createArrangements() {
       entry = {
         held: null,
         drawn: null,
-        known: new Set(),
+        shown: null,
+        sent: [],
         partial: false,
         pending: { ids: new Set(), edges: new Set() },
       }
@@ -186,8 +195,17 @@ export function createArrangements() {
     hosted(view: string, copy: HostedCopy, isBox: (id: string) => boolean): void {
       const entry = of(view)
       const key = contentKey(copy.positions, copy.routes, copy.folds)
-      if (entry.known.has(key)) return
-      entry.known.add(key)
+      if (key === entry.shown) return
+      const echoed = entry.sent.indexOf(key)
+      if (echoed >= 0) {
+        // What we sent, as the host holds it now: nothing new. What was sent
+        // after it is still on its way.
+        entry.shown = key
+        entry.sent = entry.sent.slice(echoed + 1)
+        return
+      }
+      entry.shown = key
+      entry.sent = []
       if (copy.positions === undefined) return
       const positions: Spots = unpiled(copy.positions, isBox)
       const unsent = entry.held
@@ -302,18 +320,23 @@ export function createArrangements() {
     ): { positions: VisualLayoutPositions; routes: VisualLayoutRoutes; folds: Folds | null } | null {
       const entry = entries.get(view)
       if (entry === undefined || entry.held === null) return null
-      const all: Spots = { ...entry.held.positions, ...entry.drawn?.positions }
+      const all: Spots = { ...entry.drawn?.positions, ...entry.held.positions }
       const positions: Spots = {}
       for (const id of order) {
         if (all[id] !== undefined) positions[id] = all[id]!
       }
       const routes = entry.drawn?.routes ?? entry.held.routes
-      const sent = entry.held.folds ?? folds
+      // The folds the frame carries are the ones the record holds and
+      // remembers: a host that echoes this save must be recognised.
+      const sent = folds ?? entry.held.folds
       entry.held = { positions, routes, folds: sent }
       entry.drawn = null
       entry.pending.ids.clear()
       entry.pending.edges.clear()
-      entry.known.add(contentKey(positions, routes, sent))
+      const key = contentKey(positions, routes, sent)
+      if (entry.sent[entry.sent.length - 1] !== key) entry.sent.push(key)
+      // A host that never echoes must not make this grow for the whole session.
+      if (entry.sent.length > SENT_KEPT) entry.sent.splice(0, entry.sent.length - SENT_KEPT)
       return { positions, routes, folds: sent }
     },
 

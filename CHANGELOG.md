@@ -9,7 +9,7 @@ sent, and the canvas is only sometimes a faithful picture of the view: while a
 layout is running, after a refresh, with a quick filter hiding boxes, with a
 narrowed query or the Responsibility setting flipped, with another view's boxes
 on screen, or with a box folded. Measured on main in a hand-arranged view of 15
-boxes, reopened from the saved file, each of those lost between one and five of
+boxes, reopened from the saved file, most of those lost between one and five of
 the boxes you had placed or wrote them all at (0,0); leaving a view and coming
 back and then dragging again saved a layout without the first drag. Now a save
 writes the editor's own record of the view: only a finished layout over the
@@ -30,8 +30,10 @@ What you will see:
   view until you press Discard. Before, it moved the boxes you had not dragged.
 - A drag the host refuses stays where you dropped it and goes out with the next
   save, so a refused save no longer drops the first of two drags.
-- Opening a view and dragging before its boxes have arrived saves nothing for
-  that one drop (there is no picture of the view to record it against).
+- Dragging in the first view the editor opens, before its boxes have arrived,
+  saves nothing for that one drop (there is no picture of the view to record it
+  against). After a switch the drop is saved to the view whose boxes
+  were on screen.
 - A read-only editor records no drops and writes nothing, as before.
 
 The frames, the sidecar's shape and an ordinary save's bytes are unchanged. A

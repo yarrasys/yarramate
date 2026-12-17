@@ -728,6 +728,47 @@ const kindLabelOfId = (kind: string) => kind.split('#')[1] ?? kind
 export const liftLabel = (kindLabel: string, count: number): string =>
   count > 1 ? `${kindLabel} \u00d7${count}` : kindLabel
 
+/**
+ * Every id that is a container under ANY nesting a view can ask for
+ * (composition, assignment, or both) and under the pattern memberships, whether
+ * or not the open view draws it as one. The damage rule uses this to tell a
+ * container from a leaf in a copy of a view's layout that may belong to a view
+ * other than the open one, which nests differently (#657). It can only name
+ * more boxes than the open view shows, so it fails towards keeping entries.
+ */
+export function containersUnderAnyNesting(
+  graph: CanvasGraph,
+  openQuestionCounts: ReadonlyMap<string, number>,
+  fold: {
+    readonly memberships?: readonly FoldMembership[] | undefined
+    readonly nextQuestionSubjectId?: string | null | undefined
+    readonly showResponsibility?: boolean | undefined
+  },
+): ReadonlySet<string> {
+  const parents = new Set<string>()
+  // One kind at a time as well as together: with both, a part nests under one
+  // parent only, and the container that lost it would not be named.
+  for (const nesting of [
+    ['composition'],
+    ['assignment'],
+    ['composition', 'assignment'],
+  ] as const) {
+    for (const element of graphToElements(graph, nesting, openQuestionCounts, {
+      folded: new Set(),
+      ...(fold.memberships === undefined ? {} : { memberships: fold.memberships }),
+      ...(fold.nextQuestionSubjectId === undefined
+        ? {}
+        : { nextQuestionSubjectId: fold.nextQuestionSubjectId }),
+      ...(fold.showResponsibility === undefined
+        ? {}
+        : { showResponsibility: fold.showResponsibility }),
+    })) {
+      if (typeof element.data.parent === 'string') parents.add(element.data.parent)
+    }
+  }
+  return parents
+}
+
 export function graphToElements(
   graph: CanvasGraph,
   nesting: readonly NestingKind[],
@@ -1871,17 +1912,11 @@ export function GraphCanvas({
     hostedRef.current = { layouts: hostedLayouts, routes: hostedRoutes, folds: hostedFolds }
     let boxes: ReadonlySet<string> | null = null
     const isBox = (id: string): boolean => {
-      // Containers by what the graph says, whether or not they are open now.
-      boxes ??= new Set(
-        graphToElements(graph, nesting, openQuestionCounts, {
-          nextQuestionSubjectId,
-          folded: new Set(),
-          memberships,
-          showResponsibility,
-        }).flatMap((element) =>
-          typeof element.data.parent === 'string' ? [element.data.parent] : [],
-        ),
-      )
+      boxes ??= containersUnderAnyNesting(graph, openQuestionCounts, {
+        nextQuestionSubjectId,
+        memberships,
+        showResponsibility,
+      })
       return boxes.has(id)
     }
     for (const view of Object.keys(hostedLayouts)) {

@@ -480,3 +480,121 @@ describe('the host copy', () => {
     })
   })
 })
+
+// Review of #657, should-fix 1 to 3.
+describe('what a save remembers and what the host may take back', () => {
+  const route = { points: [at(1, 1), at(2, 2)], labelAt: null }
+
+  it('remembers the folds it actually sends, so the host\'s echo after a fold change is recognised', () => {
+    const arrangements = createArrangements()
+    // A file saved folded: the host's copy holds fold `x`.
+    arrangements.hosted('v', { positions: laid, routes: undefined, folds: { folded: ['x'], unfolded: [] } }, () => false)
+    // The person changed the fold: the workspace's lists are what a save sends.
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const changed = { folded: [], unfolded: ['x'] }
+    const sent = arrangements.save('v', ORDER, changed)!
+    expect(sent.folds).toEqual(changed)
+    expect((arrangements.pins('v') as { folds?: unknown } | null)?.folds).toEqual(changed)
+    // The host echoes what it was sent. A second drop is not yet saved.
+    arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+    arrangements.hosted('v', { positions: sent.positions, routes: undefined, folds: changed }, () => false)
+    // Recognised: nothing replaced, so the drop's neighbours are exactly as they were.
+    expect(arrangements.pins('v')?.positions).toEqual({ ...sent.positions, b: at(2, 2) })
+    expect((arrangements.pins('v') as { folds?: unknown } | null)?.folds).toEqual(changed)
+  })
+
+  it('takes a copy the host goes back to: A, B, A adopts the second A', () => {
+    const arrangements = createArrangements()
+    const A = { positions: laid, routes: undefined, folds: undefined }
+    const B = { positions: { ...laid, c: at(500, 500) }, routes: undefined, folds: undefined }
+    arrangements.hosted('v', A, () => false)
+    arrangements.hosted('v', B, () => false)
+    expect(arrangements.pins('v')?.positions.c).toEqual(at(500, 500))
+    arrangements.hosted('v', A, () => false)
+    expect(arrangements.pins('v')?.positions.c).toEqual(laid.c)
+  })
+
+  it('takes a copy reverted to what was opened, even after saves and their echoes', () => {
+    const arrangements = createArrangements()
+    const opened = { positions: laid, routes: undefined, folds: undefined }
+    arrangements.hosted('v', opened, () => false)
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const s1 = arrangements.save('v', ORDER, FOLDS)!
+    arrangements.hosted('v', { positions: s1.positions, routes: undefined, folds: FOLDS }, () => false)
+    // The file is put back to what it was when the editor opened it.
+    arrangements.hosted('v', opened, () => false)
+    expect(arrangements.pins('v')?.positions.a).toEqual(laid.a)
+  })
+
+  it('still changes nothing for a host that shows every save back, however often', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted('v', { positions: laid, routes: undefined, folds: undefined }, () => false)
+    for (let i = 1; i <= 4; i += 1) {
+      arrangements.dropped('v', { a: at(i, i) }, none, PLAIN)
+      const s = arrangements.save('v', ORDER, FOLDS)!
+      const before = JSON.stringify(arrangements.pins('v'))
+      for (let again = 0; again < 2; again += 1) {
+        arrangements.hosted('v', { positions: s.positions, routes: undefined, folds: FOLDS }, () => false)
+      }
+      expect(JSON.stringify(arrangements.pins('v'))).toBe(before)
+    }
+  })
+
+  it('once the host shows a later save, an earlier one it skipped is an old copy: going back to it is taken', () => {
+    const arrangements = createArrangements()
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const s1 = arrangements.save('v', ORDER, FOLDS)!
+    arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+    const s2 = arrangements.save('v', ORDER, FOLDS)!
+    arrangements.hosted('v', { positions: s2.positions, routes: undefined, folds: FOLDS }, () => false)
+    arrangements.hosted('v', { positions: s1.positions, routes: undefined, folds: FOLDS }, () => false)
+    expect(arrangements.pins('v')?.positions.b).toBeUndefined()
+    expect(arrangements.pins('v')?.positions).toEqual(s1.positions)
+  })
+
+  it('a save sent after the one being shown is still waited for: its echo changes nothing either', () => {
+    const arrangements = createArrangements()
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const s1 = arrangements.save('v', ORDER, FOLDS)!
+    arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+    const s2 = arrangements.save('v', ORDER, FOLDS)!
+    arrangements.hosted('v', { positions: s1.positions, routes: undefined, folds: FOLDS }, () => false)
+    arrangements.hosted('v', { positions: s2.positions, routes: undefined, folds: FOLDS }, () => false)
+    expect(arrangements.pins('v')?.positions).toEqual(s2.positions)
+  })
+
+  it('a host copy replaces the layout the last finished layout drew: the next save has none of the drawn places the copy lacks', () => {
+    // `drawn` held `z`; the host's copy has no `z`. It must not come back. (`a` is the unsent drop, which stays.)
+    const arrangements = createArrangements()
+    arrangements.placed('v', { ...laid, z: at(60, 60) }, null, {}, PLAIN)
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    arrangements.hosted('v', { positions: { a: at(7, 7), b: at(8, 8) }, routes: undefined, folds: undefined }, () => false)
+    expect(arrangements.save('v', [...ORDER, 'z'], FOLDS)!.positions).toEqual({ a: at(1, 1), b: at(8, 8) })
+  })
+
+  it('a save clears what the last layout drew: a box that left the model and came back is not written at its old place', () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', { ...laid, gone: at(70, 70) }, null, {}, PLAIN)
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    // `gone` is no longer in the model: the save leaves it out.
+    expect(arrangements.save('v', ORDER, FOLDS)!.positions.gone).toBeUndefined()
+    // A layout that does not place it passes, and the box returns to the model.
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    expect(arrangements.save('v', [...ORDER, 'gone'], FOLDS)!.positions.gone).toBeUndefined()
+  })
+
+  it('a layout that lands over a view dropped on before it was ever laid out drops the routes of the edges the drop touched', () => {
+    const arrangements = createArrangements()
+    arrangements.dropped('v', { c: at(300, 300) }, new Set(['ab']), PLAIN)
+    arrangements.placed('v', { ...laid, c: at(0, 0) }, null, { ab: route, bc: route }, PLAIN)
+    // `ab` was computed for where `c` was before the drop; `bc` was not touched.
+    expect(Object.keys(arrangements.pins('v')!.routes)).toEqual(['bc'])
+  })
+
+  it('a layout over a view that was already pinned leaves the pinned routes as they were', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted('v', { positions: laid, routes: { ab: route }, folds: undefined }, () => false)
+    arrangements.placed('v', laid, null, { ab: { points: [at(9, 9), at(8, 8)], labelAt: null }, bc: route }, PLAIN)
+    expect(arrangements.pins('v')!.routes).toEqual({ ab: route })
+  })
+})
