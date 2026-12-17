@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.44.0
 
 ### A layout save without routes or folds no longer brings the old ones back on the next refresh (#650)
 
