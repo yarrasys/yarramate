@@ -2,6 +2,13 @@
 
 Status: accepted
 
+> Amended by [ADR 0170](0170-a-layout-save-writes-the-views-arrangement-not-the-canvas.md),
+> from its slice 2 on:
+> a save no longer carries a reading of the whole canvas. It writes the view's
+> arrangement record (positions, routes, fold state), which only a finished
+> layout over the view's own picture and a drop change. The sidecar's shape and
+> the other properties here stand.
+
 > Amended after 1.25.0 (#503): both hosts read the sidecar back through one
 > reader, `src/adapters/visual/layout-sidecar.ts`. The session server had a
 > reader from the start and the mounted host had none, so on a product's host

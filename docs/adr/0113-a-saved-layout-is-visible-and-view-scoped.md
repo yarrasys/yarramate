@@ -2,6 +2,13 @@
 
 Status: accepted
 
+> Amended by [ADR 0170](0170-a-layout-save-writes-the-views-arrangement-not-the-canvas.md),
+> from its slice 2 on:
+> a drag-save no longer snapshots the whole canvas, hidden nodes included, so
+> the stale entry it copied forward is no longer written back by a save. Discard
+> empties the view's arrangement record, and the next drop starts a new one. The
+> pill and the sidecar left on disk stand.
+
 A reviewer's dragged positions persist in a per-view sidecar
 (`yarramate/visual-layout/v1`), and the canvas honours them by re-pinning
 every node the sidecar names after every layout run — `layoutstop` is the

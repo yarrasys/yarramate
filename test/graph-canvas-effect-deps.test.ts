@@ -252,3 +252,51 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(APP).toContain('onSaveLayout={readOnly ? () => undefined : onSaveLayout}')
   })
 })
+
+// A fold keeps the toggled box under the reader's eye by moving the viewport,
+// and reads where that box is on screen BEFORE the elements are rebuilt, because
+// a rebuilt box has no place yet to be read from (#647, ADR 0170). Nothing
+// mounts the canvas here, so the two halves are pinned in the source; the
+// behaviour itself is in `visual-canvas-fit.test.ts`.
+describe('a fold pans the viewport and never slides a box (#647)', () => {
+  const fold = SOURCE.slice(
+    SOURCE.indexOf('export async function relayoutAfterFold('),
+    SOURCE.indexOf('function rescueIfOffScreen('),
+  )
+  it('moves the viewport and no node after the layout placed it', () => {
+    expect(fold).toContain('cy.panBy({ x: dx, y: dy })')
+    expect(fold).not.toContain('.position({')
+    expect(fold).not.toMatch(/cy\.nodes\(\)\.forEach/)
+  })
+
+  it('reads the screen place before the rebuild and hands it on', () => {
+    const effect = SOURCE.slice(
+      SOURCE.indexOf('const previousFoldedRef = useRef'),
+      SOURCE.indexOf('// Mark every subject a diagnostic named.'),
+    )
+    const read = effect.indexOf('touched.renderedPosition()')
+    expect(read).toBeGreaterThan(-1)
+    expect(read).toBeLessThan(effect.indexOf('cy.elements().remove()'))
+    expect(effect).toContain('anchorScreen,\n    )')
+  })
+
+  it('gives a fold of several boxes no anchor, and passes the one anchor it has to both reads', () => {
+    const effect = SOURCE.slice(
+      SOURCE.indexOf('const previousFoldedRef = useRef'),
+      SOURCE.indexOf('// Mark every subject a diagnostic named.'),
+    )
+    // Exactly one box changed: that box. Fold every instance, Unfold everything
+    // or a selection of several: none, so the layout frames the whole picture.
+    expect(effect).toContain('const anchorId = changed.length === 1 ? changed[0]! : null')
+    // The same id is read for its screen place and handed to the fold.
+    expect(effect).toContain('anchorId === null ? null : cy.getElementById(anchorId)')
+    expect(effect).toMatch(/showKindLabels,\s*anchorId,/)
+  })
+
+  it('leaves a run a newer layout superseded alone', () => {
+    expect(fold).toContain('cy.scratch(LAYOUT_GENERATION) !== generation')
+    expect(fold.indexOf('cy.scratch(LAYOUT_GENERATION) !== generation')).toBeLessThan(
+      fold.indexOf('cy.panBy('),
+    )
+  })
+})

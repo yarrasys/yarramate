@@ -991,24 +991,24 @@ describe('layout runs', () => {
   })
 
   // A fold relayouts, and the reader's eye is on the box they just clicked
-  // (#473, ADR 0143). The anchor is read from the FINISHED layout - layout has
-  // always resolved asynchronously, and reading it before ELK ran left the
-  // translation a no-op - so the toggled node ends where it started, and the
-  // rest of the graph moves around it.
-  it('keeps the toggled box where the reader last saw it after a fold relayout', async () => {
+  // (#473, ADR 0143). The place is kept by moving the VIEWPORT (ADR 0170): no
+  // box is moved once the layout placed it, so the positions the canvas holds
+  // are the layout's own. The screen position is in `visual-canvas-fit.test.ts`,
+  // where the canvas has a box to fit into.
+  it('leaves every box where the layout put it after a fold relayout', async () => {
     const cy = buildLayoutFixture()
     await relayoutVisible(cy, 'top-down', 'layered')
-    const eye = { x: 1234, y: 567 }
-    cy.getElementById('a').position(eye)
+    cy.getElementById('a').position({ x: 1234, y: 567 })
+    const twin = buildLayoutFixture()
+    await relayoutVisible(twin, 'left-right', 'layered', true)
     // Settled through cytoscape's own event as well as the returned promise:
     // an implementation that forgot to await would resolve before ELK did,
-    // and an assertion made in that gap would read the anchor before the
-    // layout had moved it - green for the wrong reason.
+    // and an assertion made in that gap would read the boxes before the
+    // layout had placed them - green for the wrong reason.
     const settled = new Promise<void>((resolve) => cy.one('layoutstop', () => resolve()))
     await relayoutAfterFold(cy, 'left-right', 'layered', true, 'a')
     await settled
-    expect(cy.getElementById('a').position()).toEqual(eye)
-    // Everything else was placed relative to it, not left where it was.
+    expect(buildPositionMap(cy.nodes())).toEqual(buildPositionMap(twin.nodes()))
     expect(countOverlappingPairs(cy)).toBe(0)
   })
 

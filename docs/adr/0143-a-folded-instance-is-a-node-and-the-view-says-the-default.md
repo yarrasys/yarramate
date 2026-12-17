@@ -2,6 +2,12 @@
 
 Status: accepted
 
+> Amended by [ADR 0170](0170-a-layout-save-writes-the-views-arrangement-not-the-canvas.md):
+> a fold keeps the toggled box under the reader's eye by moving the viewport,
+> not by translating every box, so saved positions stay in the layout's own
+> frame. "What ships is the anchor" below is the anchor, now applied to the
+> viewport.
+
 > Amends ADR 0101's assignment-nesting rule. The exception it adds is stated
 > below under "The service rule".
 

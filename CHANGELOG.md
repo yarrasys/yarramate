@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### A fold keeps its box under your eye by moving the view, not the boxes (#647, ADR 0170)
+
+**fix:** folding or unfolding a box laid the view out again and then slid every
+box by one offset, meant to put the box you clicked back where you saw it. It put
+the box back at its old place in the drawing, which is its old place on screen
+only if the view has not moved, and the layout's own fit moves it. Measured in
+Chrome, the folded box went from (595,445) to (191,147) on the screen, under the
+left panel and out of reach, and after an unfold every box sat in a different
+coordinate frame (the boxes of a view laid out at 154 to 402 across ended at
+-402 to -154 across), so positions saved before and after a fold did not agree.
+Now the boxes stay where the layout put them and the view moves to keep the box
+you clicked under the same screen position: fold and unfold both leave it at
+(595,445) and the boxes at the layout's own places, with or without a saved
+layout in force and after you have zoomed or panned. The zoom is still the
+layout's fit, so a view folded down to one box is zoomed in on it as before. A
+fold with no single box to keep ("Fold every instance") is not panned, and a
+fold whose layout a newer one replaced while it waited moves nothing. No save
+rule changes. What a save contains has not changed, but positions saved after a
+fold are now in the layout's own coordinates. The parts of a folded box are still
+saved on one point, as before; that is the next change (ADR 0170). Keeping the
+folded box in place can leave other boxes off the canvas when a fold reorders the
+layout, most in a view that folds by default; Fit brings the drawing back.
+
 ### A layout save without routes or folds no longer brings the old ones back on the next refresh (#650)
 
 **fix:** both hosts (the local host and the session server) wrote a view's
