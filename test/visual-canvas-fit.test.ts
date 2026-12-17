@@ -193,6 +193,62 @@ describe('the canvas keeps its own framing and no one else\'s (#619)', () => {
     expect(all.framing.remembered()).toEqual(viewport(all.cy))
   })
 
+  // A fold keeps the toggled box under the reader's eye by moving the VIEWPORT
+  // and never a box (#647, ADR 0170). Sliding the boxes put the box back at its
+  // old place in the drawing, which is its old place on screen only while the
+  // viewport has not moved, and the layout's fit moves it: measured in Chrome
+  // the folded box went from (95,205) to (-42,154), off the canvas.
+  describe('a fold keeps the box under the reader\'s eye by moving the viewport (#647)', () => {
+    const laidOutTwin = async () => {
+      const twin = await tracked()
+      await relayoutVisible(twin.cy, 'left-right', 'layered', false)
+      return twin.cy
+    }
+    const where = (cy: cytoscape.Core) =>
+      Object.fromEntries(cy.nodes().map((n) => [n.id(), { ...n.position() }]))
+
+    it('puts the box where it was on screen, and moves no box', async () => {
+      const { cy } = await tracked()
+      // The reader has zoomed and panned: the screen place is not the fit's.
+      cy.zoom(cy.zoom() * 1.4)
+      cy.panBy({ x: -37, y: 23 })
+      const eye = { ...cy.getElementById('b').renderedPosition() }
+      const reference = where(await laidOutTwin())
+      await relayoutAfterFold(cy, 'left-right', 'layered', false, 'b')
+      expect(where(cy)).toEqual(reference)
+      const now = cy.getElementById('b').renderedPosition()
+      expect(now.x).toBeCloseTo(eye.x, 6)
+      expect(now.y).toBeCloseTo(eye.y, 6)
+    })
+
+    it('puts the box where the caller says it was, which a rebuilt box cannot', async () => {
+      const { cy } = await tracked()
+      const was = { x: 211.5, y: 144.25 }
+      await relayoutAfterFold(cy, 'left-right', 'layered', false, 'b', undefined, was)
+      const now = cy.getElementById('b').renderedPosition()
+      expect(now.x).toBeCloseTo(was.x, 6)
+      expect(now.y).toBeCloseTo(was.y, 6)
+    })
+
+    it('moves nothing when a newer layout took over while it waited', async () => {
+      const { cy } = await tracked()
+      const fold = relayoutAfterFold(cy, 'left-right', 'layered', false, 'b', undefined, { x: 5, y: 6 })
+      const newer = relayoutVisible(cy, 'top-down', 'layered', false)
+      await Promise.all([fold, newer])
+      // The newer run framed the canvas, and nothing panned it afterwards.
+      const reference = await tracked()
+      expect(viewport(cy)).toEqual(viewport(reference.cy))
+      expect(where(cy)).toEqual(where(reference.cy))
+    })
+
+    it('does not pan a fold with no single box to keep', async () => {
+      const { cy } = await tracked()
+      await relayoutAfterFold(cy, 'left-right', 'layered', false, null)
+      const reference = await laidOutTwin()
+      expect(viewport(cy)).toEqual(viewport(reference))
+    })
+  })
+
   it('stops listening once disposed', async () => {
     const { cy, framing } = await tracked()
     framing.forget()

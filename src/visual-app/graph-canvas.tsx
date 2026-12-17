@@ -1109,8 +1109,8 @@ export function framingIsOurs(current: Framing, remembered: Framing | null): boo
 export const LAYOUT_FRAMED = 'layoutframed'
 
 /**
- * The event an anchored fold emits once it has slid the drawing back under
- * the reader's eye (#473, #619). The viewport then belongs to the anchor, not
+ * The event an anchored fold emits once it has moved the viewport to put the
+ * folded box back under the reader's eye (#473, #619). The viewport then belongs to the anchor, not
  * to a fit, so the canvas forgets the framing it remembered: no resize or band
  * change reframes it until the next layout or Fit.
  */
@@ -1346,8 +1346,13 @@ export function relayoutVisible(
  * A fold changes the element set, so a fit alone will not do — the graph has to
  * be placed again. But the reader's eye is on the box they just clicked, and a
  * layout that moves it across the screen costs them their place. So: lay out,
- * then translate the whole result so the toggled node's screen position is the
- * one it had, and re-frame ONLY if that leaves the changed region off-viewport.
+ * then move the VIEWPORT so the toggled node is under the screen position it
+ * had, and re-frame ONLY if that leaves the changed region off-viewport. No box
+ * is moved after the layout placed it, so a position the canvas holds or saves
+ * afterwards is in the layout's own coordinate frame (ADR 0170); sliding the
+ * boxes put the anchor at its old place in the drawing, which is not its old
+ * place on screen once the layout's fit has moved the viewport, and left the
+ * folded box off the canvas.
  *
  * The layout itself is the ORDINARY one (ADR 0121's NETWORK_SIMPLEX). ELK's
  * INTERACTIVE placement was proposed for this and MEASURED AND REJECTED: on the
@@ -1355,6 +1360,14 @@ export function relayoutVisible(
  * 2799px on an unfold, against a gate of one node width, and raised crossings
  * where network simplex lowered them. Anchoring is what actually keeps the
  * reader's place; the placement strategy did not help. Table in ADR 0143.
+ *
+ * `anchorScreen` is where the toggled box was on screen before the caller
+ * rebuilt the elements (a rebuilt box has no place yet to be read from). Left
+ * out, the anchor is read from the canvas as it stands at the call.
+ *
+ * A run that a newer layout superseded while it waited moves nothing: the
+ * newer run framed the canvas itself, and a pan on top of that frame is not the
+ * reader's place.
  *
  * Returns whether it re-framed, so a caller can record a framing this actually
  * produced rather than one it assumed.
@@ -1366,30 +1379,33 @@ export async function relayoutAfterFold(
   showKindLabels: boolean,
   anchorId: string | null,
   saved?: SavedLayout,
+  anchorScreen?: { readonly x: number; readonly y: number } | null,
 ): Promise<boolean> {
   const anchor = anchorId === null ? null : cy.getElementById(anchorId)
   const before =
-    anchor !== null && anchor.nonempty() ? { ...anchor.position() } : null
+    anchorScreen !== undefined
+      ? anchorScreen
+      : anchor !== null && anchor.nonempty()
+        ? { ...anchor.renderedPosition() }
+        : null
   // Awaited, so the anchor is read from the finished layout. Layout has
   // always resolved asynchronously, and before ADR 0147 this read it before
-  // ELK had run: the translation below never fired.
-  await relayoutVisible(cy, direction, mode, showKindLabels, saved)
-  if (cy.destroyed()) return false
+  // ELK had run: the pan below never fired.
+  const run = relayoutVisible(cy, direction, mode, showKindLabels, saved)
+  // Stamped by the call above, before it first waited.
+  const generation = cy.destroyed() ? undefined : cy.scratch(LAYOUT_GENERATION)
+  await run
+  if (cy.destroyed() || cy.scratch(LAYOUT_GENERATION) !== generation) return false
   const anchored = before !== null && anchor !== null && anchor.nonempty()
   if (anchored) {
-    const after = anchor.position()
+    const after = anchor.renderedPosition()
     const dx = before.x - after.x
     const dy = before.y - after.y
-    // Whole-graph translation, so nothing moves RELATIVE to anything else -
-    // the layout ELK produced is kept exactly, just slid back under the
-    // reader's eye. Routes survive it: every routed edge is stated relative
-    // to its own endpoints.
-    if (dx !== 0 || dy !== 0) {
-      cy.nodes().forEach((node) => {
-        const position = node.position()
-        node.position({ x: position.x + dx, y: position.y + dy })
-      })
-    }
+    // The viewport moves, never a box: nothing moves relative to anything
+    // else, the layout ELK produced is kept exactly, and the positions the
+    // canvas holds stay the ones the layout (or a drop) gave them. Routes are
+    // untouched.
+    if (dx !== 0 || dy !== 0) cy.panBy({ x: dx, y: dy })
   }
   const rescued = rescueIfOffScreen(cy)
   // The anchor's viewport, rescued or not, is no fit of what is drawn: the
@@ -2173,9 +2189,9 @@ export function GraphCanvas({
 
   // A FOLD change is an element-set change, so a fit alone will not do: the
   // graph has to be placed again (#473). But the reader's eye is on the box
-  // they just clicked, so this rebuilds the elements, lays out with ELK's
-  // INTERACTIVE placement seeded from where things already are, anchors the
-  // toggled node back to its own screen position, and re-frames only if the
+  // they just clicked, so this reads where it is on screen, rebuilds the
+  // elements, lays out, pans the viewport (never the boxes, ADR 0170) so the
+  // toggled node is under that screen position again, and re-frames only if the
   // result would otherwise be off screen.
   //
   // Separate from the graph effect above and keyed only on the fold set: a
@@ -2195,6 +2211,13 @@ export function GraphCanvas({
       ...[...previous].filter((id) => !current.has(id)),
     ]
     if (changed.length === 0) return
+    // The node the reader touched, where exactly one changed. On a fold-all
+    // there is no single anchor and the layout is free to place everything.
+    // Read BEFORE the rebuild: a rebuilt element has not been placed.
+    const anchorId = changed.length === 1 ? changed[0]! : null
+    const touched = anchorId === null ? null : cy.getElementById(anchorId)
+    const anchorScreen =
+      touched !== null && touched.nonempty() ? { ...touched.renderedPosition() } : null
     cy.elements().remove()
     cy.add(
       graphToElements(graph, nesting, openQuestionCounts, {
@@ -2205,15 +2228,14 @@ export function GraphCanvas({
       })
     )
     applyFilter(cy, matchedIds, quickFilterText)
-    // The node the reader touched, where exactly one changed. On a fold-all
-    // there is no single anchor and the layout is free to place everything.
     void relayoutAfterFold(
       cy,
       direction,
       layout,
       showKindLabels,
-      changed.length === 1 ? changed[0]! : null,
+      anchorId,
       { positions: savedPositionsRef.current, routes: savedRoutesRef.current },
+      anchorScreen,
     )
   }, [folded])
 

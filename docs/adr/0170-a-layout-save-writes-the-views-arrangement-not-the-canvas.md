@@ -1,0 +1,207 @@
+# A layout save writes the view's arrangement, not the canvas
+
+Status: accepted. The build is in progress (see "Slices"). Amends ADR 0085,
+ADR 0113 and ADR 0143.
+
+> Amends [ADR 0085](0085-a-dragged-position-is-presentation-the-repository-keeps.md)
+> (what a save contains), [ADR 0113](0113-a-saved-layout-is-visible-and-view-scoped.md)
+> (what Discard does and what a save copies forward) and
+> [ADR 0143](0143-a-folded-instance-is-a-node-and-the-view-says-the-default.md)
+> (how a fold keeps its place). Each of those carries a pointer back here.
+
+A drag is saved half a second after the drop. What was written was a reading of
+the canvas at the moment the save went out: every box on screen, at the place
+it had then. That is right only while the canvas is in a state that means
+something, and the editor has many states where it does not: a layout still
+running, a canvas rebuilt since the drop, a quick filter hiding everything, a
+view whose matches have not arrived, a layout that failed. Measured in Chrome
+on `6b15e7eb`, then reopened from the file, in a 15-box view arranged by hand,
+there were fourteen situations in which the file was not the person's
+arrangement:
+
+| # | Situation | What the file got |
+|---|---|---|
+| 1 | Refresh right after a drop, slow layout | every box at (0,0) |
+| 2 | Refresh right after a drop, fast layout | the layout's place, not the drop |
+| 3 | Quick filter hides everything, refresh, clear it | every box at (0,0) |
+| 4 | Fold right after a drop, slow layout | the layout's places, junk for the parts |
+| 5 | Drag while a box is folded | its parts on one point |
+| 6 | Reload after 5 (#646) | the fold is saved and never read back |
+| 7 | Query narrowed, or Responsibility flipped | only the boxes shown |
+| 8 | Drop before this view's matches arrive (also open B then C) | the last picture's boxes under this view's name |
+| 9 | Layout fails on opening a view | the last view's positions |
+| 10 | A late layout of the last view | the last view's positions |
+| 11 | Leave, return, drag again (#645) | the arrangement from before the first drag |
+| 12 | Drop, change direction, drag, view never arranged | everything laid out again |
+| 13 | A refused save, then another drag | the first drag is missing |
+| 14 | A save with no routes (#650) | old routes come back on the next model |
+
+Each was fixed, one at a time, by a guard that asked whether the canvas was fit
+to be read (a settled mark, a mark per box, a queue of saves waiting for an
+answer). Repeated rounds of review found another state in which the guard stuck or
+let a bad save through. The fault is not in any one guard. It is that a save
+reads the canvas at all.
+
+## Decision
+
+**A save writes the view's arrangement record, never a reading of the canvas.
+Only two things change a record: a finished layout over the view's whole own
+picture places the boxes nobody has pinned, and a drop moves the boxes that were
+dropped.**
+
+- **The record.** Each view has a record in the editor of where its boxes are:
+  the saved positions, the routes and the fold state of its sidecar, and
+  whatever the person has done since. A save writes that record out. It does not
+  look at the canvas.
+- **Own picture.** A view's own picture is what its own query and its
+  Responsibility setting draw, with no quick filter. A picture belongs to the
+  view whose query it answers. The filter answer already repeats the query it
+  answers, so the editor can tell whose picture arrived without any change to
+  the frames.
+- **A finished layout** over the view's own picture places the boxes nobody has
+  pinned. A layout over a narrowed query, a quick-filtered picture or another
+  view's picture changes nothing in this view's record.
+- **A drop** moves the boxes that were dropped, in the record of the view the
+  picture belongs to. It is recorded whatever state the canvas is in.
+- **No "may I save" check.** There is no condition under which a drop is held
+  back, so no state can stick. A layout worker that dies, a model that stops
+  compiling, a visit to another view and back: the drops made are all sent. The
+  one drop not saved is before a view's first answer, when no view's picture is
+  on screen at all, and it ends when any answer arrives.
+
+What the rule does to the rest of what a save carries:
+
+- **Routes** are kept with the record. A drop removes the routes of the boxes it
+  moved, because they were computed for where those boxes were.
+- **Folds.** The parts of a folded box keep their places in the record and move
+  with their box. Dragging a folded box carries its parts.
+- **Boxes deleted from the model** are dropped from the record at the next save.
+  Boxes that left the view go when the view's own picture is next laid out.
+- **Discard** empties the record. The next drop starts a new one. The sidecar on
+  disk is as ADR 0113 left it.
+- **A first save** is the whole laid-out view plus the drop, as today. If no
+  layout has finished, it is only the dropped box.
+- **Hosts** keep what they wrote. After a save, what a host holds for the view
+  (positions, routes, folds) is exactly what it wrote (#650), so a later `model`
+  frame cannot bring back what the file no longer has. A `model` frame replaces
+  the editor's record only if it says something the editor neither loaded nor
+  sent.
+
+## The four decisions of the owner, and what each costs
+
+The owner approved the design and these four answers on 2026-12-18.
+
+1. **#645 lands inside the record slice.** A save that leaves every other box as
+   it was needs a copy that includes the drags already made, and that copy is
+   #645 (a saved drag is undone by leaving the view and returning). Landing it
+   first would mean writing code the record then throws away on every view
+   switch. The cost is that the record slice is the larger change, and PR #649 is
+   closed: its test sequences and its description of what the person sees are
+   kept, its guards are not.
+2. **After the first drag the whole view is pinned.** The first drag makes the
+   whole view's arrangement the person's, not only the dragged box. The cost is
+   that opening a folded box can then cover a neighbour: one overlap in the test
+   fixture, none on `6b15e7eb` until a reload, and one there too after it. The
+   other way, pinning only the dropped boxes until a reload, makes the view
+   change when it is reloaded, which is worse. Also visible: after the first
+   drag, Layout and Direction stop moving that view until Discard, as `6b15e7eb`
+   already does after a reload (ADR 0113's pill says so), and a refused drag
+   stays on screen and goes out with the next save.
+3. **Damaged entries in old files are ignored.** Two boxes on exactly the same
+   point are treated as unsaved and laid out again. The cost is that a
+   deliberate arrangement with two boxes on one point is laid out again, which
+   cannot be told from the damage. A file that `6b15e7eb` had put at (0,0)
+   opened with 0 overlaps instead of 105, and the arrangement the damage
+   replaced cannot be recovered by anyone.
+4. **Dragging a folded box carries its parts.** On `6b15e7eb` the parts of a
+   dragged folded box were saved on one point (row 5). They now move with the
+   box and keep their offsets from it. No cost beyond that was named when this
+   was approved.
+
+## What does not change
+
+- **The frames and the sidecar's shape.** Both are as they were:
+  `yarramate/visual-layout/v1`, with positions, optional folds and optional
+  routes. Ordinary saves were byte-identical to those of `6b15e7eb` in all six
+  cases compared.
+- **What a host may notice.** A save can name a view the person has just left
+  (the drop belongs to the view whose picture was dropped on, not to the view
+  now open), and a first save can hold one box. A host that treats a save as
+  "the open view's layout" should not.
+- **The answer to a save** is still `ok` and a `path` naming the view's sidecar,
+  or a refusal.
+
+## Slices
+
+The change is built in four slices, each measured on the rows above before the
+next starts.
+
+| Slice | Contents | Measured on |
+|---|---|---|
+| 1 | #650 in both hosts. A fold keeps its place by moving the viewport, not the boxes. | Rows 4, 5 and 14; the folded box's screen position |
+| 2 | The record: the rule for #647, #645 and the writing half of #646. Ignores damaged entries. | Every row; "nothing can stick"; ordinary saves byte-identical; 28 real views; both hosts |
+| 3 | Reading folds back (the rest of #646). | Row 6; views that fold by default |
+| 4 | `saveLayout()` (#642): the record saved on request. | That issue's cases |
+
+**Why the fold moves the viewport (slice 1).** ADR 0143 says a folded box stays
+under the reader's eye, and it kept that promise by moving every box by one
+offset after the layout. That breaks the record twice: positions saved before
+and after a fold are then in two coordinate frames, so a merge of them is wrong,
+and the offset restored the box's old place in the drawing, which is its old
+place on screen only if the viewport has not moved, and the layout's own fit
+moves it. Measured on `6b15e7eb`, a folded box went from (95,205) to (-42,154),
+off the canvas. The boxes now stay where the layout put them and the viewport
+moves by the difference, so the box is under the same screen position it was
+(and saved positions stay in the layout's own frame). The zoom is the layout's
+fit, as it was. A fold with no single box to keep, such as Fold every instance,
+is not panned. A run that a newer layout superseded while it waited moves
+nothing either.
+
+**Build state when this was written.** The hosts' half of slice 1 (#650) and the
+viewport move are written. Slices 2 to 4 are not built. The prototype of the
+record is a reference for them, not a patch to merge: it changes about 140 lines
+of the canvas and breaks 23 of 1,209 related tests, most of which pin the old
+save rule by name.
+
+## Rejected
+
+- **The guard list of PR #649** (a mark on each box a layout placed, the canvas's
+  answer to "may the editor keep this save", a queue of saves awaiting their
+  answer). Each guard decides whether a reading of the canvas can be trusted, and
+  each round of review found a state where it could not be told. None
+  survives.
+- **A snapshot of the canvas at the drop.** It fixes the saves that went out late
+  (rows 1 and 2) and still reads a canvas that may have been rebuilt, and it has
+  no copy of the drags made before, which is what "leave every other box as it
+  was" needs.
+- **A gate on the drop, from #644.** Refusing to save while the canvas looks
+  wrong loses the drag, and a gate that sticks loses every drag after it. The
+  early send of a pending save when the view is switched or the editor unmounted
+  stays, because it sends a drop that was made. The four checks of the canvas
+  that decided whether to send do not.
+- **Pinning only the dropped boxes until a reload** (question 2 above). The view
+  would change when it was reloaded.
+- **A `visual-layout/v2`.** Nothing in the file changes shape.
+
+## Consequences
+
+- The file a save writes is the person's arrangement in every state of the
+  editor listed above, because it is not read from a state.
+- After the first drag in a view the whole view is the person's, and a relayout
+  needs Discard.
+- A drop can arrive at a host for a view that is no longer open. Hosts must key
+  it by the projection id it carries.
+- The record is new state in the editor, and it has to be right when a model
+  arrives that says something new: another editor wrote the sidecar, a commit
+  changed the model. A frame that adds nothing the editor did not load or send
+  leaves the record alone.
+
+## Not decided here
+
+- **Not tested:** a host pushing a changed sidecar while the editor is open, two
+  tabs on one view, a view that folds every instance by default (slice 3), the
+  focus and chat filters, browsers other than Chrome, and a hardware mouse.
+- **What a fold does to the zoom.** The layout's fit sets it, so folding a view
+  down to one box zooms that box in to the limit (3.2 in the harness), where it
+  was already so before this decision. Keeping the reader's zoom is a separate
+  question from keeping the box's place, and it is left for its own slice.
