@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.44.0
 
 ### A layout save waiting out its delay is sent on a view switch and on unmount (#641)
 
