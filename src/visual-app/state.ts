@@ -193,6 +193,15 @@ export interface VisualAppState {
   readonly commitNotice: readonly string[] | null;
   /** Transient notice from layout.save success/failure, cleared on next save. */
   readonly layoutNotice: string | null;
+  /**
+   * Layout saves sent and not yet answered, oldest first (#645). The answer
+   * names the sidecar it wrote and carries nothing else, so what the browser
+   * sent is kept here until it is told the write landed: only then is it the
+   * layout the model holds for that view. Dropped when the connection goes or
+   * a session is loaded, because an answer that was lost would otherwise
+   * be paired with the next save's.
+   */
+  readonly pendingLayoutSaves: readonly VisualLayoutSavePayload[];
 }
 
 export type VisualAppAction =
@@ -269,6 +278,10 @@ export type VisualAppAction =
   | {
       readonly type: "apply.failed";
       readonly diagnostics: readonly VisualDiagnostic[];
+    }
+  | {
+      readonly type: "layout.save.sent";
+      readonly payload: VisualLayoutSavePayload;
     }
   | {
       readonly type: "layout.saved";
@@ -349,6 +362,7 @@ export const initialVisualAppState: VisualAppState = {
   commitDiagnostics: null,
   commitNotice: null,
   layoutNotice: null,
+  pendingLayoutSaves: [],
 };
 
 export const visualAppSnapshotFrom = (
@@ -521,6 +535,7 @@ const transition = (
         // A reconnect re-sends the snapshot, and it reports what the session
         // holds — never that a session the reviewer already ended is open.
         lifecycle: state.lifecycle === "ending" ? "ending" : "active",
+        pendingLayoutSaves: [],
         activeView: viewWithin(action.snapshot.model),
         // The session owns what was said; this browser owns only what it told
         // the reviewer itself, so a reload restores the record and keeps its
@@ -661,7 +676,7 @@ const transition = (
         localRecords: state.localRecords + 1,
       };
     case "connection.lost":
-      return { ...state, lifecycle: "disconnected" };
+      return { ...state, lifecycle: "disconnected", pendingLayoutSaves: [] };
     case "session.closed":
       return {
         ...state,
@@ -893,14 +908,74 @@ const transition = (
         commitStatus: "idle",
         commitDiagnostics: action.diagnostics,
       };
-    case "layout.saved": {
-      const notice = action.result.ok ? "Layout saved" : action.result.message;
+    case "layout.save.sent":
       return {
         ...state,
-        layoutNotice: notice,
+        pendingLayoutSaves: [...state.pendingLayoutSaves, action.payload],
+      };
+    case "layout.saved": {
+      if (!action.result.ok) {
+        // A refused save changes nothing the browser holds. The host answers
+        // in the order it was asked, so the one refused is the oldest.
+        return {
+          ...state,
+          layoutNotice: action.result.message,
+          pendingLayoutSaves: state.pendingLayoutSaves.slice(1),
+        };
+      }
+      // The sidecar the host says it wrote names the view; the oldest save
+      // for that view is the one answered. A save the browser has no record of
+      // (one sent before a reconnect) is left alone rather than guessed at.
+      const written = action.result.path;
+      const index = state.pendingLayoutSaves.findIndex((save) =>
+        written.endsWith(`/${save.projectionId}.yaml`),
+      );
+      if (index === -1) return { ...state, layoutNotice: "Layout saved" };
+      const saved = state.pendingLayoutSaves[index]!;
+      return {
+        ...state,
+        layoutNotice: "Layout saved",
+        pendingLayoutSaves: state.pendingLayoutSaves.filter(
+          (_, at) => at !== index,
+        ),
+        model:
+          state.model === null ? null : withSavedLayout(state.model, saved),
       };
     }
   }
+};
+
+/**
+ * The model after a layout save landed (#645): the view's positions, routes and
+ * fold state are what was just written, and every other view's are untouched.
+ *
+ * Replaced, never merged, because that is what the sidecar is: a save that
+ * carries no routes or no fold state writes a document without them, so the
+ * copy drops them too. The graph and everything else keep their identity, so
+ * nothing that reads them runs again.
+ */
+const withSavedLayout = (
+  model: VisualRenderedModel,
+  saved: VisualLayoutSavePayload,
+): VisualRenderedModel => {
+  const { projectionId, positions, routes, folded, unfolded } = saved;
+  const { [projectionId]: _routes, ...otherRoutes } = model.routes ?? {};
+  const { [projectionId]: _folds, ...otherFolds } = model.folds ?? {};
+  return {
+    ...model,
+    layouts: { ...model.layouts, [projectionId]: positions },
+    routes:
+      routes === undefined
+        ? otherRoutes
+        : { ...otherRoutes, [projectionId]: routes },
+    folds:
+      folded === undefined && unfolded === undefined
+        ? otherFolds
+        : {
+            ...otherFolds,
+            [projectionId]: { folded: folded ?? [], unfolded: unfolded ?? [] },
+          },
+  };
 };
 
 /**

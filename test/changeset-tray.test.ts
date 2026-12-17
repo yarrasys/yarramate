@@ -331,6 +331,7 @@ const baseState: VisualAppState = {
   commitDiagnostics: null,
   commitNotice: null,
   layoutNotice: null,
+  pendingLayoutSaves: [],
 }
 
 const render = (overrides: Partial<VisualAppState> = {}): string =>

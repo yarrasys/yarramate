@@ -3067,6 +3067,55 @@ presentation:
     socket.close();
   });
 
+  // #645: the browser now keeps a save it sent, and the server has to agree
+  // with it. What a save wrote is what a browser connecting afterwards is
+  // handed, and what the model frame after a commit carries.
+  it("hands a layout it saved to the next browser, and keeps it across a commit (#645)", async () => {
+    await withWorkspace();
+    await mkdir(join(baseDir, ".yarramate/visual-layout"), { recursive: true });
+    await writeFile(
+      join(baseDir, ".yarramate/visual-layout/seeded.yaml"),
+      "format: yarramate/visual-layout/v1\nprojectionId: seeded\npositions:\n  user: { x: 1, y: 2 }\n",
+      "utf8",
+    );
+    const server = await start();
+    const { cookie } = await bootstrap(server);
+    const socket = await openBrowserSocket(server, cookie);
+    await nextFrame(socket, "ready");
+
+    const answer = nextFrame(socket, "layout-save-result");
+    socket.send(
+      JSON.stringify({
+        type: "layout.save",
+        lastAcknowledgedSequence: 0,
+        payload: { projectionId: "seeded", positions: { user: { x: 300, y: 400 } } },
+      }),
+    );
+    expect((await answer).result).toEqual({
+      ok: true,
+      path: ".yarramate/visual-layout/seeded.yaml",
+    });
+    socket.close();
+
+    const again = await openBrowserSocket(server, cookie);
+    const ready = await nextFrame(again, "ready");
+    expect(ready.snapshot.model.layouts).toEqual({ seeded: { user: { x: 300, y: 400 } } });
+
+    const committed = await sendCommit(again, {
+      viewOperations: [
+        {
+          op: "write-view",
+          path: ".yarramate/projections/my-view.yaml",
+          projection: projection("my-view", "My View"),
+        },
+      ],
+    });
+    expect(committed.result).toMatchObject({ ok: true });
+    const model = await nextFrame(again, "model");
+    expect(model.model.layouts).toEqual({ seeded: { user: { x: 300, y: 400 } } });
+    again.close();
+  });
+
   it("writes a projection a commit staged", async () => {
     await withWorkspace();
     const server = await start();

@@ -261,6 +261,9 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
 
   const saveLayout = useCallback(
     (payload: VisualLayoutSavePayload) => {
+      // Kept until the host says it wrote it (#645): the answer carries no
+      // layout, and the model only holds what a save actually landed.
+      dispatch({ type: 'layout.save.sent', payload })
       send({ kind: 'save-layout', payload })
     },
     [send],

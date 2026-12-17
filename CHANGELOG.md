@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### A saved drag is kept when the person leaves the view and comes back (#645)
+
+**fix:** a drag was written to the view's sidecar, but the editor went on holding
+the layout it had loaded. Leaving the view and returning drew the box where it
+had been before the drag, and the next drag saved that old place, so the first
+arrangement was gone from the file too. The editor now holds what it saved, for
+the view that was saved: its positions, its routes and its fold state, once the
+host reports the write landed. A save the host refuses changes nothing. Returning
+to the view draws the arrangement, and the next save keeps it. In a browser, a
+drag, a visit to another view and back, and a drag of a second box ended with the
+first box back at its old place in both the picture and the file; it now ends
+with both where they were dropped. Nothing is redrawn when the save lands, and
+Discard still lets go of the saved layout. One thing now shows that did not: the
+"Saved layout in force" note appears after the first drag in a view, where it
+used to appear only once the page was reloaded.
+
 ### A layout save waiting out its delay is sent on a view switch and on unmount (#641)
 
 **fix:** a box dropped on the canvas is saved half a second later, and a save

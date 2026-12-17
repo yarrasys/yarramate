@@ -645,6 +645,13 @@ through your store's `writeAll`, and the host reads it back on the next mount
 the path by name without listing it is enough; a store that refuses the path
 loses the drag, silently, since presentation never fails a session.
 
+The editor holds the layout it saved, so leaving a view and coming back draws
+it and the next save keeps it (#645). It takes the layout from what it sent,
+once your host answers that save with a `layout-save-result` frame whose `ok` is
+true; a refused save changes nothing. A host written against the frames
+directly has to answer every `layout.save` with exactly one result, in the order
+the saves arrived, and the answer's `path` has to name the view's sidecar.
+
 The write follows the drop by half a second, so one drag move after another
 saves once. A drag still inside that half second when you call `unmount()`, or
 when the person opens another view, is written then and not dropped (#641): on
