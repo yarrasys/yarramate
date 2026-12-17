@@ -133,10 +133,34 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     return found
   }
 
-  it('flushes on a view change, through the latest onSaveLayout', () => {
+  it('flushes on a view change before any effect that moves the canvas to the new view, all of them plain useEffects', () => {
+    // The early send reads the canvas again, so it has to run while the canvas
+    // still draws the view that was dragged. Same-phase effects commit in
+    // source order, so it is declared above every one that moves the canvas.
+    // And they must be plain `useEffect`s: a `useLayoutEffect` runs before
+    // every `useEffect` wherever it is written, so the order alone proves
+    // nothing for one (the reviewer's mutation went unseen by a position check).
+    const flush = at(FLUSH_ON_VIEW)
+    const movers = [
+      'activeViewIdRef.current = activeViewId',
+      'const elements = graphToElements(',
+      'previousFoldedRef.current = folded ?? new Set()',
+      'applyFilter(cyRef.current, matchedIds, quickFilterText)',
+    ]
+    for (const marker of movers) {
+      const markerAt = at(marker)
+      expect(flush, `${marker} is declared above the view-switch flush`).toBeLessThan(markerAt)
+      const opener = Math.max(
+        SOURCE.lastIndexOf('useEffect(', markerAt),
+        SOURCE.lastIndexOf('useLayoutEffect(', markerAt),
+      )
+      expect(SOURCE.slice(opener, opener + 10), `${marker} sits in a plain useEffect`).toBe('useEffect(')
+    }
+    // The one layout effect in the file is the unmount flush.
+    expect(SOURCE.split('useLayoutEffect(').length - 1).toBe(1)
     // After the effect that hands the canvas the current `onSaveLayout`, so
-    // the flushed save goes through this render's closure, not the last one's.
-    expect(at(FLUSH_ON_VIEW)).toBeGreaterThan(at('onSaveLayoutRef.current = onSaveLayout'))
+    // the flush goes through this render's closure, not the last one's.
+    expect(flush).toBeGreaterThan(at('onSaveLayoutRef.current = onSaveLayout'))
   })
 
   it('flushes on unmount from a layout effect, which cleans up before the session stops its host', () => {
@@ -176,42 +200,37 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(discard).not.toContain('.flush()')
   })
 
-  it("registers route invalidation before the drag-save, so the drop's snapshot has the routes cleared", () => {
-    // Both listen to `dragfree` and cytoscape runs them in registration order.
-    // The unit tests show what each order does to the save; this pins which
-    // order the canvas registers them in.
-    expect(at('= registerRouteInvalidation(cy)')).toBeLessThan(
-      at('dragSaveHandleRef.current = registerDragSave('),
-    )
+  // Nothing about "unsettled" may stop a drop being queued: the delay saves as
+  // it always did. The checks are on the early send alone, so a condition that
+  // never clears costs that send and nothing more.
+  it('checks the canvas on the early send only, never on the drop or the delay', () => {
+    const register = SOURCE.slice(at('export function registerDragSave('), at('interface GraphCanvasProps {'))
+    const flush = register.slice(register.indexOf('const flush = () => {'), register.indexOf('const handler = () => {'))
+    expect(flush).toContain('layoutSettled(cy)')
+    expect(flush).toContain('viewSettled()')
+    expect(flush).toContain('dropGeneration === cy.scratch(LAYOUT_GENERATION)')
+    const rest = register.replace(flush, '')
+    expect(rest).not.toContain('layoutSettled(cy)')
+    expect(rest).not.toContain('viewSettled()')
   })
 
-  // A drop is ignored while the canvas is unsettled: a layout in flight, or a
-  // view whose matches have not arrived. The first is a stamp `runLayout` sets
-  // (unit-tested); the second is a flag the component sets and clears, and
-  // those two sites are what is pinned here. A flag that is set and never
-  // cleared would stop every later drag saving, so both ends are pinned.
-  it('settles a layout in a finally, so one failed run cannot stop every later save', () => {
+  it('settles a layout in a finally, so one failed run cannot leave the canvas in flight', () => {
     const run = SOURCE.slice(at('async function runLayout('), at('const nestedPairEdges = ('))
     const finallyAt = run.indexOf('} finally {')
     expect(finallyAt).toBeGreaterThan(-1)
-    expect(run.slice(finallyAt)).toContain("cy.scratch(SETTLED_GENERATION, Math.max(settled, generation))")
+    expect(run.slice(finallyAt)).toContain('cy.scratch(SETTLED_GENERATION, Math.max(settled, generation))')
   })
 
-  it('holds drops from the moment the view moves until its matches land, on its own flag', () => {
-    const arming = SOURCE.slice(at('activeViewIdRef.current = activeViewId') - 200, at('activeViewIdRef.current = activeViewId') + 40)
-    expect(arming).toContain(
-      'if (activeViewId !== activeViewIdRef.current) viewMatchesPendingRef.current = true',
-    )
+  it('compares the active view with the view whose matches were drawn, not a flag', () => {
+    expect(SOURCE).not.toContain('viewMatchesPendingRef')
+    expect(SOURCE).toContain("const drawnViewIdRef = useRef(matchedIds === null ? '' : activeViewId)")
     const landed = SOURCE.slice(at('const matchedChanged = '), at('const quickFilterChanged = '))
-    expect(landed).toContain('if (matchedChanged) viewMatchesPendingRef.current = false')
-    // Passed to the drag-save as its view gate, and not `pendingViewFitRef`,
-    // which a direction or layout change arms and the first filter effect clears.
+    expect(landed).toContain('if (matchedChanged) drawnViewIdRef.current = activeViewId')
     const registration = SOURCE.slice(
       at('dragSaveHandleRef.current = registerDragSave('),
-      at('// After each layout run places its nodes'),
+      at('// A dragged node\'s edges go back'),
     )
-    expect(registration).toContain('() => !viewMatchesPendingRef.current')
-    expect(registration).not.toContain('pendingViewFitRef')
+    expect(registration).toContain('() => drawnViewIdRef.current === activeViewIdRef.current')
   })
 
   it('hands a read-only editor a save that writes nothing, flushed or not', () => {

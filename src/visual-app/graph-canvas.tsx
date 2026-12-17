@@ -1553,10 +1553,13 @@ export interface DragSaveHandle {
   /** Cancels a queued save without unbinding the drag listener. */
   readonly cancelPending: () => void
   /**
-   * Sends a queued save now, instead of waiting out the delay (#641). Does
-   * nothing when no save is queued, so a view switch or an unmount with no
-   * drag behind it writes nothing. A store that refuses the save does not
-   * throw out of here: the failure is reported and the caller carries on.
+   * Sends a queued save now, for a view switch or an unmount (#641), but only
+   * if the canvas is still the one the box was dropped on: no layout has been
+   * requested since the drop, none is in flight, and `viewSettled` says the
+   * view on screen is the one whose matches were drawn. On any other canvas the
+   * queued save is dropped, as it always was, rather than read off elements
+   * that are being rebuilt. Does nothing when no save is queued, so a switch or
+   * an unmount with no drag behind it writes nothing.
    */
   readonly flush: () => void
   /** Unbinds the drag listener and cancels any queued save. */
@@ -1578,21 +1581,12 @@ const reportSaveFailure = (error: unknown): void => {
 // whole lifetime while still always saving against the current view and
 // calling the current prop.
 //
-// A drop is saved only on a SETTLED canvas (#641): no layout in flight
-// (`layoutSettled`), and, through `viewSettled`, no view whose matches have not
-// arrived (the canvas is then drawing the previous view's elements under the
-// new view's id).
-//
-// The payload is built when the box is dropped, not when it is sent (#641): the
-// view, the positions and the routes are what the canvas showed at the drop. The
-// delay and `flush` only send it. A canvas read at send time can be anywhere: a
-// model refresh or a fold removes and re-adds every element, which sit at
-// (0,0) until the layout answers, and a save sent then wrote every node there.
-// A second drop inside the delay replaces the first, so the newest drop wins.
-//
-// Whatever else listens to `dragfree` and edits the canvas for the drop
-// (`registerRouteInvalidation` clears the dragged node's stale routes) has to be
-// registered BEFORE this, or the snapshot is taken ahead of it.
+// The save reads the canvas when it is SENT, at the end of the delay or from
+// `flush`, never at the drop. `flush` is the only early send, and it checks
+// that the canvas has not changed under the drop first (see `DragSaveHandle`);
+// a canvas that failed the check costs the early send and nothing more, since
+// the delay still saves as it always did. `viewSettled` is the component's
+// answer to "is the view on screen the one whose matches were drawn".
 export function registerDragSave(
   cy: Core,
   getActiveViewId: () => string,
@@ -1600,30 +1594,15 @@ export function registerDragSave(
   viewSettled: () => boolean = () => true,
 ): DragSaveHandle {
   let timer: NodeJS.Timeout | null = null
-  let queued: VisualLayoutSavePayload | null = null
+  let dropGeneration: unknown
   const cancelPending = () => {
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
     }
-    queued = null
   }
-  const flush = () => {
-    const payload = queued
-    cancelPending()
-    if (payload === null) return
-    try {
-      onSaveLayout(payload)
-    } catch (error) {
-      reportSaveFailure(error)
-    }
-  }
-  const handler = () => {
-    // A drop made while the canvas is unsettled saves nothing, and keeps a
-    // good drop still waiting. Nothing the person can keep is lost: the layout
-    // on its way replaces what was dropped on screen anyway.
-    if (!layoutSettled(cy) || !viewSettled()) return
-    cancelPending()
+  const send = () => {
+    timer = null
     const projectionId = getActiveViewId()
     // The unfiltered pseudo-view is not a saved projection; the server
     // rejects a save aimed at it.
@@ -1632,12 +1611,31 @@ export function registerDragSave(
     // (ADR 0147); a canvas drawing none writes none, so a `layered` save
     // produces the bytes it always did.
     const routes = buildRouteMap(cy.edges())
-    queued = {
-      projectionId,
-      positions: buildPositionMap(cy.nodes(), viewNodeIds(cy)),
-      ...(Object.keys(routes).length === 0 ? {} : { routes }),
+    try {
+      onSaveLayout({
+        projectionId,
+        positions: buildPositionMap(cy.nodes(), viewNodeIds(cy)),
+        ...(Object.keys(routes).length === 0 ? {} : { routes }),
+      })
+    } catch (error) {
+      reportSaveFailure(error)
     }
-    timer = setTimeout(flush, DRAG_SAVE_DEBOUNCE_MS)
+  }
+  const flush = () => {
+    if (timer === null) return
+    cancelPending()
+    if (
+      dropGeneration === cy.scratch(LAYOUT_GENERATION) &&
+      layoutSettled(cy) &&
+      viewSettled()
+    ) {
+      send()
+    }
+  }
+  const handler = () => {
+    cancelPending()
+    dropGeneration = cy.scratch(LAYOUT_GENERATION)
+    timer = setTimeout(send, DRAG_SAVE_DEBOUNCE_MS)
   }
   cy.on('dragfree', 'node', handler)
   return {
@@ -1815,12 +1813,11 @@ export function GraphCanvas({
   const directionRef = useRef(direction)
   const layoutRef = useRef(layout)
   const pendingViewFitRef = useRef(false)
-  // True from the moment the active view moves until the filter result for it
-  // lands (#641). In between the canvas still draws the previous view's
-  // elements under the new view's id, so a drop made then is not saved. Its
-  // own flag, not `pendingViewFitRef`: that one is also armed by a direction
-  // or layout change and cleared by whichever filter effect runs first.
-  const viewMatchesPendingRef = useRef(false)
+  // The view whose matches were last drawn, '' while there are none (#641).
+  // Compared with the active view, never a flag that something has to clear: a
+  // view that asks for no new matches (back to one already applied) just stays
+  // different, which costs the early send on a switch and nothing else.
+  const drawnViewIdRef = useRef(matchedIds === null ? '' : activeViewId)
   const matchedIdsRef = useRef(matchedIds)
   // Seeded with the prop so the mount render never reads as "the quick filter
   // just changed" - the mount effect's own layout frames the first paint.
@@ -1862,9 +1859,14 @@ export function GraphCanvas({
   }, [effectiveRoutes])
 
   // Send a pending drag-save when the active view changes, instead of
-  // dropping the reviewer's last drag (#641). What it sends is the snapshot
-  // taken at the drop, against the view that was dragged, so it does not matter
-  // that the canvas is about to move to the new one. It does go through the
+  // dropping the reviewer's last drag (#641). The send reads the canvas again,
+  // so this effect has to run while the canvas still draws the view that was
+  // dragged: it is declared before every effect that moves the canvas to the
+  // new view (the one below that moves `activeViewIdRef`, the elements rebuild,
+  // the filter apply and the fold rebuild), and those are all plain `useEffect`s,
+  // which commit in source order. A `useLayoutEffect` anywhere in that set would
+  // run before this one whatever its position.
+  // `test/graph-canvas-effect-deps.test.ts` pins both. It goes through the
   // latest `onSaveLayout`, which the effect above has just refreshed.
   useEffect(() => {
     dragSaveHandleRef.current?.flush()
@@ -2001,13 +2003,6 @@ export function GraphCanvas({
       onContextMenuRef.current({ type: 'canvas', id: null }, pointerOf(evt))
     })
 
-    // A dragged node's edges go back to the stylesheet's straight lines: the
-    // routes they carried were computed for where the node was (ADR 0147).
-    // Registered BEFORE the drag-save, which snapshots the routes at the same
-    // `dragfree`: cytoscape runs handlers in registration order, so the other
-    // way round the save would keep the very routes this clears (#641).
-    const disposeRoutes = registerRouteInvalidation(cy)
-
     // Drag-end → debounced layout save with full position snapshot
     dragSaveHandleRef.current = registerDragSave(
       cy,
@@ -2024,8 +2019,12 @@ export function GraphCanvas({
         })
         onSaveLayoutRef.current(payload)
       },
-      () => !viewMatchesPendingRef.current,
+      () => drawnViewIdRef.current === activeViewIdRef.current,
     )
+
+    // A dragged node's edges go back to the stylesheet's straight lines: the
+    // routes they carried were computed for where the node was (ADR 0147).
+    const disposeRoutes = registerRouteInvalidation(cy)
 
     // After each layout run places its nodes, pin nodes to their saved
     // positions. The run fits after this, around the pinned positions too, and
@@ -2258,7 +2257,6 @@ export function GraphCanvas({
     ) {
       return
     }
-    if (activeViewId !== activeViewIdRef.current) viewMatchesPendingRef.current = true
     activeViewIdRef.current = activeViewId
     directionRef.current = direction
     layoutRef.current = layout
@@ -2291,9 +2289,8 @@ export function GraphCanvas({
     // `filter-result` frame.
     const matchedChanged = matchedIds !== matchedIdsRef.current
     matchedIdsRef.current = matchedIds
-    // The view's matches have landed, and the relayout below is now in flight,
-    // which holds the drops until it settles (#641).
-    if (matchedChanged) viewMatchesPendingRef.current = false
+    // These matches are the active view's (#641).
+    if (matchedChanged) drawnViewIdRef.current = activeViewId
     const quickFilterChanged = quickFilterText !== quickFilterTextRef.current
     quickFilterTextRef.current = quickFilterText
     if (pendingViewFitRef.current || matchedChanged) {
