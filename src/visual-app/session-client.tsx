@@ -12,6 +12,9 @@ import {
   changesetIsEmpty,
   initialVisualAppState,
   filterToReresolve,
+  settleAsk,
+  type Ask,
+  type AskTie,
   visualAppActionsForFrame,
   visualAppReducer,
   visualBrowserInputFor,
@@ -91,6 +94,10 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
   // model frame that re-resolved the standing filter without them would draw
   // a different closure (#473) and drop the people a shown responsibility
   // edge had walked in (#563).
+  // The Responsibility setting each filter still unanswered was asked with.
+  // The answer repeats the query and not this setting, and the picture it
+  // draws is the view's own only if the two agree (ADR 0170, rule 1).
+  const asksRef = useRef<readonly Ask[]>([])
   const filterExtrasRef = useRef<{
     readonly nesting?: readonly NestingKind[]
     readonly showResponsibility?: boolean
@@ -104,9 +111,21 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
   useEffect(() => {
     const stop = hostRef.current.open({
       frame: (frame) => {
+        let asked: { showResponsibility?: boolean; tie?: AskTie } | undefined
+        if (frame.kind === 'filter-result') {
+          const settled = settleAsk(asksRef.current, frame.result.query)
+          asked = {
+            ...(settled.showResponsibility === undefined
+              ? {}
+              : { showResponsibility: settled.showResponsibility }),
+            ...(settled.tie === undefined ? {} : { tie: settled.tie }),
+          }
+          asksRef.current = settled.rest
+        }
         for (const action of visualAppActionsForFrame(
           frame,
           filterOriginRef.current,
+          asked,
         ))
           dispatch(action)
         // A landed commit replaces the model, which invalidates the matched
@@ -123,6 +142,10 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
         const stale = filterToReresolve(frame, stateRef.current)
         if (stale !== null) {
           filterOriginRef.current = stale.source
+          asksRef.current = [
+            ...asksRef.current,
+            { query: stale.query, showResponsibility: filterExtrasRef.current.showResponsibility },
+          ]
           hostRef.current.send(
             visualBrowserInputFor(
               { kind: 'filter', query: stale.query, ...filterExtrasRef.current },
@@ -131,8 +154,16 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
           )
         }
       },
-      connected: setConnected,
-      lost: () => dispatch({ type: 'connection.lost' }),
+      connected: (up) => {
+        // Nothing asked before the socket dropped is waiting any more: an
+        // answer that comes after a reconnect was not asked for on this one.
+        if (!up) asksRef.current = []
+        setConnected(up)
+      },
+      lost: () => {
+        asksRef.current = []
+        dispatch({ type: 'connection.lost' })
+      },
       session: () => ({
         lastSequence: stateRef.current.lastSequence,
         closed: stateRef.current.lifecycle === 'closed',
@@ -200,6 +231,7 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
         ...(nesting === undefined ? {} : { nesting }),
         ...(showResponsibility === undefined ? {} : { showResponsibility }),
       }
+      asksRef.current = [...asksRef.current, { query, showResponsibility }]
       send({ kind: 'filter', query, ...filterExtrasRef.current })
     },
     [send],

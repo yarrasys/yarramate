@@ -17,6 +17,8 @@ import {
   changesetIsEmpty,
   filterToReresolve,
   initialVisualAppState,
+  pictureOf,
+  settleAsk,
   visualAppActionsForFrame,
   visualAppReducer,
   visualAppSnapshotFrom,
@@ -438,6 +440,7 @@ describe("visualAppReducer model rendering", () => {
       matchedIds: ["node1"],
       excluded: [],
       source: "panel",
+      picture: { viewId: "", own: false },
     });
     expect(next.quickFilterText).toBe("checkout");
   });
@@ -1438,11 +1441,13 @@ describe("visualAppReducer filter state", () => {
       (state, action) => visualAppReducer(state, action),
       activeState,
     );
+    // A panel filter draws something no view describes (ADR 0170).
     expect(filtered.activeFilter).toEqual({
       query,
       matchedIds,
       excluded: [],
       source: "panel",
+      picture: { viewId: "", own: false },
     });
   });
   it("applies a filter with chat source from chat response", () => {
@@ -1469,6 +1474,7 @@ describe("visualAppReducer filter state", () => {
       // claiming the query dropped nothing would be an invention.
       excluded: null,
       source: "chat",
+      picture: { viewId: "", own: false },
     });
   });
 
@@ -1584,6 +1590,7 @@ describe("visualAppReducer filter state", () => {
       matchedIds: ["node4", "node5"],
       excluded: [],
       source: "chat",
+      picture: { viewId: "", own: false },
     });
   });
 
@@ -1800,6 +1807,7 @@ describe("filterToReresolve", () => {
       matchedIds,
       excluded: [],
       source,
+      picture: { viewId: "", own: false },
     },
   });
 
@@ -1855,6 +1863,7 @@ describe("filterToReresolve", () => {
             matchedIds: ["checkout"],
             excluded: [],
             source: "view",
+            picture: { viewId: "", own: false },
           },
         },
       ),
@@ -1894,6 +1903,7 @@ describe("filterToReresolve", () => {
             matchedIds: ["checkout"],
             excluded: [],
             source: "editor",
+            picture: { viewId: "", own: false },
           },
         },
       ),
@@ -2289,5 +2299,241 @@ describe("a membership edit under a rename", () => {
     });
 
     expect(removed.pendingChangeset.viewOperations).toEqual([renamed]);
+  });
+});
+
+// Whose picture a filter answer drew (ADR 0170, rules 1 to 3). The record is
+// written for the view this names, and a layout places boxes in it only where
+// `own` says the picture is that view's whole own.
+describe("which view a filter answer's picture belongs to", () => {
+  const summary = (
+    id: string,
+    query: VisualViewSummary["query"],
+    showResponsibility?: boolean,
+  ): VisualViewSummary => ({
+    id,
+    title: id,
+    description: "",
+    query,
+    presentation: {
+      title: id,
+      description: "",
+      ...(showResponsibility === undefined ? {} : { showResponsibility }),
+    },
+    path: `.yarramate/projections/${id}.yaml`,
+    subjectCount: 1,
+  });
+  const apps = summary("apps", { layers: ["application"] });
+  const actors = summary("actors", { layers: ["business"] });
+  const stateOf = (activeView: string, views: readonly VisualViewSummary[]) => ({
+    views,
+    activeView,
+  });
+  const answer = (
+    q: ProjectionQuery,
+    source: FilterSource = "view",
+    showResponsibility?: boolean,
+  ) => ({
+    query: q,
+    source,
+    ...(showResponsibility === undefined ? {} : { showResponsibility }),
+  });
+
+  it("is the view whose query it repeats, and its own picture", () => {
+    expect(pictureOf(stateOf("apps", [apps, actors]), answer({ layers: ["application"] }, "view", false))).toEqual({
+      viewId: "apps",
+      own: true,
+    });
+  });
+
+  it("is the same whatever order the query's keys were written in (rule 1)", () => {
+    const two = summary("two", { layers: ["application"], kinds: ["node"] });
+    expect(
+      pictureOf(stateOf("two", [two]), answer({ kinds: ["node"], layers: ["application"] }, "view", false)).own,
+    ).toBe(true);
+  });
+
+  it("is not the view's own when it was asked with another Responsibility setting (rule 1)", () => {
+    // The answer repeats the query and not the setting; the editor remembers
+    // which it asked with. A view that shows Responsibility, answered with the
+    // setting off, is the same query drawing a different picture.
+    const withResponsibility = summary("apps", { layers: ["application"] }, true);
+    const open = stateOf("apps", [withResponsibility]);
+    expect(pictureOf(open, answer({ layers: ["application"] }, "view", false))).toEqual({
+      viewId: "apps",
+      own: false,
+    });
+    expect(pictureOf(open, answer({ layers: ["application"] }, "view", true)).own).toBe(true);
+    // An answer nobody can say the setting of is read as the setting being off.
+    expect(pictureOf(stateOf("apps", [apps]), answer({ layers: ["application"] })).own).toBe(true);
+    expect(pictureOf(open, answer({ layers: ["application"] })).own).toBe(false);
+  });
+
+  it("belongs to the open view when two views ask the same query (rule 2)", () => {
+    const twin = summary("twin", { layers: ["application"] });
+    expect(pictureOf(stateOf("twin", [apps, twin]), answer({ layers: ["application"] }, "view", false)).viewId).toBe("twin");
+    expect(pictureOf(stateOf("apps", [apps, twin]), answer({ layers: ["application"] }, "view", false)).viewId).toBe("apps");
+  });
+
+  it("belongs to the view it was asked for, even after the reviewer opened another (rule 3)", () => {
+    // B's answer lands while C is open: it is B's picture, not C's.
+    expect(
+      pictureOf(stateOf("actors", [apps, actors]), answer({ layers: ["application"] }, "view", false)),
+    ).toEqual({ viewId: "apps", own: true });
+  });
+
+  it("belongs to no view when a panel, a chat or a focus asked", () => {
+    for (const source of ["panel", "chat", "focus"] as const) {
+      expect(pictureOf(stateOf("apps", [apps]), answer({ layers: ["application"] }, source, false))).toEqual({
+        viewId: "",
+        own: false,
+      });
+    }
+  });
+
+  it("belongs to the open view but is never its own while the query is being edited", () => {
+    expect(
+      pictureOf(stateOf("apps", [apps]), answer({ layers: ["application", "business"] }, "editor", false)),
+    ).toEqual({ viewId: "apps", own: false });
+    expect(pictureOf(stateOf("", [apps]), answer({ layers: ["x"] }, "editor", false))).toEqual({
+      viewId: "",
+      own: false,
+    });
+  });
+
+  it("belongs to nobody when no view asks this query and it claims to be a view's", () => {
+    expect(pictureOf(stateOf("apps", [apps]), answer({ layers: ["other"] }, "view", false)).viewId).toBe("");
+  });
+
+  it("is carried on the standing filter by the reducer", () => {
+    const state: VisualAppState = {
+      ...initialVisualAppState,
+      views: [apps],
+      activeView: "apps",
+    };
+    const next = visualAppReducer(state, {
+      type: "filter.applied",
+      query: { layers: ["application"] },
+      matchedIds: ["a"],
+      excluded: [],
+      source: "view",
+      showResponsibility: false,
+    });
+    expect(next.activeFilter?.picture).toEqual({ viewId: "apps", own: true });
+  });
+});
+
+// An answer is tied to its ask by the query it repeats, never by its place in a
+// queue, so an answer a host dropped, repeated, delayed or invented cannot leave
+// later pictures tied to the wrong ask (ADR 0170, rule 1). Every doubt fails
+// towards "not the view's own picture, nothing placed".
+describe("settleAsk", () => {
+  const q = (name: string): ProjectionQuery => ({ layers: [name] });
+  const ask = (name: string, showResponsibility: boolean | undefined) => ({
+    query: q(name),
+    showResponsibility,
+  });
+
+  it("settles the ask that carried the query", () => {
+    const settled = settleAsk([ask("a", false), ask("b", true)], q("b"));
+    expect(settled.showResponsibility).toBe(true);
+    expect(settled.tie).toBeUndefined();
+  });
+
+  it("a dropped answer: the newest ask is settled, the older ones are forgotten, and the lost one's late answer is unasked", () => {
+    // `a` was asked, its answer never came; `b` was asked and answered.
+    const first = settleAsk([ask("a", true), ask("b", false)], q("b"));
+    expect(first.showResponsibility).toBe(false);
+    expect(first.rest).toEqual([]);
+    // If the lost answer turns up later it finds nobody who asked.
+    expect(settleAsk(first.rest, q("a")).tie).toBe("unasked");
+  });
+
+  it("a duplicate answer: the second finds no ask and is unasked", () => {
+    const first = settleAsk([ask("a", false)], q("a"));
+    expect(first.tie).toBeUndefined();
+    expect(settleAsk(first.rest, q("a")).tie).toBe("unasked");
+  });
+
+  it("an answer nobody asked for is unasked, and leaves the waiting asks alone", () => {
+    const asks = [ask("a", true)];
+    const settled = settleAsk(asks, q("z"));
+    expect(settled.tie).toBe("unasked");
+    expect(settled.showResponsibility).toBeUndefined();
+    expect(settled.rest).toBe(asks);
+  });
+
+  it("an unasked answer in front of a waiting ask does not shift the ties of the ones behind it", () => {
+    const asks = [ask("a", true), ask("b", false)];
+    const stray = settleAsk(asks, q("z"));
+    const a = settleAsk(stray.rest, q("a"));
+    expect(a.showResponsibility).toBe(true);
+    expect(settleAsk(a.rest, q("b")).showResponsibility).toBe(false);
+  });
+
+  it("two asks with the same query and different settings in flight together cannot be told apart: ambiguous, and neither answer is the view's own", () => {
+    const asks = [ask("a", true), ask("a", false)];
+    const first = settleAsk(asks, q("a"));
+    expect(first.tie).toBe("ambiguous");
+    expect(first.showResponsibility).toBeUndefined();
+    // The second answer finds nothing waiting: unasked, so no view either.
+    expect(settleAsk(first.rest, q("a")).tie).toBe("unasked");
+  });
+
+  it("two asks with the same query and the same setting are not ambiguous", () => {
+    const settled = settleAsk([ask("a", false), ask("a", undefined)], q("a"));
+    expect(settled.tie).toBeUndefined();
+    expect(settled.showResponsibility).toBeUndefined();
+  });
+
+  it("reads the same query written in another key order", () => {
+    const asks = [{ query: { layers: ["x"], kinds: ["k"] } as ProjectionQuery, showResponsibility: true }];
+    expect(settleAsk(asks, { kinds: ["k"], layers: ["x"] } as ProjectionQuery).showResponsibility).toBe(true);
+  });
+});
+
+describe("what a tied or untied answer's picture is", () => {
+  const apps: VisualViewSummary = {
+    id: "apps",
+    title: "apps",
+    description: "",
+    query: { layers: ["application"] },
+    presentation: { title: "apps", description: "" },
+    path: ".yarramate/projections/apps.yaml",
+    subjectCount: 1,
+  };
+  const open = { views: [apps], activeView: "apps" };
+  const answer = { query: apps.query, source: "view" as const, showResponsibility: false };
+
+  it("an unasked answer belongs to no view, even when a view asks that very query", () => {
+    expect(pictureOf(open, { ...answer, tie: "unasked" })).toEqual({ viewId: "", own: false });
+  });
+
+  it("an ambiguous answer belongs to the view but is not its own", () => {
+    expect(pictureOf(open, { ...answer, tie: "ambiguous" })).toEqual({ viewId: "apps", own: false });
+  });
+
+  it("the reducer carries the tie through to the standing filter", () => {
+    const state: VisualAppState = { ...initialVisualAppState, views: [apps], activeView: "apps" };
+    const next = visualAppReducer(state, {
+      type: "filter.applied",
+      query: apps.query,
+      matchedIds: ["a"],
+      excluded: [],
+      source: "view",
+      tie: "unasked",
+    });
+    expect(next.activeFilter?.picture).toEqual({ viewId: "", own: false });
+    // The matches are still drawn: only the picture's owner is withheld.
+    expect(next.activeFilter?.matchedIds).toEqual(["a"]);
+  });
+
+  it("the frame becomes an action that names the tie", () => {
+    const actions = visualAppActionsForFrame(
+      { kind: "filter-result", result: { query: apps.query, matchedIds: ["a"], excluded: [] } },
+      "view",
+      { tie: "ambiguous" },
+    );
+    expect(actions[0]).toMatchObject({ type: "filter.applied", tie: "ambiguous" });
   });
 });

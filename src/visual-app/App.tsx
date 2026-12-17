@@ -4,6 +4,13 @@ import {
   type DecorationMap,
 } from "./graph-canvas.js";
 import {
+  createArrangements,
+  layoutPayload,
+  NO_PICTURE,
+  type Arrangements,
+  type Folds,
+} from "./arrangements.js";
+import {
   resolveBranding,
   type Branding,
   type ResolvedBranding,
@@ -52,7 +59,7 @@ import type { YarramateOperation } from "../operations.js";
 import type {
   VisualChoicePresentPayload,
   VisualDiagnostic,
-  VisualLayoutSavePayload,
+  VisualLayoutRoutes,
   VisualPatternOption,
   VisualViewOperation,
   VisualViewSummary,
@@ -120,6 +127,11 @@ import type { CanvasGraph } from "../graph-projection.js";
  * strip carries the facts and the controls above it, and the conversation is a
  * panel the reviewer sizes or puts away without losing what it holds.
  */
+
+// Stable empties, so a model frame without routes or folds does not look like a
+// new copy to the canvas on every render.
+const NO_ROUTES: Readonly<Record<string, VisualLayoutRoutes>> = {};
+const NO_FOLDS: Readonly<Record<string, Folds>> = {};
 
 const SPEAKERS: Readonly<Record<VisualAppRecord["speaker"], string>> = {
   reviewer: "You",
@@ -369,6 +381,7 @@ const DiagramWorkspace = ({
   onSelect,
   onCanvasMenu,
   onClearFilter,
+  arrangements,
   onSaveLayout,
   onCanvasReady,
   onQuickFilterChange,
@@ -459,7 +472,10 @@ const DiagramWorkspace = ({
     position: { readonly x: number; readonly y: number },
   ) => void;
   readonly onClearFilter: () => void;
-  readonly onSaveLayout: (payload: VisualLayoutSavePayload) => void;
+  /** The arrangement record every view keeps (ADR 0170), one per editor. */
+  readonly arrangements: Arrangements;
+  /** Writes one view's record. Nothing about the canvas goes into it. */
+  readonly onSaveLayout: (viewId: string) => void;
   readonly onCanvasReady: (png: (() => string) | null, fit?: () => void) => void;
   readonly onQuickFilterChange: (text: string) => void;
   readonly view: VisualViewSummary | null;
@@ -734,13 +750,17 @@ const DiagramWorkspace = ({
             layout={layout}
             showKindLabels={showKindLabels}
             stylePreset={stylePreset}
-            savedPositions={state.model.layouts[state.activeView]}
-            savedRoutes={state.model.routes?.[state.activeView]}
+            arrangements={arrangements}
+            hostedLayouts={state.model.layouts}
+            hostedRoutes={state.model.routes ?? NO_ROUTES}
+            hostedFolds={state.model.folds ?? NO_FOLDS}
+            picture={state.activeFilter?.picture ?? NO_PICTURE}
             // A read-only drag still moves the node - arranging what is on
-            // screen is reading - but the debounced save it would queue goes
-            // nowhere: nothing a viewer does may write. The saved-layout pill
-            // keeps working either way; Discard is session-local.
-            onSaveLayout={readOnly ? () => undefined : onSaveLayout}
+            // screen is reading - but it records nothing and saves nothing:
+            // nothing a viewer does may write. The saved-layout pill keeps
+            // working either way; Discard is session-local.
+            keepsDrops={!readOnly}
+            onSaveLayout={onSaveLayout}
             // No palette in a read-only mount, so nothing honest could drop:
             // an undefined handler makes the canvas refuse the drag itself.
             onKindDrop={readOnly ? undefined : onKindDrop}
@@ -1514,6 +1534,9 @@ export const App = ({
    */
   readonly onReady?: (pointer: EditorPointer) => void;
 }) => {
+  // One arrangement record per editor (ADR 0170). Held here, above the canvas,
+  // so it outlives a canvas that is remounted and is the one thing a save reads.
+  const [arrangements] = useState(createArrangements);
   const {
     state,
     connected,
@@ -2585,17 +2608,25 @@ export const App = ({
             )
           }
           onClearFilter={clearFilter}
-          onSaveLayout={(payload) =>
-            // The reader's fold overrides ride with every save, in full, the
-            // way the sidecar is documented to hold them (#473). The canvas
-            // knows positions and routes; which boxes the reader opened or
-            // shut is workspace state, so it joins here.
-            saveLayout({
-              ...payload,
+          arrangements={arrangements}
+          onSaveLayout={(viewId) => {
+            // A save writes the view's arrangement record (ADR 0170), never a
+            // reading of the canvas. The reader's fold overrides ride with
+            // every save, in full, the way the sidecar is documented to hold
+            // them (#473): which boxes the reader opened or shut is workspace
+            // state, so it joins here.
+            const folds = {
               folded: [...workspace.folded],
               unfolded: [...workspace.unfolded],
-            })
-          }
+            };
+            const payload = layoutPayload(
+              arrangements,
+              viewId,
+              state.model?.graph.nodes.map((node) => node.id) ?? [],
+              folds,
+            );
+            if (payload !== null) saveLayout(payload);
+          }}
           onCanvasReady={(png, fit) => {
             canvasPngRef.current = png;
             canvasFitRef.current = png === null ? null : (fit ?? null);

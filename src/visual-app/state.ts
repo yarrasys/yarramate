@@ -20,6 +20,7 @@ import {
   sameDocument,
   withMembership,
 } from "../adapters/visual/view-identity.js";
+import { NO_PICTURE, stableText, type Picture } from "./arrangements.js";
 import type { YarramateOperation } from "../operations.js";
 import type { NestingKind } from "../nesting.js";
 import type {
@@ -76,6 +77,13 @@ export interface ActiveFilter {
    */
   readonly excluded: readonly ProjectionExclusion[] | null;
   readonly source: FilterSource;
+  /**
+   * Whose picture this answer drew (ADR 0170): the view it belongs to and
+   * whether it is that view's OWN, drawn with the view's own query and its
+   * own Responsibility setting. What a layout places in a view's arrangement
+   * record, and where a drop goes, is decided by this and nothing else.
+   */
+  readonly picture: Picture;
 }
 
 /** How long after losing the socket the server still holds this session. */
@@ -230,6 +238,14 @@ export type VisualAppAction =
       /** `null` where the answer did not carry them, never `[]`. */
       readonly excluded: readonly ProjectionExclusion[] | null;
       readonly source: FilterSource;
+      /**
+       * The Responsibility setting this answer was ASKED with, which only the
+       * browser knows: the answer repeats the query and not the setting
+       * (ADR 0170, rule 1). Absent where the browser cannot say.
+       */
+      readonly showResponsibility?: boolean;
+      /** Set where the answer could not be tied to a single ask (see `settleAsk`). */
+      readonly tie?: AskTie;
     }
   | { readonly type: "filter.cleared" }
   | { readonly type: "quickFilter.changed"; readonly text: string }
@@ -686,6 +702,7 @@ const transition = (
           matchedIds: action.matchedIds,
           excluded: action.excluded,
           source: action.source,
+          picture: pictureOf(state, action),
         },
         // Only a view's own query leaves its name standing. A filter from the
         // panel or from chat draws something the named view does not describe,
@@ -1140,6 +1157,10 @@ export const filterToReresolve = (
 export const visualAppActionsForFrame = (
   frame: VisualServerFrame,
   filterOrigin: FilterSource = "panel",
+  asked?: {
+    readonly showResponsibility?: boolean | undefined;
+    readonly tie?: AskTie | undefined;
+  },
 ): readonly VisualAppAction[] => {
   switch (frame.kind) {
     case "ready":
@@ -1180,6 +1201,10 @@ export const visualAppActionsForFrame = (
           matchedIds: frame.result.matchedIds,
           excluded: frame.result.excluded,
           source: filterOrigin,
+          ...(asked?.showResponsibility === undefined
+            ? {}
+            : { showResponsibility: asked.showResponsibility }),
+          ...(asked?.tie === undefined ? {} : { tie: asked.tie }),
         },
       ];
     case "response":
@@ -1263,4 +1288,98 @@ export const visualAppActionsForFrame = (
     case "layout-save-result":
       return [{ type: "layout.saved", result: frame.result }];
   }
+};
+
+/**
+ * Whose picture a filter answer drew (ADR 0170, rules 1 to 3).
+ *
+ * Only an answer to a view's query (or that query being edited) belongs to a
+ * view; a panel, chat or focus filter draws something no view describes. Where
+ * more than one view asks the same query, the answer belongs to the OPEN one
+ * (rule 2); otherwise it belongs to the view whose query it repeats, which is
+ * not the open one when the reviewer has already moved on. An `editor` answer
+ * is the open view's, with a query it does not yet have, so it is never the
+ * view's own picture. The picture is the view's OWN only when the query is
+ * equal AND the Responsibility setting the answer was asked with is the one the
+ * view declares (rule 1).
+ */
+export const pictureOf = (
+  state: Pick<VisualAppState, "views" | "activeView">,
+  answer: {
+    readonly query: ProjectionQuery;
+    readonly source: FilterSource;
+    readonly showResponsibility?: boolean;
+    readonly tie?: AskTie;
+  },
+): Picture => {
+  if (answer.source !== "view" && answer.source !== "editor") return NO_PICTURE;
+  // Nobody asked for this answer: it belongs to no view.
+  if (answer.tie === "unasked") return NO_PICTURE;
+  const asks = (view: VisualViewSummary): boolean =>
+    sameQuery(view.query, answer.query);
+  const open = state.views.find(({ id }) => id === state.activeView);
+  if (answer.source === "editor") {
+    return open === undefined ? NO_PICTURE : { viewId: open.id, own: false };
+  }
+  const ambiguous = answer.tie === "ambiguous";
+  const view = open !== undefined && asks(open) ? open : state.views.find(asks);
+  if (view === undefined) return NO_PICTURE;
+  return {
+    viewId: view.id,
+    // A setting nobody stated is the off one, as the server reads it.
+    own:
+      !ambiguous &&
+      (answer.showResponsibility ?? false) ===
+        (view.presentation?.showResponsibility ?? false),
+  };
+};
+
+// Two queries are the same query when they say the same thing, whatever order
+// a host wrote the keys in.
+const sameQuery = (a: ProjectionQuery, b: ProjectionQuery): boolean =>
+  stableText(a) === stableText(b);
+
+/**
+ * The filters this browser has asked and not had answered, oldest first, with
+ * the Responsibility setting each carried (ADR 0170, rule 1).
+ *
+ * An answer is tied to its ask by what it carries, which is the query it
+ * repeats, never by its place in a queue: a host that drops an answer, answers
+ * twice, answers after a reconnect or pushes a result nobody asked for would
+ * otherwise leave every later picture tied to the wrong ask. The newest ask
+ * with that query is the one answered, and every older ask is forgotten (its
+ * answer, if it ever comes, is an unasked one). Every doubt fails towards "not
+ * the view's own picture, nothing placed":
+ *
+ * - no ask carries the query: the answer was never asked for (`unasked`), so
+ *   its picture belongs to no view and nothing is recorded against it;
+ * - asks with that query were in flight with different Responsibility settings:
+ *   the answers cannot be told apart (`ambiguous`), so neither is the view's
+ *   own, and the second of them finds no ask and is unasked.
+ */
+export interface Ask {
+  readonly query: ProjectionQuery;
+  readonly showResponsibility: boolean | undefined;
+}
+export type AskTie = "unasked" | "ambiguous";
+export const settleAsk = (
+  asks: readonly Ask[],
+  answered: ProjectionQuery,
+): {
+  readonly showResponsibility: boolean | undefined;
+  readonly tie?: AskTie;
+  readonly rest: readonly Ask[];
+} => {
+  const matching = asks.filter((ask) => sameQuery(ask.query, answered));
+  if (matching.length === 0) {
+    return { showResponsibility: undefined, tie: "unasked", rest: asks };
+  }
+  const newest = asks.lastIndexOf(matching[matching.length - 1]!);
+  const rest = asks.slice(newest + 1);
+  // A setting nobody stated is the off one, as the server reads it.
+  const settings = new Set(matching.map((ask) => ask.showResponsibility ?? false));
+  if (settings.size > 1) {
+    return { showResponsibility: undefined, tie: "ambiguous", rest };
+  }
+  return { showResponsibility: matching[matching.length - 1]!.showResponsibility, rest };
 };

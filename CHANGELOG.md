@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+### A layout save writes the view's arrangement, not a reading of the canvas (#647, #645, #646, ADR 0170)
+
+**fix:** a drag saved whatever the canvas looked like at the moment the save was
+sent, and the canvas is only sometimes a faithful picture of the view: while a
+layout is running, after a refresh, with a quick filter hiding boxes, with a
+narrowed query or the Responsibility setting flipped, with another view's boxes
+on screen, or with a box folded. Measured on main in a hand-arranged view of 15
+boxes, reopened from the saved file, most of those lost between one and five of
+the boxes you had placed or wrote them all at (0,0); leaving a view and coming
+back and then dragging again saved a layout without the first drag. Now a save
+writes the editor's own record of the view: only a finished layout over the
+view's whole own picture (its own query and Responsibility setting, no quick
+filter) places boxes nobody has pinned, and a drop moves the boxes you dropped.
+Nothing the canvas is doing can stop a save or change what it holds, and a
+box you placed is never moved by a layout that was already running. A box that
+is folded keeps its hidden parts where they were and they move with it, and
+dragging a folded box carries its parts, so they are no longer saved on one
+point. Files an earlier version wrote with two boxes that contain nothing
+on exactly one point are read as unsaved for those boxes, and they are laid
+out again.
+
+What you will see:
+
+- After your first drag in a view, "Saved layout in force" shows at once and
+  the whole view is pinned: changing Layout or Direction no longer moves that
+  view until you press Discard. Before, it moved the boxes you had not dragged.
+- A drag the host refuses stays where you dropped it and goes out with the next
+  save, so a refused save no longer drops the first of two drags.
+- Dragging in the first view the editor opens, before its boxes have arrived,
+  saves nothing for that one drop (there is no picture of the view to record it
+  against). After a switch the drop is saved to the view whose boxes
+  were on screen.
+- A read-only editor records no drops and writes nothing, as before.
+
+The frames, the sidecar's shape and an ordinary save's bytes are unchanged. A
+save can name a view the person has just left, and a first save can hold one box
+(one dropped before any layout of the view finished; the layout that lands next
+places the others around it and pins the view); see
+`docs/CONSUMING-YARRAMATE.md`. This also removes #644's four canvas checks on the
+early send at a view switch or unmount: a drop is always in the record, so there
+is nothing to check.
+
 ### A fold keeps its box under your eye by moving the view, not the boxes (#647, ADR 0170)
 
 **fix:** folding or unfolding a box laid the view out again and then slid every

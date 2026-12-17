@@ -1219,6 +1219,10 @@ observations:
     result: confirmed
     evidence:
       uri: repo:src/visual-app/edge-routes.ts
+  - subject: visual-arrangements-source
+    result: confirmed
+    evidence:
+      uri: repo:src/visual-app/arrangements.ts
   - subject: visual-layout-controls-source
     result: confirmed
     evidence:

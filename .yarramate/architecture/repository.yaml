@@ -710,6 +710,10 @@ concepts:
     kind: repository-file
     name: src/visual-app/edge-routes.ts
     status: current
+  - id: visual-arrangements-source
+    kind: repository-file
+    name: src/visual-app/arrangements.ts
+    status: current
   - id: visual-layout-controls-source
     kind: repository-file
     name: src/visual-app/layout-controls.tsx
@@ -1650,6 +1654,10 @@ relationships:
   - id: visual-edge-routes-realizes-browser
     kind: realization
     from: visual-edge-routes-source
+    to: visual-browser
+  - id: visual-arrangements-realizes-browser
+    kind: realization
+    from: visual-arrangements-source
     to: visual-browser
   - id: visual-layout-controls-realizes-browser
     kind: realization

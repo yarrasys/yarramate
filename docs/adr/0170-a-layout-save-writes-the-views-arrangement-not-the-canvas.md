@@ -161,10 +161,24 @@ is not panned. A run that a newer layout superseded while it waited moves
 nothing either.
 
 **Build state when this was written.** The hosts' half of slice 1 (#650) and the
-viewport move are written. Slices 2 to 4 are not built. The prototype of the
-record is a reference for them, not a patch to merge: it changes about 140 lines
-of the canvas and breaks 23 of 1,209 related tests, most of which pin the old
-save rule by name.
+viewport move are written, and so is slice 2: the record
+(`src/visual-app/arrangements.ts`), the filter answer's picture, the layout
+ticket, and the drop that goes into the record. Slices 3 and 4 are not built.
+The prototype was a reference for slice 2, not a patch, and slice 2 changed its
+shape in three places. A model frame is compared with the record by content,
+folds included, not by JSON text. The first drop pins the whole view at once, not
+at the save, so a layout that lands in the half second before the save cannot
+re-place the other boxes. And the early send at a view switch or an unmount has
+no canvas check, because a drop is always in the record. Three decisions of the
+lead's review are built in too. A drop before any layout of the view has landed
+records the dropped box alone, and the layout that lands next places the rest
+around it and pins the view. An answer is tied to its ask by the query it
+repeats (the newest ask with that query, older ones forgotten), never by its
+place in a queue; an answer nobody asked for belongs to no view, two asks that
+differ only in the Responsibility setting cannot be told apart so neither is the
+view's own, and every waiting ask is forgotten when the connection goes. A model
+frame that differs from what the editor sent wins for every box except those
+dropped since the last save.
 
 ## Rules for slice 2
 
