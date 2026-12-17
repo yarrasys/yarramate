@@ -3067,6 +3067,100 @@ presentation:
     socket.close();
   });
 
+  // What the server holds for a view after a save is what it wrote (#650): a
+  // save that carries no routes, or no fold state, writes a sidecar without
+  // them, and the entry kept from the save before must not come back on the
+  // next `model` frame (the next drag would write it into the file).
+  it("holds for a view exactly what its last save wrote, routes and folds included (#650)", async () => {
+    await withWorkspace();
+    await mkdir(join(baseDir, ".yarramate/visual-layout"), { recursive: true });
+    await writeFile(
+      join(baseDir, ".yarramate/visual-layout/elsewhere.yaml"),
+      [
+        "format: yarramate/visual-layout/v1",
+        "projectionId: elsewhere",
+        "positions:",
+        "  a: { x: 1, y: 2 }",
+        "folded: [a]",
+        "unfolded: []",
+        "routes:",
+        "  a-serves-b:",
+        "    points: [{ x: 0, y: 0 }, { x: 10, y: 0 }]",
+        "    labelAt: null",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const server = await start();
+    const { cookie } = await bootstrap(server);
+    const socket = await openBrowserSocket(server, cookie);
+    await nextFrame(socket, "ready");
+
+    const route = { points: [{ x: 0, y: 0 }, { x: 10, y: 0 }], labelAt: null };
+    const positions = { user: { x: 300, y: 400 } };
+    const save = async (extra: Record<string, unknown>) => {
+      const answer = nextFrame(socket, "layout-save-result");
+      socket.send(
+        JSON.stringify({
+          type: "layout.save",
+          lastAcknowledgedSequence: 0,
+          payload: { projectionId: "seeded", positions, ...extra },
+        }),
+      );
+      expect((await answer).result).toMatchObject({ ok: true });
+    };
+    let committed = 0;
+    const refresh = async () => {
+      committed += 1;
+      const done = await sendCommit(socket, {
+        viewOperations: [
+          {
+            op: "write-view",
+            path: `.yarramate/projections/refresh-${committed}.yaml`,
+            projection: projection(`refresh-${committed}`, "Refresh"),
+          },
+        ],
+      });
+      expect(done.result).toMatchObject({ ok: true });
+      return (await nextFrame(socket, "model")).model;
+    };
+    const onDisk = async () =>
+      readFile(join(baseDir, ".yarramate/visual-layout/seeded.yaml"), "utf8");
+
+    await save({ routes: { "user-serves-user": route }, folded: [], unfolded: ["user"] });
+    const withRoutes = await refresh();
+    expect(withRoutes.routes?.seeded).toEqual({ "user-serves-user": route });
+    expect(withRoutes.folds?.seeded).toEqual({ folded: [], unfolded: ["user"] });
+
+    await save({ folded: [], unfolded: ["user"] });
+    expect(await onDisk()).not.toContain("routes");
+    const withoutRoutes = await refresh();
+    expect(withoutRoutes.routes?.seeded).toBeUndefined();
+    expect(withoutRoutes.folds?.seeded).toEqual({ folded: [], unfolded: ["user"] });
+    expect(withoutRoutes.layouts.seeded).toEqual(positions);
+
+    await save({});
+    expect(await onDisk()).not.toMatch(/folded/);
+    const bare = await refresh();
+    expect(bare.folds?.seeded).toBeUndefined();
+    expect(bare.routes?.seeded).toBeUndefined();
+
+    // A browser that opens now is handed the same.
+    const again = await openBrowserSocket(server, cookie);
+    const ready = await nextFrame(again, "ready");
+    expect(ready.snapshot.model.routes?.seeded).toBeUndefined();
+    expect(ready.snapshot.model.folds?.seeded).toBeUndefined();
+
+    // Another view's entries are not the save's to touch.
+    for (const model of [bare, ready.snapshot.model]) {
+      expect(model.routes?.elsewhere).toEqual({ "a-serves-b": route });
+      expect(model.folds?.elsewhere).toEqual({ folded: ["a"], unfolded: [] });
+      expect(model.layouts.elsewhere).toEqual({ a: { x: 1, y: 2 } });
+    }
+    socket.close();
+    again.close();
+  });
+
   it("writes a projection a commit staged", async () => {
     await withWorkspace();
     const server = await start();

@@ -4,6 +4,7 @@ import {
   isLayoutSidecarPath,
   layoutSidecarPath,
   readLayoutSidecars,
+  withSavedSidecar,
 } from '../src/adapters/visual/layout-sidecar.js'
 
 // One reader for both hosts (#503). What it accepts is the sidecar schema;
@@ -83,5 +84,52 @@ describe('the sidecar path', () => {
     expect(isLayoutSidecarPath(`${LAYOUT_SIDECAR_DIR}/nested/apps.yaml`)).toBe(false)
     expect(isLayoutSidecarPath(`${LAYOUT_SIDECAR_DIR}/notes.md`)).toBe(false)
     expect(isLayoutSidecarPath(`${LAYOUT_SIDECAR_DIR}-old/apps.yaml`)).toBe(false)
+  })
+})
+
+// What a host holds for a view after a save is what the save wrote (#650).
+describe('withSavedSidecar', () => {
+  const route = { points: [{ x: 0, y: 0 }, { x: 10, y: 0 }], labelAt: null }
+  const held = (extra = {}) =>
+    ({
+      layouts: { apps: { a: { x: 1, y: 1 } }, other: { b: { x: 2, y: 2 } } },
+      folds: { apps: { folded: ['a'], unfolded: [] }, other: { folded: [], unfolded: ['b'] } },
+      routes: { apps: { 'a-b': route }, other: { 'b-c': route } },
+      ...extra,
+    }) as unknown as Parameters<typeof withSavedSidecar>[0]
+  const positions = { a: { x: 9, y: 9 } }
+
+  it('replaces the view\'s entries with what the save carried and leaves the other view alone', () => {
+    const next = withSavedSidecar(held(), {
+      projectionId: 'apps',
+      positions,
+      folded: [],
+      unfolded: ['a'],
+      routes: { 'a-c': route },
+    })
+    expect(next.layouts).toEqual({ apps: positions, other: { b: { x: 2, y: 2 } } })
+    expect(next.folds).toEqual({ apps: { folded: [], unfolded: ['a'] }, other: { folded: [], unfolded: ['b'] } })
+    expect(next.routes).toEqual({ apps: { 'a-c': route }, other: { 'b-c': route } })
+  })
+
+  it('drops the routes a save did not carry, and the fold state it did not carry', () => {
+    const next = withSavedSidecar(held(), { projectionId: 'apps', positions })
+    expect(next.routes).toEqual({ other: { 'b-c': route } })
+    expect(next.folds).toEqual({ other: { folded: [], unfolded: ['b'] } })
+  })
+
+  it('treats one fold list as a stated fold, as a reload does', () => {
+    const next = withSavedSidecar(held(), { projectionId: 'apps', positions, folded: ['a'] })
+    expect(next.folds?.apps).toEqual({ folded: ['a'], unfolded: [] })
+  })
+
+  it('leaves a map out once it is empty, as a reload leaves it out', () => {
+    const only = held({
+      folds: { apps: { folded: ['a'], unfolded: [] } },
+      routes: { apps: { 'a-b': route } },
+    })
+    const next = withSavedSidecar(only, { projectionId: 'apps', positions })
+    expect(next).not.toHaveProperty('routes')
+    expect(next).not.toHaveProperty('folds')
   })
 })

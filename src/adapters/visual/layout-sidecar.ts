@@ -19,6 +19,7 @@ import type {
   VisualLayoutPositions,
   VisualLayoutRoutes,
 } from './protocol-contract.js'
+import type { VisualRenderedModel } from './wire.js'
 
 /** Where every host writes a projection's sidecar, and reads it back from. */
 export const LAYOUT_SIDECAR_DIR = '.yarramate/visual-layout'
@@ -31,6 +32,56 @@ export const isLayoutSidecarPath = (path: string): boolean =>
   path.startsWith(`${LAYOUT_SIDECAR_DIR}/`) &&
   !path.slice(LAYOUT_SIDECAR_DIR.length + 1).includes('/') &&
   (path.endsWith('.yaml') || path.endsWith('.yml'))
+
+/**
+ * What a host holds in memory for a view after it saved that view's sidecar:
+ * exactly what the sidecar now says (#650). A save that carries no routes
+ * writes a sidecar without them, and the same goes for the fold state; the
+ * entry a host kept from an earlier save would come back on the next `model`
+ * frame, and the next drag would write it into the file. So an entry the save
+ * did not carry is dropped, and a map left empty is left out, as
+ * `readLayoutSidecars` leaves it out on a reload. Other views are untouched.
+ *
+ * One function for both hosts, so the two cannot drift apart over what a save
+ * means any more than they can over how a sidecar is read.
+ */
+export const withSavedSidecar = (
+  model: VisualRenderedModel,
+  save: {
+    readonly projectionId: string
+    readonly positions: VisualLayoutPositions
+    readonly folded?: readonly string[]
+    readonly unfolded?: readonly string[]
+    readonly routes?: VisualLayoutRoutes
+  },
+): VisualRenderedModel => {
+  const { projectionId } = save
+  const { folds: heldFolds, routes: heldRoutes, ...rest } = model
+  const without = <T>(held: { readonly [id: string]: T } | undefined) =>
+    Object.fromEntries(
+      Object.entries(held ?? {}).filter(([id]) => id !== projectionId),
+    ) as { [id: string]: T }
+  const routes =
+    save.routes === undefined
+      ? without(heldRoutes)
+      : { ...heldRoutes, [projectionId]: save.routes }
+  const folds =
+    save.folded === undefined && save.unfolded === undefined
+      ? without(heldFolds)
+      : {
+          ...heldFolds,
+          [projectionId]: {
+            folded: save.folded ?? [],
+            unfolded: save.unfolded ?? [],
+          },
+        }
+  return {
+    ...rest,
+    layouts: { ...model.layouts, [projectionId]: save.positions },
+    ...(Object.keys(folds).length === 0 ? {} : { folds }),
+    ...(Object.keys(routes).length === 0 ? {} : { routes }),
+  }
+}
 
 export interface LayoutSidecars {
   readonly layouts: Record<string, VisualLayoutPositions>

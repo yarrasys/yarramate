@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### A layout save without routes or folds no longer brings the old ones back on the next refresh (#650)
+
+**fix:** both hosts (the local host and the session server) wrote a view's
+sidecar without routes when the save carried none, but kept the view's old routes
+in memory. The next `model` frame (a refresh, or any commit) handed those old
+routes back to the editor, which drew lines for boxes that had since moved, and
+the next drag wrote them into the file. The same held for the fold state of a
+save that stated neither list, though the editor always sends them. After a save,
+what a host holds for that view (positions, routes, folds) is now exactly what it
+wrote; other views are untouched. The answer to a save, the file written and the
+wire protocol are unchanged. A host written against the frames needs nothing; one
+that keeps its own copy of the model should drop the view's routes and folds the
+same way when a save does not carry them. Found in a browser on `6b15e7eb`: after
+a refresh, two lines whose boxes had moved got their old routes back.
+
 ### A layout save waiting out its delay is sent on a view switch and on unmount (#641)
 
 **fix:** a box dropped on the canvas is saved half a second later, and a save
