@@ -110,3 +110,145 @@ describe('every input to the element build can rebuild the elements', () => {
     expect(effect.deps).not.toContain('folded')
   })
 })
+
+// #641: a drag-save still waiting out its delay is sent when the view changes
+// and when the canvas unmounts. The save reads the canvas when it is sent, so
+// the early send has to run while the canvas still draws the view that was
+// dragged (the effect order below), and on unmount while the session's host is
+// up, which is a claim about React's teardown order. The suite has no DOM to
+// mount the component in, so both are pinned here from the source, the way this
+// file pins the element build, and were proven in a browser first (mountEditor,
+// a drag, then `unmount()` inside the 500ms: the save reached the host before
+// its stop).
+describe('a pending layout save is sent, not dropped (#641)', () => {
+  const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+  const SESSION = readFileSync(
+    new URL('../src/visual-app/session-client.tsx', import.meta.url),
+    'utf8',
+  )
+  const FLUSH_ON_VIEW = 'dragSaveHandleRef.current?.flush()\n  }, [activeViewId])'
+
+  const at = (needle: string, from = 0): number => {
+    const found = SOURCE.indexOf(needle, from)
+    expect(found, `graph-canvas.tsx no longer contains ${needle}`).toBeGreaterThan(-1)
+    return found
+  }
+
+  it('flushes on a view change before any effect that moves the canvas to the new view, all of them plain useEffects', () => {
+    // The early send reads the canvas again, so it has to run while the canvas
+    // still draws the view that was dragged. Same-phase effects commit in
+    // source order, so it is declared above every one that moves the canvas.
+    // And they must be plain `useEffect`s: a `useLayoutEffect` runs before
+    // every `useEffect` wherever it is written, so the order alone proves
+    // nothing for one (the reviewer's mutation went unseen by a position check).
+    const flush = at(FLUSH_ON_VIEW)
+    const movers = [
+      'activeViewIdRef.current = activeViewId',
+      'const elements = graphToElements(',
+      'previousFoldedRef.current = folded ?? new Set()',
+      'applyFilter(cyRef.current, matchedIds, quickFilterText)',
+    ]
+    for (const marker of movers) {
+      const markerAt = at(marker)
+      expect(flush, `${marker} is declared above the view-switch flush`).toBeLessThan(markerAt)
+      const opener = Math.max(
+        SOURCE.lastIndexOf('useEffect(', markerAt),
+        SOURCE.lastIndexOf('useLayoutEffect(', markerAt),
+      )
+      expect(SOURCE.slice(opener, opener + 10), `${marker} sits in a plain useEffect`).toBe('useEffect(')
+    }
+    // The one layout effect in the file is the unmount flush.
+    expect(SOURCE.split('useLayoutEffect(').length - 1).toBe(1)
+    // After the effect that hands the canvas the current `onSaveLayout`, so
+    // the flush goes through this render's closure, not the last one's.
+    expect(flush).toBeGreaterThan(at('onSaveLayoutRef.current = onSaveLayout'))
+  })
+
+  it('flushes on unmount from a layout effect, which cleans up before the session stops its host', () => {
+    // On unmount React runs layout-effect cleanups first and passive ones
+    // after, parent before child. The session lives in a parent and stops its
+    // host in a passive cleanup, so a flush from the canvas's own passive
+    // cleanup lands after the stop, where a host that drops sends once
+    // stopped loses it. Measured in a browser: the passive form wrote nothing.
+    expect(SOURCE).toMatch(
+      /useLayoutEffect\(\s*\(\) => \(\) => \{\s*dragSaveHandleRef\.current\?\.flush\(\)\s*\},\s*\[\],?\s*\)/,
+    )
+    const mountCleanup = SOURCE.slice(
+      at('dragSaveHandleRef.current?.dispose()') - 400,
+      at('dragSaveHandleRef.current?.dispose()') + 100,
+    )
+    expect(mountCleanup).not.toContain('.flush()')
+  })
+
+  it("keeps the session's host open and stop in a plain useEffect, so the canvas's layout cleanup runs first", () => {
+    // The mirror of the pin above. A `useLayoutEffect` here cleans up in the
+    // layout phase too, and being the parent, before the canvas: `stop` and
+    // then `send`, the #641 bug again, with every test green.
+    const open = SESSION.indexOf('hostRef.current.open({')
+    expect(open).toBeGreaterThan(-1)
+    const declaration = SESSION.slice(SESSION.lastIndexOf('useEffect(', open) - 20, open)
+    expect(declaration).toMatch(/\n\s*useEffect\(\(\) => \{\s*const stop = $/)
+    expect(declaration).not.toContain('useLayoutEffect')
+  })
+
+  it('flushes in exactly those two places, and a discard still cancels', () => {
+    expect(SOURCE.split('dragSaveHandleRef.current?.flush()').length - 1).toBe(2)
+    const discard = SOURCE.slice(
+      at('const discardSavedLayout = (): void => {'),
+      at('const zoomStep = '),
+    )
+    expect(discard).toContain('dragSaveHandleRef.current?.cancelPending()')
+    expect(discard).not.toContain('.flush()')
+  })
+
+  // Nothing about "unsettled" may stop a drop being queued: the delay saves as
+  // it always did. The checks are on the early send alone, so a condition that
+  // never clears costs that send and nothing more.
+  it('checks the canvas on the early send only, never on the drop or the delay', () => {
+    const register = SOURCE.slice(at('export function registerDragSave('), at('interface GraphCanvasProps {'))
+    const flush = register.slice(register.indexOf('const flush = () => {'), register.indexOf('const handler = () => {'))
+    expect(flush).toContain('layoutSettled(cy)')
+    expect(flush).toContain('viewSettled()')
+    expect(flush).toContain('dropGeneration === cy.scratch(LAYOUT_GENERATION)')
+    const rest = register.replace(flush, '')
+    expect(rest).not.toContain('layoutSettled(cy)')
+    expect(rest).not.toContain('viewSettled()')
+  })
+
+  it('lets go of the dropped box at the save and at a cancel, and reads it before cancelling', () => {
+    const register = SOURCE.slice(at('export function registerDragSave('), at('interface GraphCanvasProps {'))
+    const cancel = register.slice(register.indexOf('const cancelPending = () => {'), register.indexOf('const send = () => {'))
+    expect(cancel).toContain('dropped = null')
+    const send = register.slice(register.indexOf('const send = () => {'), register.indexOf('const flush = () => {'))
+    expect(send).toContain('dropped = null')
+    const flush = register.slice(register.indexOf('const flush = () => {'), register.indexOf('const handler = ')
+    )
+    expect(flush.indexOf('const box = dropped')).toBeGreaterThan(-1)
+    expect(flush.indexOf('const box = dropped')).toBeLessThan(flush.indexOf('cancelPending()'))
+  })
+
+  it('settles a layout in a finally, so one failed run cannot leave the canvas in flight', () => {
+    const run = SOURCE.slice(at('async function runLayout('), at('const nestedPairEdges = ('))
+    const finallyAt = run.indexOf('} finally {')
+    expect(finallyAt).toBeGreaterThan(-1)
+    expect(run.slice(finallyAt)).toContain('cy.scratch(SETTLED_GENERATION, Math.max(settled, generation))')
+  })
+
+  it('compares the active view with the view whose matches were drawn, not a flag', () => {
+    expect(SOURCE).not.toContain('viewMatchesPendingRef')
+    expect(SOURCE).toContain("const drawnViewIdRef = useRef(matchedIds === null ? '' : activeViewId)")
+    const landed = SOURCE.slice(at('const matchedChanged = '), at('const quickFilterChanged = '))
+    expect(landed).toContain('if (matchedChanged) drawnViewIdRef.current = activeViewId')
+    const registration = SOURCE.slice(
+      at('dragSaveHandleRef.current = registerDragSave('),
+      at('// A dragged node\'s edges go back'),
+    )
+    expect(registration).toContain('() => drawnViewIdRef.current === activeViewIdRef.current')
+  })
+
+  it('hands a read-only editor a save that writes nothing, flushed or not', () => {
+    // Every save, the flushed ones included, leaves the canvas through this
+    // one prop, so a viewer's is the no-op.
+    expect(APP).toContain('onSaveLayout={readOnly ? () => undefined : onSaveLayout}')
+  })
+})

@@ -645,6 +645,20 @@ through your store's `writeAll`, and the host reads it back on the next mount
 the path by name without listing it is enough; a store that refuses the path
 loses the drag, silently, since presentation never fails a session.
 
+The write follows the drop by half a second, so one drag move after another
+saves once. A drag still inside that half second when you call `unmount()`, or
+when the person opens another view, is written then and not dropped (#641): on
+`unmount()` the save reaches your host's `send` before your `open` stop is
+called, and on a view switch it is saved against the view that was dragged. If
+the canvas was rebuilt since the drop (its boxes were replaced, a layout was
+already running at the drop or was requested after it, or the view is not yet
+the one whose matches were drawn) the early save
+is dropped, as it was before. Closing or reloading the page inside the half
+second still loses the drag, because nothing unmounts. If the save itself
+throws, the error is reported through `reportError` (the console where there is
+none) and the editor stands. Discarding a saved layout in the editor drops the
+pending save on purpose.
+
 Pass `workerFactory` to run the layout engine in a Web Worker (#490). The
 bundle runs ELK on the calling thread by default, and a routed layout of a
 large view freezes the page for most of a second; it cannot ship a worker of

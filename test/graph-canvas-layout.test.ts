@@ -1,5 +1,5 @@
 import cytoscape from 'cytoscape'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   applyFilter,
   applySavedPositions,
@@ -9,6 +9,7 @@ import {
   buildStylesheet,
   DRAG_SAVE_DEBOUNCE_MS,
   effectiveSavedPositions,
+  layoutSettled,
   registerDragSave,
   relayoutVisible,
   savedLayoutInForce,
@@ -17,8 +18,8 @@ import {
 import { ASPECT_SHAPES, RELATIONSHIP_NOTATION } from '../src/notation/archimate.js'
 import { DEFAULT_DIRECTION } from '../src/layout-direction.js'
 import { LAYOUT_MODES } from '../src/layout-mode.js'
-import { rootLayoutOptions } from '../src/visual-app/elk-layout.js'
-import { buildRouteMap } from '../src/visual-app/edge-routes.js'
+import { installLayoutEngine, rootLayoutOptions } from '../src/visual-app/elk-layout.js'
+import { buildRouteMap, registerRouteInvalidation } from '../src/visual-app/edge-routes.js'
 import type {
   VisualLayoutPositions,
   VisualLayoutSavePayload,
@@ -38,6 +39,16 @@ const canvasWith = (positions: readonly (readonly [string, number, number])[]) =
   })
 
 describe('layout drag-save and position pinning', () => {
+  // The tests below fake the clock and the platform's reportError; a failing
+  // assertion must not leave either behind for the next test.
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    // A failed assertion must not leave a fake engine installed: later tests
+    // would wait on its answer.
+    installLayoutEngine(undefined)
+  })
+
   it('buildPositionMap captures all node positions keyed by id', () => {
     const cy = canvasWith([
       ['node1', 100, 200],
@@ -277,6 +288,428 @@ describe('layout drag-save and position pinning', () => {
 
     expect(onSaveLayout).toHaveBeenCalledOnce()
 
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  // #641: a save still waiting out its delay is sent, not dropped, when the
+  // canvas goes or the view changes. `flush` is the send.
+  it('flush sends a queued save now, once, and the delay then has nothing left to send (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([
+      ['node1', 10, 20],
+      ['node2', 30, 40],
+    ])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS - 1)
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    handle.flush()
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    expect(onSaveLayout).toHaveBeenCalledWith({
+      projectionId: 'view1',
+      positions: { node1: { x: 10, y: 20 }, node2: { x: 30, y: 40 } },
+    })
+
+    // The timer went with it: the save is not sent a second time.
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS * 2)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  it('flush with nothing queued sends nothing, before any drag and after a save has gone (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([['node1', 10, 20]])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    // Every view switch and every unmount flushes; most have no drag behind them.
+    handle.flush()
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.flush()
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  it('flush after dispose sends nothing, and dispose still drops a queued save (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([['node1', 10, 20]])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    handle.dispose()
+    handle.flush()
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+
+    expect(onSaveLayout).not.toHaveBeenCalled()
+    vi.useRealTimers()
+  })
+
+  it('flush after cancelPending sends nothing: a discard still drops the queued save (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([['node1', 10, 20]])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    handle.cancelPending()
+    handle.flush()
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+
+    expect(onSaveLayout).not.toHaveBeenCalled()
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  // The save reads the canvas when it is SENT, as it always did. `flush` is the
+  // one early send, and it only goes if the canvas is still the one the box was
+  // dropped on; otherwise the pending save is dropped, as before this change.
+  const deferredEngine = () => {
+    const calls: {
+      resolve: () => void
+      reject: (error: Error) => void
+    }[] = []
+    installLayoutEngine({
+      layout: (graph) =>
+        new Promise((resolve, reject) => {
+          calls.push({ resolve: () => resolve(graph), reject })
+        }),
+    })
+    return calls
+  }
+  const twoNodes = () =>
+    canvasWith([
+      ['node1', 10, 20],
+      ['node2', 30, 40],
+    ])
+
+  it('flush reads the canvas when it runs, as the delay does (#641)', () => {
+    vi.useFakeTimers()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    cy.getElementById('node2').position({ x: 300, y: 400 })
+    handle.flush()
+
+    expect(onSaveLayout.mock.calls[0]![0].positions).toEqual({
+      node1: { x: 10, y: 20 },
+      node2: { x: 300, y: 400 },
+    })
+    handle.dispose()
+  })
+
+  it('flush sends when a layout finished before the drop and nothing has been requested since (#641)', async () => {
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    const laying = relayoutVisible(cy, 'top-down')
+    calls[0]!.resolve()
+    await laying
+    cy.getElementById('node1').emit('dragfree')
+    handle.flush()
+
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    handle.dispose()
+  })
+
+  // The three ways the canvas is not the one the box was dropped on. Each
+  // makes `flush` drop the save, and none of them touches the delay: a save
+  // the delay sends is what main always sent.
+  type Unsettled = {
+    readonly name: string
+    readonly arrange: (
+      cy: cytoscape.Core,
+      calls: ReturnType<typeof deferredEngine>,
+      state: { viewSettled: boolean },
+    ) => Promise<() => void>
+  }
+  const unsettled: readonly Unsettled[] = [
+    {
+      name: 'a layout was requested and finished since the drop',
+      arrange: async (cy, calls) => {
+        const laying = relayoutVisible(cy, 'top-down')
+        calls[0]!.resolve()
+        await laying
+        return () => undefined
+      },
+    },
+    {
+      name: 'a layout is in flight',
+      arrange: async (cy, calls) => {
+        const laying = relayoutVisible(cy, 'top-down')
+        return () => {
+          calls[0]!.resolve()
+          void laying
+        }
+      },
+    },
+    {
+      name: "the view on screen is not the one whose matches were drawn",
+      arrange: async (_cy, _calls, state) => {
+        state.viewSettled = false
+        return () => undefined
+      },
+    },
+  ]
+
+  it.each(unsettled)('flush drops the save when $name, and does not send it later (#641)', async ({ arrange }) => {
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const state = { viewSettled: true }
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout, () => state.viewSettled)
+
+    cy.getElementById('node1').emit('dragfree')
+    const finish = await arrange(cy, calls, state)
+    handle.flush()
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS * 2)
+
+    expect(onSaveLayout).not.toHaveBeenCalled()
+    finish()
+    handle.dispose()
+  })
+
+  it.each(unsettled)('the delay still saves when $name (#641)', async ({ arrange }) => {
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const state = { viewSettled: true }
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout, () => state.viewSettled)
+
+    cy.getElementById('node1').emit('dragfree')
+    const finish = await arrange(cy, calls, state)
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    finish()
+    handle.dispose()
+  })
+
+  it('a layout already in flight at the drop holds the early send, and the delay still saves (#641)', async () => {
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    // Requested BEFORE the drop, so the generation has not moved since it.
+    const laying = relayoutVisible(cy, 'top-down')
+    cy.getElementById('node1').emit('dragfree')
+    handle.flush()
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    calls[0]!.resolve()
+    await laying
+    handle.dispose()
+  })
+
+  it('a layout running at the drop that lands before the person leaves still drops the early send, and the delay saves (#641)', async () => {
+    // The drop records the generation of a layout still running: when it lands
+    // the three checks would pass and the early send would write the new
+    // layout's positions over the drag. Main writes nothing here.
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    const laying = relayoutVisible(cy, 'top-down')
+    cy.getElementById('node1').emit('dragfree')
+    calls[0]!.resolve()
+    await laying
+    expect(layoutSettled(cy)).toBe(true)
+    handle.flush()
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+  })
+
+  // A rebuild removes every element and adds new ones at (0,0). With nothing
+  // visible, `runLayout` returns before it takes a generation, so the rebuild
+  // leaves no trace in the generation or in `layoutSettled`: the dropped box
+  // itself is what says the canvas is not the one it was dropped on.
+  const rebuildAtOrigin = (cy: cytoscape.Core): void => {
+    const ids = cy.nodes().map((node) => node.id())
+    cy.elements().remove()
+    cy.add(ids.map((id) => ({ group: 'nodes' as const, data: { id }, position: { x: 0, y: 0 } })))
+  }
+
+  it('a rebuild that took no layout since the drop still drops the early send, and the delay saves (#641)', () => {
+    vi.useFakeTimers()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    rebuildAtOrigin(cy)
+    expect(layoutSettled(cy)).toBe(true)
+    handle.flush()
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    cy.getElementById('node1').emit('dragfree')
+    rebuildAtOrigin(cy)
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+  })
+
+  it('a box that is still on the canvas does not hold the early send back (#641)', () => {
+    vi.useFakeTimers()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    // Hiding is not a rebuild: the element stays.
+    cy.getElementById('node1').emit('dragfree')
+    cy.getElementById('node1').style('display', 'none')
+    handle.flush()
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+  })
+
+  it('a view that never reads as settled costs the early send and nothing else (#641)', () => {
+    // A, then B, then A again with no new matches asked for: the component's
+    // drawn view stays B while the active view is A, for as long as it stays.
+    vi.useFakeTimers()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'A', onSaveLayout, () => false)
+
+    for (let drop = 1; drop <= 3; drop += 1) {
+      cy.getElementById('node1').emit('dragfree')
+      handle.flush()
+      expect(onSaveLayout).toHaveBeenCalledTimes(drop - 1)
+      cy.getElementById('node1').emit('dragfree')
+      vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+      expect(onSaveLayout).toHaveBeenCalledTimes(drop)
+    }
+    handle.dispose()
+  })
+
+  it('a layout that fails still settles, so a later flush sends (#641)', async () => {
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    const laying = relayoutVisible(cy, 'top-down')
+    calls[0]!.reject(new Error('ELK refused the graph'))
+    await expect(laying).rejects.toThrow('ELK refused the graph')
+    expect(layoutSettled(cy)).toBe(true)
+
+    cy.getElementById('node1').emit('dragfree')
+    handle.flush()
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+  })
+
+  it.each([
+    ['the newer answer first', [1, 0]],
+    ['the older answer first', [0, 1]],
+  ] as const)('a superseded layout does not leave the canvas unsettled: %s (#641)', async (_name, order) => {
+    const calls = deferredEngine()
+    const cy = twoNodes()
+
+    const older = relayoutVisible(cy, 'top-down')
+    const newer = relayoutVisible(cy, 'top-down')
+    expect(layoutSettled(cy)).toBe(false)
+
+    calls[order[0]!]!.resolve()
+    await [older, newer][order[0]!]!
+    // Settled only once the NEWEST request has answered, whichever order the
+    // two came back in.
+    expect(layoutSettled(cy)).toBe(order[0] === 1)
+
+    calls[order[1]!]!.resolve()
+    await Promise.all([older, newer])
+    expect(layoutSettled(cy)).toBe(true)
+  })
+
+  it('a save the store throws on is reported and does not escape flush or the delay (#641)', () => {
+    vi.useFakeTimers()
+    const reported = vi.fn()
+    vi.stubGlobal('reportError', reported)
+    const cy = canvasWith([['node1', 10, 20]])
+    const refused = new Error('QuotaExceededError')
+    const handle = registerDragSave(cy, () => 'view1', () => {
+      throw refused
+    })
+
+    cy.getElementById('node1').emit('dragfree')
+    expect(() => handle.flush()).not.toThrow()
+    expect(reported).toHaveBeenCalledExactlyOnceWith(refused)
+
+    cy.getElementById('node1').emit('dragfree')
+    expect(() => vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)).not.toThrow()
+    expect(reported).toHaveBeenCalledTimes(2)
+
+    handle.dispose()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('falls back to the console where the platform has no reportError (#641)', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('reportError', undefined)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const cy = canvasWith([['node1', 10, 20]])
+    const refused = new Error('refused')
+    const handle = registerDragSave(cy, () => 'view1', () => {
+      throw refused
+    })
+
+    cy.getElementById('node1').emit('dragfree')
+    expect(() => handle.flush()).not.toThrow()
+    expect(logged).toHaveBeenCalledExactlyOnceWith(refused)
+
+    handle.dispose()
+    logged.mockRestore()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('flush skips the unfiltered pseudo-view like the delay does (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([['node1', 10, 20]])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => '', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    handle.flush()
+
+    expect(onSaveLayout).not.toHaveBeenCalled()
     handle.dispose()
     vi.useRealTimers()
   })
