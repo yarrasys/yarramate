@@ -650,8 +650,9 @@ saves once. A drag still inside that half second when you call `unmount()`, or
 when the person opens another view, is written then and not dropped (#641): on
 `unmount()` the save reaches your host's `send` before your `open` stop is
 called, and on a view switch it is saved against the view that was dragged. If
-the canvas was rebuilt since the drop (a layout was requested after it, one is
-running, or the view is not yet the one whose matches were drawn) the early save
+the canvas was rebuilt since the drop (its boxes were replaced, a layout was
+already running at the drop or was requested after it, or the view is not yet
+the one whose matches were drawn) the early save
 is dropped, as it was before. Closing or reloading the page inside the half
 second still loses the drag, because nothing unmounts. If the save itself
 throws, the error is reported through `reportError` (the console where there is

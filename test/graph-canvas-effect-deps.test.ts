@@ -112,13 +112,14 @@ describe('every input to the element build can rebuild the elements', () => {
 })
 
 // #641: a drag-save still waiting out its delay is sent when the view changes
-// and when the canvas unmounts. The payload is taken at the drop, so WHAT is
-// sent no longer depends on when an effect runs. WHERE it can still go does:
-// on unmount the save has to leave while the session's host is up, which is a
-// claim about React's teardown order, and the suite has no DOM to mount the
-// component in. So it is pinned here from the source, the way this file pins
-// the element build, and was proven in a browser first (mountEditor, a drag,
-// then `unmount()` inside the 500ms: the save reached the host before its stop).
+// and when the canvas unmounts. The save reads the canvas when it is sent, so
+// the early send has to run while the canvas still draws the view that was
+// dragged (the effect order below), and on unmount while the session's host is
+// up, which is a claim about React's teardown order. The suite has no DOM to
+// mount the component in, so both are pinned here from the source, the way this
+// file pins the element build, and were proven in a browser first (mountEditor,
+// a drag, then `unmount()` inside the 500ms: the save reached the host before
+// its stop).
 describe('a pending layout save is sent, not dropped (#641)', () => {
   const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
   const SESSION = readFileSync(
@@ -212,6 +213,18 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     const rest = register.replace(flush, '')
     expect(rest).not.toContain('layoutSettled(cy)')
     expect(rest).not.toContain('viewSettled()')
+  })
+
+  it('lets go of the dropped box at the save and at a cancel, and reads it before cancelling', () => {
+    const register = SOURCE.slice(at('export function registerDragSave('), at('interface GraphCanvasProps {'))
+    const cancel = register.slice(register.indexOf('const cancelPending = () => {'), register.indexOf('const send = () => {'))
+    expect(cancel).toContain('dropped = null')
+    const send = register.slice(register.indexOf('const send = () => {'), register.indexOf('const flush = () => {'))
+    expect(send).toContain('dropped = null')
+    const flush = register.slice(register.indexOf('const flush = () => {'), register.indexOf('const handler = ')
+    )
+    expect(flush.indexOf('const box = dropped')).toBeGreaterThan(-1)
+    expect(flush.indexOf('const box = dropped')).toBeLessThan(flush.indexOf('cancelPending()'))
   })
 
   it('settles a layout in a finally, so one failed run cannot leave the canvas in flight', () => {

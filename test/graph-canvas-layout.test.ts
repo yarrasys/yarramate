@@ -527,6 +527,76 @@ describe('layout drag-save and position pinning', () => {
     handle.dispose()
   })
 
+  it('a layout running at the drop that lands before the person leaves still drops the early send, and the delay saves (#641)', async () => {
+    // The drop records the generation of a layout still running: when it lands
+    // the three checks would pass and the early send would write the new
+    // layout's positions over the drag. Main writes nothing here.
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    const laying = relayoutVisible(cy, 'top-down')
+    cy.getElementById('node1').emit('dragfree')
+    calls[0]!.resolve()
+    await laying
+    expect(layoutSettled(cy)).toBe(true)
+    handle.flush()
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+  })
+
+  // A rebuild removes every element and adds new ones at (0,0). With nothing
+  // visible, `runLayout` returns before it takes a generation, so the rebuild
+  // leaves no trace in the generation or in `layoutSettled`: the dropped box
+  // itself is what says the canvas is not the one it was dropped on.
+  const rebuildAtOrigin = (cy: cytoscape.Core): void => {
+    const ids = cy.nodes().map((node) => node.id())
+    cy.elements().remove()
+    cy.add(ids.map((id) => ({ group: 'nodes' as const, data: { id }, position: { x: 0, y: 0 } })))
+  }
+
+  it('a rebuild that took no layout since the drop still drops the early send, and the delay saves (#641)', () => {
+    vi.useFakeTimers()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    rebuildAtOrigin(cy)
+    expect(layoutSettled(cy)).toBe(true)
+    handle.flush()
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    cy.getElementById('node1').emit('dragfree')
+    rebuildAtOrigin(cy)
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+  })
+
+  it('a box that is still on the canvas does not hold the early send back (#641)', () => {
+    vi.useFakeTimers()
+    const cy = twoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    // Hiding is not a rebuild: the element stays.
+    cy.getElementById('node1').emit('dragfree')
+    cy.getElementById('node1').style('display', 'none')
+    handle.flush()
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+  })
+
   it('a view that never reads as settled costs the early send and nothing else (#641)', () => {
     // A, then B, then A again with no new matches asked for: the component's
     // drawn view stays B while the active view is A, for as long as it stays.

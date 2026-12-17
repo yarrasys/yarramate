@@ -1229,7 +1229,9 @@ async function runLayout(
     ((cy.scratch(LAYOUT_GENERATION) as number | undefined) ?? 0) + 1
   cy.scratch(LAYOUT_GENERATION, generation)
   // Settled in a `finally`: a layout that throws (ELK refusing a graph) still
-  // ends, and a canvas stuck "in flight" would never save another drag.
+  // ends. A canvas stuck "in flight" would cost the early send on a view switch
+  // or an unmount (see `DragSaveHandle.flush`) and nothing else: the delay's
+  // save does not look at it.
   try {
     const { graph, reversed } = buildElkGraph(forLayout, {
       direction,
@@ -1554,12 +1556,13 @@ export interface DragSaveHandle {
   readonly cancelPending: () => void
   /**
    * Sends a queued save now, for a view switch or an unmount (#641), but only
-   * if the canvas is still the one the box was dropped on: no layout has been
-   * requested since the drop, none is in flight, and `viewSettled` says the
-   * view on screen is the one whose matches were drawn. On any other canvas the
-   * queued save is dropped, as it always was, rather than read off elements
-   * that are being rebuilt. Does nothing when no save is queued, so a switch or
-   * an unmount with no drag behind it writes nothing.
+   * if the canvas is still the one the box was dropped on: the dropped box is
+   * still on the canvas (the elements were not rebuilt), no layout was in flight
+   * at the drop or has been requested since, none is in flight now, and
+   * `viewSettled` says the view on screen is the one whose matches were drawn.
+   * On any other canvas the queued save is dropped, as it always was, rather
+   * than read off elements that are being rebuilt. Does nothing when no save is
+   * queued, so a switch or an unmount with no drag behind it writes nothing.
    */
   readonly flush: () => void
   /** Unbinds the drag listener and cancels any queued save. */
@@ -1583,7 +1586,9 @@ const reportSaveFailure = (error: unknown): void => {
 //
 // The save reads the canvas when it is SENT, at the end of the delay or from
 // `flush`, never at the drop. `flush` is the only early send, and it checks
-// that the canvas has not changed under the drop first (see `DragSaveHandle`);
+// that the canvas has not changed under the drop first (see `DragSaveHandle`;
+// the dropped box is remembered for that check and let go at the save or a
+// cancel);
 // a canvas that failed the check costs the early send and nothing more, since
 // the delay still saves as it always did. `viewSettled` is the component's
 // answer to "is the view on screen the one whose matches were drawn".
@@ -1595,14 +1600,18 @@ export function registerDragSave(
 ): DragSaveHandle {
   let timer: NodeJS.Timeout | null = null
   let dropGeneration: unknown
+  // The box that was dropped, kept only while its save is queued.
+  let dropped: NodeSingular | null = null
   const cancelPending = () => {
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
     }
+    dropped = null
   }
   const send = () => {
     timer = null
+    dropped = null
     const projectionId = getActiveViewId()
     // The unfiltered pseudo-view is not a saved projection; the server
     // rejects a save aimed at it.
@@ -1623,18 +1632,24 @@ export function registerDragSave(
   }
   const flush = () => {
     if (timer === null) return
+    const box = dropped
     cancelPending()
     if (
       dropGeneration === cy.scratch(LAYOUT_GENERATION) &&
+      box?.inside() === true &&
       layoutSettled(cy) &&
       viewSettled()
     ) {
       send()
     }
   }
-  const handler = () => {
+  const handler = (event: cytoscape.EventObject) => {
     cancelPending()
-    dropGeneration = cy.scratch(LAYOUT_GENERATION)
+    // A drop on a canvas that is not settled can never match at flush: the
+    // layout in flight may land before the person leaves, and would then look
+    // like an unchanged canvas. NaN equals nothing.
+    dropGeneration = layoutSettled(cy) ? cy.scratch(LAYOUT_GENERATION) : NaN
+    dropped = event.target as NodeSingular
     timer = setTimeout(send, DRAG_SAVE_DEBOUNCE_MS)
   }
   cy.on('dragfree', 'node', handler)

@@ -9,8 +9,9 @@ still waiting at that moment was thrown away in two cases: when the editor was
 unmounted (`unmount()`), and when the person opened another view. The last drag
 was lost without a word, and a host could not see the pending save or ask for it.
 Both now send it, against the view that was dragged, unless the canvas was
-rebuilt since the drop (a layout was requested after it, one is still running, or
-the view on screen is not yet the one whose matches were drawn), in which case it
+rebuilt since the drop (its boxes were replaced, a layout was already running at
+the drop or was requested after it, or the view on screen is not yet the one
+whose matches were drawn), in which case it
 is dropped as before. On `unmount()` it goes to the host's `send` before the
 host's stop is called, so a host that drops sends once it has stopped still
 receives it. Measured in a browser (a drag, then `unmount()` or a view switch
