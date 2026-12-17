@@ -1022,6 +1022,22 @@ export function viewNodeIds(cy: Core): ReadonlySet<string> | null {
 // The scratch key a layout run stamps its generation under, so a run that
 // resolves after a later one was requested applies nothing.
 const LAYOUT_GENERATION = '_layoutGeneration'
+// The newest generation whose run has finished, however it ended: placed,
+// superseded, or failed. A canvas is settled while this has caught up with
+// `LAYOUT_GENERATION`, and not before (#641).
+const SETTLED_GENERATION = '_layoutSettled'
+
+/**
+ * Whether no layout is in flight. Between a layout being requested and its
+ * answer being applied every element sits wherever the last run, or the
+ * rebuild, left it, (0,0) after one: a position read then is not the
+ * reviewer's arrangement.
+ */
+export function layoutSettled(cy: Core): boolean {
+  const settled = (cy.scratch(SETTLED_GENERATION) as number | undefined) ?? 0
+  const requested = (cy.scratch(LAYOUT_GENERATION) as number | undefined) ?? 0
+  return settled >= requested
+}
 // The band at the top of the canvas the toolbar overlays (#533), in CSS px,
 // kept in cytoscape's scratch so every fit - the first placement, the Fit
 // button, a filter's reframe, a resize - reads the same number without each
@@ -1212,44 +1228,53 @@ async function runLayout(
   const generation =
     ((cy.scratch(LAYOUT_GENERATION) as number | undefined) ?? 0) + 1
   cy.scratch(LAYOUT_GENERATION, generation)
-  const { graph, reversed } = buildElkGraph(forLayout, {
-    direction,
-    mode,
-    showKindLabels,
-  })
-  const laid = await layoutWithElk(graph)
-  if (cy.destroyed() || cy.scratch(LAYOUT_GENERATION) !== generation) return
-  const placement = readElkLayout(laid, reversed)
-  forLayout
-    .layout({
-      name: 'preset',
-      // A node ELK did not place (a container, whose box cytoscape derives
-      // from its children) is left alone: `preset` skips a null.
-      positions: (node: NodeSingular) => placement.nodes.get(node.id()) ?? null,
-      // Fitted below, not here: the layout's own fit knows nothing of the
-      // toolbar band (#533).
-      fit: false,
-      animate: false,
-    } as unknown as cytoscape.LayoutOptions)
-    .run()
-  fitReserved(cy, forLayout, FIT_PADDING)
-  cy.emit(LAYOUT_FRAMED)
-  if (!routesEdges(mode)) return
-  // A compound's own position refreshes lazily; every endpoint offset below is
-  // measured against the box that will actually be drawn.
-  ;(cy.nodes() as unknown as { updateCompoundBounds(force: boolean): void })
-    .updateCompoundBounds(true)
-  applyEdgeRoutes(
-    cy,
-    placement,
-    (edge) => placedByElk(edge.source(), placement) && placedByElk(edge.target(), placement),
-  )
-  // Then the routes the saved layout kept, on the edges the pin left
-  // unrouted: an edge between two pinned subjects draws the route it was
-  // saved with, and only an edge touching a subject the reader has since
-  // moved stays on the straight line (ADR 0147).
-  if (saved?.routes !== undefined) {
-    applySavedRoutes(cy, saved.routes, saved.positions ?? {})
+  // Settled in a `finally`: a layout that throws (ELK refusing a graph) still
+  // ends, and a canvas stuck "in flight" would never save another drag.
+  try {
+    const { graph, reversed } = buildElkGraph(forLayout, {
+      direction,
+      mode,
+      showKindLabels,
+    })
+    const laid = await layoutWithElk(graph)
+    if (cy.destroyed() || cy.scratch(LAYOUT_GENERATION) !== generation) return
+    const placement = readElkLayout(laid, reversed)
+    forLayout
+      .layout({
+        name: 'preset',
+        // A node ELK did not place (a container, whose box cytoscape derives
+        // from its children) is left alone: `preset` skips a null.
+        positions: (node: NodeSingular) => placement.nodes.get(node.id()) ?? null,
+        // Fitted below, not here: the layout's own fit knows nothing of the
+        // toolbar band (#533).
+        fit: false,
+        animate: false,
+      } as unknown as cytoscape.LayoutOptions)
+      .run()
+    fitReserved(cy, forLayout, FIT_PADDING)
+    cy.emit(LAYOUT_FRAMED)
+    if (!routesEdges(mode)) return
+    // A compound's own position refreshes lazily; every endpoint offset below is
+    // measured against the box that will actually be drawn.
+    ;(cy.nodes() as unknown as { updateCompoundBounds(force: boolean): void })
+      .updateCompoundBounds(true)
+    applyEdgeRoutes(
+      cy,
+      placement,
+      (edge) => placedByElk(edge.source(), placement) && placedByElk(edge.target(), placement),
+    )
+    // Then the routes the saved layout kept, on the edges the pin left
+    // unrouted: an edge between two pinned subjects draws the route it was
+    // saved with, and only an edge touching a subject the reader has since
+    // moved stays on the straight line (ADR 0147).
+    if (saved?.routes !== undefined) {
+      applySavedRoutes(cy, saved.routes, saved.positions ?? {})
+    }
+  } finally {
+    if (!cy.destroyed()) {
+      const settled = (cy.scratch(SETTLED_GENERATION) as number | undefined) ?? 0
+      cy.scratch(SETTLED_GENERATION, Math.max(settled, generation))
+    }
   }
 }
 
@@ -1553,6 +1578,11 @@ const reportSaveFailure = (error: unknown): void => {
 // whole lifetime while still always saving against the current view and
 // calling the current prop.
 //
+// A drop is saved only on a SETTLED canvas (#641): no layout in flight
+// (`layoutSettled`), and, through `viewSettled`, no view whose matches have not
+// arrived (the canvas is then drawing the previous view's elements under the
+// new view's id).
+//
 // The payload is built when the box is dropped, not when it is sent (#641): the
 // view, the positions and the routes are what the canvas showed at the drop. The
 // delay and `flush` only send it. A canvas read at send time can be anywhere: a
@@ -1567,6 +1597,7 @@ export function registerDragSave(
   cy: Core,
   getActiveViewId: () => string,
   onSaveLayout: (payload: VisualLayoutSavePayload) => void,
+  viewSettled: () => boolean = () => true,
 ): DragSaveHandle {
   let timer: NodeJS.Timeout | null = null
   let queued: VisualLayoutSavePayload | null = null
@@ -1588,6 +1619,10 @@ export function registerDragSave(
     }
   }
   const handler = () => {
+    // A drop made while the canvas is unsettled saves nothing, and keeps a
+    // good drop still waiting. Nothing the person can keep is lost: the layout
+    // on its way replaces what was dropped on screen anyway.
+    if (!layoutSettled(cy) || !viewSettled()) return
     cancelPending()
     const projectionId = getActiveViewId()
     // The unfiltered pseudo-view is not a saved projection; the server
@@ -1780,6 +1815,12 @@ export function GraphCanvas({
   const directionRef = useRef(direction)
   const layoutRef = useRef(layout)
   const pendingViewFitRef = useRef(false)
+  // True from the moment the active view moves until the filter result for it
+  // lands (#641). In between the canvas still draws the previous view's
+  // elements under the new view's id, so a drop made then is not saved. Its
+  // own flag, not `pendingViewFitRef`: that one is also armed by a direction
+  // or layout change and cleared by whichever filter effect runs first.
+  const viewMatchesPendingRef = useRef(false)
   const matchedIdsRef = useRef(matchedIds)
   // Seeded with the prop so the mount render never reads as "the quick filter
   // just changed" - the mount effect's own layout frames the first paint.
@@ -1983,6 +2024,7 @@ export function GraphCanvas({
         })
         onSaveLayoutRef.current(payload)
       },
+      () => !viewMatchesPendingRef.current,
     )
 
     // After each layout run places its nodes, pin nodes to their saved
@@ -2216,6 +2258,7 @@ export function GraphCanvas({
     ) {
       return
     }
+    if (activeViewId !== activeViewIdRef.current) viewMatchesPendingRef.current = true
     activeViewIdRef.current = activeViewId
     directionRef.current = direction
     layoutRef.current = layout
@@ -2248,6 +2291,9 @@ export function GraphCanvas({
     // `filter-result` frame.
     const matchedChanged = matchedIds !== matchedIdsRef.current
     matchedIdsRef.current = matchedIds
+    // The view's matches have landed, and the relayout below is now in flight,
+    // which holds the drops until it settles (#641).
+    if (matchedChanged) viewMatchesPendingRef.current = false
     const quickFilterChanged = quickFilterText !== quickFilterTextRef.current
     quickFilterTextRef.current = quickFilterText
     if (pendingViewFitRef.current || matchedChanged) {

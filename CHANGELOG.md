@@ -9,34 +9,31 @@ still waiting at that moment was thrown away in two cases: when the editor was
 unmounted (`unmount()`), and when the person opened another view. The last drag
 was lost without a word, and a host could not see the pending save or ask for it.
 Both now send it. The save is the canvas as it was when the box was dropped: the
-view that was dragged, with the positions and routes that view showed then,
-never the view being opened. On `unmount()` it goes to the host's `send` before
-the host's stop is called, so a host that drops sends once it has stopped still
-receives it. A second drop inside the half second replaces the first. Measured in
-a browser (a drag, then `unmount()` or a view switch inside the half second):
-nothing was written before, one save is written now. Discarding a saved layout
-still drops the pending save, since the person asked to be rid of those
-positions, and a read-only editor still writes nothing. A switch or an unmount
-with no drag behind it writes nothing. **Closing or reloading the page inside the
-half second still loses the drag:** nothing unmounts there.
+view that was dragged, with the positions and routes that view showed then. On
+`unmount()` it goes to the host's `send` before the host's stop is called, so a
+host that drops sends once it has stopped still receives it. A second drop inside
+the half second replaces the first. Measured in a browser (a drag, then
+`unmount()` or a view switch inside the half second): nothing was written before,
+one save is written now. Discarding a saved layout still drops the pending save,
+since the person asked to be rid of those positions, and a read-only editor still
+writes nothing. A switch or an unmount with no drag behind it writes nothing.
+**Closing or reloading the page inside the half second still loses the drag:**
+nothing unmounts there.
 
-**fix:** the save used to read the canvas when it was sent, not when the box was
-dropped. A model refresh or a fold removes and re-adds every element, and they sit
-at (0,0) until the layout answers, so a save sent in that window wrote every node
-of the view at (0,0) over its layout, and a save sent after the layout kept the
-layout's positions and lost the drag. Measured on a 63 node view, a drag and then
-a refresh 30ms later: a view switch and `unmount()` wrote 63 of 63 nodes at
-(0,0), and the save at the end of the half second wrote the refresh's own
-positions, not the drag (with and without a `workerFactory`). They write the
-dropped positions now. A fold
-between the drop and the send saves the positions from the drop with the fold
-state at the send.
+**fix:** the save used to read the canvas when the half second ran out, not when
+the box was dropped. A model refresh or a fold removes and re-adds every element,
+and they sit at (0,0) until the layout answers, so on a view whose layout takes
+longer than the half second (64 nodes with a worker) a drag followed by a refresh
+saved every node at (0,0) over the view's layout. It saves the dropped positions
+now. A fold between the drop and the send saves the positions from the drop with
+the fold state at the send.
 
-**fix:** a store that refused the write (a full browser store, say) threw out of
-the save. From the half-second timer that was a console error; from a view switch
-it removed the whole editor and the changes staged in it. A refused save is
-reported (`reportError`, or the console where there is none) and the editor
-stands.
+**fix:** a drop made while a layout is running, or while a view that was just
+opened is still waiting for its matches, is not saved. The canvas then holds
+positions that are not the person's (the previous layout's, or the previous
+view's boxes under the new view's name), and the layout on its way replaces the
+drop on screen anyway, so nothing they could keep is lost. The next drop saves as
+usual. An earlier drop still waiting its half second is kept.
 
 ### The editor has a floor; below it, it scrolls instead of shrinking (#637)
 

@@ -9,6 +9,7 @@ import {
   buildStylesheet,
   DRAG_SAVE_DEBOUNCE_MS,
   effectiveSavedPositions,
+  layoutSettled,
   registerDragSave,
   relayoutVisible,
   savedLayoutInForce,
@@ -17,7 +18,7 @@ import {
 import { ASPECT_SHAPES, RELATIONSHIP_NOTATION } from '../src/notation/archimate.js'
 import { DEFAULT_DIRECTION } from '../src/layout-direction.js'
 import { LAYOUT_MODES } from '../src/layout-mode.js'
-import { rootLayoutOptions } from '../src/visual-app/elk-layout.js'
+import { installLayoutEngine, rootLayoutOptions } from '../src/visual-app/elk-layout.js'
 import { buildRouteMap, registerRouteInvalidation } from '../src/visual-app/edge-routes.js'
 import type {
   VisualLayoutPositions,
@@ -563,6 +564,153 @@ describe('layout drag-save and position pinning', () => {
   it('keeps them when the drag-save is registered first, which is why the order matters (#641)', async () => {
     const { onDragged, routes } = await droppedRoutes(false)
     expect(routes.filter((id) => onDragged.includes(id)).length).toBeGreaterThan(0)
+  })
+
+  // A drop made while the canvas is unsettled is not saved (#641): a layout in
+  // flight leaves every element wherever the last run (or a rebuild's (0,0))
+  // put it, and a view whose matches have not arrived is drawn from the
+  // previous view's elements.
+  const deferredEngine = () => {
+    const calls: {
+      resolve: () => void
+      reject: (error: Error) => void
+    }[] = []
+    installLayoutEngine({
+      layout: (graph) =>
+        new Promise((resolve, reject) => {
+          calls.push({ resolve: () => resolve(graph), reject })
+        }),
+    })
+    return calls
+  }
+  const settleTwoNodes = () =>
+    canvasWith([
+      ['node1', 10, 20],
+      ['node2', 30, 40],
+    ])
+
+  it('a drop during a layout in flight saves nothing, and the next drop after it settles saves (#641)', async () => {
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = settleTwoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    expect(layoutSettled(cy)).toBe(true)
+    const laying = relayoutVisible(cy, 'top-down')
+    expect(layoutSettled(cy)).toBe(false)
+
+    cy.getElementById('node1').emit('dragfree')
+    handle.flush()
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    calls[0]!.resolve()
+    await laying
+    expect(layoutSettled(cy)).toBe(true)
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+    installLayoutEngine(undefined)
+  })
+
+  it('a drop during a layout in flight keeps an earlier drop still waiting (#641)', async () => {
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = settleTwoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    const laying = relayoutVisible(cy, 'top-down')
+    cy.getElementById('node1').position({ x: 0, y: 0 })
+    cy.getElementById('node2').emit('dragfree')
+    handle.flush()
+
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    expect(onSaveLayout.mock.calls[0]![0].positions).toEqual({
+      node1: { x: 10, y: 20 },
+      node2: { x: 30, y: 40 },
+    })
+
+    calls[0]!.resolve()
+    await laying
+    handle.dispose()
+    installLayoutEngine(undefined)
+  })
+
+  it('a layout that fails still settles, so a later drop saves (#641)', async () => {
+    vi.useFakeTimers()
+    const calls = deferredEngine()
+    const cy = settleTwoNodes()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    const laying = relayoutVisible(cy, 'top-down')
+    calls[0]!.reject(new Error('ELK refused the graph'))
+    await expect(laying).rejects.toThrow('ELK refused the graph')
+    expect(layoutSettled(cy)).toBe(true)
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+    installLayoutEngine(undefined)
+  })
+
+  it.each([
+    ['the newer answer first', [1, 0]],
+    ['the older answer first', [0, 1]],
+  ] as const)('a superseded layout does not leave the canvas unsettled: %s (#641)', async (_name, order) => {
+    const calls = deferredEngine()
+    const cy = settleTwoNodes()
+
+    const older = relayoutVisible(cy, 'top-down')
+    const newer = relayoutVisible(cy, 'top-down')
+    expect(layoutSettled(cy)).toBe(false)
+
+    calls[order[0]!]!.resolve()
+    await [older, newer][order[0]!]!
+    // Settled only once the NEWEST request has answered, whichever order the
+    // two came back in.
+    expect(layoutSettled(cy)).toBe(order[0] === 1)
+
+    calls[order[1]!]!.resolve()
+    await Promise.all([older, newer])
+    expect(layoutSettled(cy)).toBe(true)
+
+    installLayoutEngine(undefined)
+  })
+
+  it('a drop before the new view matches have arrived saves nothing, and keeps an earlier drop (#641)', () => {
+    vi.useFakeTimers()
+    const cy = settleTwoNodes()
+    let viewSettled = true
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout, () => viewSettled)
+
+    cy.getElementById('node1').emit('dragfree')
+    // The view changes; its filter result has not landed.
+    viewSettled = false
+    cy.getElementById('node2').position({ x: 999, y: 999 })
+    cy.getElementById('node2').emit('dragfree')
+    handle.flush()
+
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    expect(onSaveLayout.mock.calls[0]![0].positions.node2).toEqual({ x: 30, y: 40 })
+
+    // Matches land: the next drop saves normally.
+    viewSettled = true
+    cy.getElementById('node2').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledTimes(2)
+    expect(onSaveLayout.mock.calls[1]![0].positions.node2).toEqual({ x: 999, y: 999 })
+
+    handle.dispose()
   })
 
   it('flush skips the unfiltered pseudo-view like the delay does (#641)', () => {

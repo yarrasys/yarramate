@@ -185,6 +185,35 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     )
   })
 
+  // A drop is ignored while the canvas is unsettled: a layout in flight, or a
+  // view whose matches have not arrived. The first is a stamp `runLayout` sets
+  // (unit-tested); the second is a flag the component sets and clears, and
+  // those two sites are what is pinned here. A flag that is set and never
+  // cleared would stop every later drag saving, so both ends are pinned.
+  it('settles a layout in a finally, so one failed run cannot stop every later save', () => {
+    const run = SOURCE.slice(at('async function runLayout('), at('const nestedPairEdges = ('))
+    const finallyAt = run.indexOf('} finally {')
+    expect(finallyAt).toBeGreaterThan(-1)
+    expect(run.slice(finallyAt)).toContain("cy.scratch(SETTLED_GENERATION, Math.max(settled, generation))")
+  })
+
+  it('holds drops from the moment the view moves until its matches land, on its own flag', () => {
+    const arming = SOURCE.slice(at('activeViewIdRef.current = activeViewId') - 200, at('activeViewIdRef.current = activeViewId') + 40)
+    expect(arming).toContain(
+      'if (activeViewId !== activeViewIdRef.current) viewMatchesPendingRef.current = true',
+    )
+    const landed = SOURCE.slice(at('const matchedChanged = '), at('const quickFilterChanged = '))
+    expect(landed).toContain('if (matchedChanged) viewMatchesPendingRef.current = false')
+    // Passed to the drag-save as its view gate, and not `pendingViewFitRef`,
+    // which a direction or layout change arms and the first filter effect clears.
+    const registration = SOURCE.slice(
+      at('dragSaveHandleRef.current = registerDragSave('),
+      at('// After each layout run places its nodes'),
+    )
+    expect(registration).toContain('() => !viewMatchesPendingRef.current')
+    expect(registration).not.toContain('pendingViewFitRef')
+  })
+
   it('hands a read-only editor a save that writes nothing, flushed or not', () => {
     // Every save, the flushed ones included, leaves the canvas through this
     // one prop, so a viewer's is the no-op.
