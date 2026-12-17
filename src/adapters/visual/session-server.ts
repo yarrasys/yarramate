@@ -109,6 +109,7 @@ import {
   isLayoutSidecarPath,
   layoutSidecarPath,
   readLayoutSidecars,
+  withSavedSidecar,
 } from "./layout-sidecar.js";
 import type {
   VisualRenderedModel,
@@ -1936,24 +1937,8 @@ export const startVisualServer = async (
           }),
           "utf8",
         );
-        rendered = {
-          ...rendered,
-          layouts: { ...rendered.layouts, [projectionId]: positions },
-          ...(savedRoutes === undefined
-            ? {}
-            : { routes: { ...rendered.routes, [projectionId]: savedRoutes } }),
-          ...(folded === undefined && unfolded === undefined
-            ? {}
-            : {
-                folds: {
-                  ...rendered.folds,
-                  [projectionId]: {
-                    folded: folded ?? [],
-                    unfolded: unfolded ?? [],
-                  },
-                },
-              }),
-        };
+        // What the server holds for the view is what it just wrote (#650).
+        rendered = withSavedSidecar(rendered, event.payload);
         sendFrame(socket, {
           kind: "layout-save-result",
           result: { ok: true, path },
