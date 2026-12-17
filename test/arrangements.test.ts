@@ -540,16 +540,96 @@ describe('what a save remembers and what the host may take back', () => {
     }
   })
 
-  it('once the host shows a later save, an earlier one it skipped is an old copy: going back to it is taken', () => {
+  // A copy this editor sent is never news, however late its echo arrives (S1 of
+  // the review of #657): only a copy it never sent replaces the record.
+  const echo = (arrangements: ReturnType<typeof createArrangements>, s: { positions: Record<string, { x: number; y: number }> }) =>
+    arrangements.hosted('v', { positions: s.positions, routes: undefined, folds: FOLDS }, () => false)
+
+  it('S1 and S2 sent, the host shows S2 then S1: the record stays at S2', () => {
     const arrangements = createArrangements()
     arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
     const s1 = arrangements.save('v', ORDER, FOLDS)!
     arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
     const s2 = arrangements.save('v', ORDER, FOLDS)!
-    arrangements.hosted('v', { positions: s2.positions, routes: undefined, folds: FOLDS }, () => false)
-    arrangements.hosted('v', { positions: s1.positions, routes: undefined, folds: FOLDS }, () => false)
-    expect(arrangements.pins('v')?.positions.b).toBeUndefined()
-    expect(arrangements.pins('v')?.positions).toEqual(s1.positions)
+    echo(arrangements, s2)
+    echo(arrangements, s1)
+    expect(arrangements.pins('v')?.positions).toEqual(s2.positions)
+    expect(arrangements.pins('v')?.positions.b).toEqual(at(2, 2))
+  })
+
+  it('the same with a drop between the two echoes: S2 and the drop are both kept', () => {
+    const arrangements = createArrangements()
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const s1 = arrangements.save('v', ORDER, FOLDS)!
+    arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+    const s2 = arrangements.save('v', ORDER, FOLDS)!
+    echo(arrangements, s2)
+    arrangements.dropped('v', { c: at(3, 3) }, none, PLAIN)
+    echo(arrangements, s1)
+    expect(arrangements.pins('v')?.positions).toEqual({ ...s2.positions, c: at(3, 3) })
+  })
+
+  it('20 saves unechoed, then the echoes in order: the record never moves off save 20, and a late echo of 1 later changes nothing', () => {
+    const arrangements = createArrangements()
+    const saves: { positions: Record<string, { x: number; y: number }> }[] = []
+    for (let i = 1; i <= 20; i += 1) {
+      arrangements.dropped('v', { a: at(i, i) }, none, PLAIN)
+      saves.push(arrangements.save('v', ORDER, FOLDS)!)
+    }
+    for (const s of saves) {
+      echo(arrangements, s)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(20, 20))
+    }
+    echo(arrangements, saves[0]!)
+    arrangements.dropped('v', { b: at(5, 5) }, none, PLAIN)
+    const next = arrangements.save('v', ORDER, FOLDS)!
+    expect(next.positions.a).toEqual(at(20, 20))
+    expect(next.positions.b).toEqual(at(5, 5))
+  })
+
+  it('two unechoed sends and their echoes in order change nothing', () => {
+    const arrangements = createArrangements()
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const s1 = arrangements.save('v', ORDER, FOLDS)!
+    arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+    const s2 = arrangements.save('v', ORDER, FOLDS)!
+    echo(arrangements, s1)
+    expect(arrangements.pins('v')?.positions).toEqual(s2.positions)
+    echo(arrangements, s2)
+    expect(arrangements.pins('v')?.positions).toEqual(s2.positions)
+  })
+
+  it('a copy this editor never sent is still news, however many it has sent since', () => {
+    const arrangements = createArrangements()
+    for (let i = 1; i <= 30; i += 1) {
+      arrangements.dropped('v', { a: at(i, i) }, none, PLAIN)
+      echo(arrangements, arrangements.save('v', ORDER, FOLDS)!)
+    }
+    arrangements.hosted('v', { positions: { ...laid, a: at(900, 900) }, routes: undefined, folds: FOLDS }, () => false)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(900, 900))
+  })
+
+  it('a copy sent earlier is still not news after the host showed a copy this editor never sent', () => {
+    const arrangements = createArrangements()
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const s1 = arrangements.save('v', ORDER, FOLDS)!
+    arrangements.hosted('v', { positions: { ...laid, d: at(999, 999) }, routes: undefined, folds: FOLDS }, () => false)
+    expect(arrangements.pins('v')?.positions.d).toEqual(at(999, 999))
+    echo(arrangements, s1)
+    expect(arrangements.pins('v')?.positions.d).toEqual(at(999, 999))
+  })
+
+  it('what is remembered is capped, oldest first: past the cap the recent saves are still recognised, late', () => {
+    const arrangements = createArrangements()
+    const saves: { positions: Record<string, { x: number; y: number }> }[] = []
+    for (let i = 1; i <= 1100; i += 1) {
+      arrangements.dropped('v', { a: at(i, i) }, none, PLAIN)
+      saves.push(arrangements.save('v', ORDER, FOLDS)!)
+    }
+    // The newest, and one from the middle of the last thousand, show late.
+    echo(arrangements, saves[1099]!)
+    echo(arrangements, saves[1050]!)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(1100, 1100))
   })
 
   it('a save sent after the one being shown is still waited for: its echo changes nothing either', () => {

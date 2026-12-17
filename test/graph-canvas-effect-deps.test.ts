@@ -339,6 +339,11 @@ describe('a filter answer is settled against the ask that carried its Responsibi
     expect(SESSION).toMatch(/visualAppActionsForFrame\(\s*frame,\s*filterOriginRef\.current,\s*asked,\s*\)/)
   })
 
+  it('the damage rule is told the memberships as well as the graph', () => {
+    const call = SOURCE.slice(SOURCE.indexOf('boxes ??= containersUnderAnyNesting('))
+    expect(call.slice(0, call.indexOf('})'))).toContain('memberships,')
+  })
+
   it('forgets every waiting ask when the connection goes, so a late answer is unasked', () => {
     const connected = SESSION.slice(SESSION.indexOf('connected: (up) => {'), SESSION.indexOf('session: () => ({'))
     expect(connected).toContain('if (!up) asksRef.current = []')

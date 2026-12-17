@@ -678,12 +678,13 @@ drew no routes carries none, as before. A host may notice:
 
 The editor takes a model frame's copy of a view's layout only when it says
 something new, compared by content (positions, routes and folds). It remembers
-the last copy the host showed and the copies it has sent since, so a host that
-echoes what it was sent, once or on every save, changes nothing. A different
-copy (another writer, a hand edit, a file put back to what it was earlier)
-replaces what the editor held, except the boxes the person has dropped since
-the last save: those are not in any file yet, so they stay and go out with the
-next save.
+the last copy the host showed and every copy it has sent, so a host that echoes
+what it was sent, once or on every save and however late, changes nothing. A
+copy the editor never sent (another writer, a hand edit, a file put back to what
+the host showed earlier) replaces what the editor held, except the boxes the
+person has dropped since the last save: those are not in any file yet, so they
+stay and go out with the next save. The cost is that a file put back to an
+intermediate copy the editor itself sent is ignored.
 
 Discard sends nothing to the host. It empties the record of the view on screen,
 forgets that view's queued save and lays the view out again. A host that then

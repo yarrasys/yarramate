@@ -705,6 +705,16 @@ describe('the damage rule knows a box under any nesting (B1)', () => {
     expect(arrangements.pins('v')?.positions).toEqual({ z: { x: 9, y: 9 } })
   })
 
+  it('names the instance of a pattern that holds members, from the memberships (and not without them)', () => {
+    const slotted = {
+      nodes: [node('inst', 'applicationComponent'), node('m', 'applicationComponent'), node('q', 'applicationComponent')],
+      edges: [],
+    } as unknown as CanvasGraph
+    const memberships = [{ member: 'm', slot: 's', instance: 'inst' }]
+    expect([...containersUnderAnyNesting(slotted, new Map(), {})]).toEqual([])
+    expect([...containersUnderAnyNesting(slotted, new Map(), { memberships })]).toEqual(['inst'])
+  })
+
   it('names a container that a part lost to another nesting kind when both are asked for', () => {
     // fn1 sits in x5 by assignment and in k by composition: asked for together
     // it nests under k alone, but x5 is still a container of the view that asks

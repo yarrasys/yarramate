@@ -56,12 +56,18 @@ interface Entry {
   /** The last finished layout over the whole of the view's own picture. */
   drawn: Part | null
   /**
-   * The last copy the host showed, and the copies sent since it (oldest
-   * first), so only news replaces ours. A copy the host showed longer ago is
-   * not remembered: a host that goes back to it has something to say.
+   * The last copy the host showed. A copy the host showed longer ago is not
+   * remembered: a host that goes back to it has something to say.
    */
   shown: string | null
-  sent: string[]
+  /**
+   * Every copy this editor has sent, oldest first, as a short hash of its
+   * content key. A copy this editor sent is never news, however late its echo
+   * arrives, so a late echo of an older save cannot roll the record back over a
+   * newer one. Hashes keep the cap large (`SENT_KEPT`) at a small cost, so
+   * evicting the oldest never turns a late echo into a rollback in practice.
+   */
+  readonly sent: Set<number>
   /**
    * True while `held` is only what was dropped before any layout of the view
    * had landed: the view was never laid out, so it is not pinned whole. The
@@ -161,8 +167,23 @@ const carry = (into: Spots, from: Spots, next: Spots, info: BoxInfo): void => {
   }
 }
 
-// How many saves not yet shown back by the host are remembered per view.
-const SENT_KEPT = 16
+// How many saves are remembered per view, as hashes. A host that never echoes
+// must not make this grow for the whole session.
+const SENT_KEPT = 1000
+
+// cyrb53: a 53-bit string hash, enough that two copies of one view do not meet.
+const hashOf = (text: string): number => {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0)
+}
 
 export function createArrangements() {
   const entries = new Map<string, Entry>()
@@ -173,7 +194,7 @@ export function createArrangements() {
         held: null,
         drawn: null,
         shown: null,
-        sent: [],
+        sent: new Set(),
         partial: false,
         pending: { ids: new Set(), edges: new Set() },
       }
@@ -187,7 +208,8 @@ export function createArrangements() {
      * only if it says something the editor neither loaded nor sent, compared
      * by content (positions, routes and folds), never by how a host happened
      * to build the object. A host that hands back what it was sent (a refresh
-     * after every save) changes nothing. A host that hands back something else
+     * after every save, or the late echo of an older save) changes nothing. A
+     * host that hands back something this editor never sent
      * (another tab, an edited file) wins for every box, except the boxes this
      * editor has dropped since its last save: those are the person's latest
      * word and not yet in any file, so they stay and go out with the next save.
@@ -196,16 +218,9 @@ export function createArrangements() {
       const entry = of(view)
       const key = contentKey(copy.positions, copy.routes, copy.folds)
       if (key === entry.shown) return
-      const echoed = entry.sent.indexOf(key)
-      if (echoed >= 0) {
-        // What we sent, as the host holds it now: nothing new. What was sent
-        // after it is still on its way.
-        entry.shown = key
-        entry.sent = entry.sent.slice(echoed + 1)
-        return
-      }
       entry.shown = key
-      entry.sent = []
+      // What this editor sent is never news, however late the host shows it.
+      if (entry.sent.has(hashOf(key))) return
       if (copy.positions === undefined) return
       const positions: Spots = unpiled(copy.positions, isBox)
       const unsent = entry.held
@@ -334,9 +349,12 @@ export function createArrangements() {
       entry.pending.ids.clear()
       entry.pending.edges.clear()
       const key = contentKey(positions, routes, sent)
-      if (entry.sent[entry.sent.length - 1] !== key) entry.sent.push(key)
-      // A host that never echoes must not make this grow for the whole session.
-      if (entry.sent.length > SENT_KEPT) entry.sent.splice(0, entry.sent.length - SENT_KEPT)
+      const hash = hashOf(key)
+      entry.sent.delete(hash)
+      entry.sent.add(hash)
+      if (entry.sent.size > SENT_KEPT) {
+        entry.sent.delete(entry.sent.values().next().value as number)
+      }
       return { positions, routes, folds: sent }
     },
 
