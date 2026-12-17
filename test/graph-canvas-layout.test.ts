@@ -281,6 +281,122 @@ describe('layout drag-save and position pinning', () => {
     vi.useRealTimers()
   })
 
+  // #641: a save still waiting out its delay is sent, not dropped, when the
+  // canvas goes or the view changes. `flush` is the send.
+  it('flush sends a queued save now, once, and the delay then has nothing left to send (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([
+      ['node1', 10, 20],
+      ['node2', 30, 40],
+    ])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS - 1)
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    handle.flush()
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    expect(onSaveLayout).toHaveBeenCalledWith({
+      projectionId: 'view1',
+      positions: { node1: { x: 10, y: 20 }, node2: { x: 30, y: 40 } },
+    })
+
+    // The timer went with it: the save is not sent a second time.
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS * 2)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  it('flush with nothing queued sends nothing, before any drag and after a save has gone (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([['node1', 10, 20]])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    // Every view switch and every unmount flushes; most have no drag behind them.
+    handle.flush()
+    expect(onSaveLayout).not.toHaveBeenCalled()
+
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.flush()
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  it('flush after dispose sends nothing, and dispose still drops a queued save (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([['node1', 10, 20]])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    handle.dispose()
+    handle.flush()
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+
+    expect(onSaveLayout).not.toHaveBeenCalled()
+    vi.useRealTimers()
+  })
+
+  it('flush after cancelPending sends nothing: a discard still drops the queued save (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([['node1', 10, 20]])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    handle.cancelPending()
+    handle.flush()
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+
+    expect(onSaveLayout).not.toHaveBeenCalled()
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  it('flush saves against the view the box was dropped in, not the one active when it runs (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([['node1', 10, 20]])
+    let active = 'view1'
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => active, onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    // The reviewer opens another view inside the delay; the canvas's own
+    // answer to "which view" moves with them.
+    active = 'view2'
+    handle.flush()
+
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    expect(onSaveLayout.mock.calls[0]![0].projectionId).toBe('view1')
+
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
+  it('flush skips the unfiltered pseudo-view like the delay does (#641)', () => {
+    vi.useFakeTimers()
+    const cy = canvasWith([['node1', 10, 20]])
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => '', onSaveLayout)
+
+    cy.getElementById('node1').emit('dragfree')
+    handle.flush()
+
+    expect(onSaveLayout).not.toHaveBeenCalled()
+    handle.dispose()
+    vi.useRealTimers()
+  })
+
   it('dispose unbinds the handler so later drags never save', () => {
     vi.useFakeTimers()
     const cy = canvasWith([['node1', 10, 20]])

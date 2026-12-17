@@ -110,3 +110,69 @@ describe('every input to the element build can rebuild the elements', () => {
     expect(effect.deps).not.toContain('folded')
   })
 })
+
+// #641: a drag-save still waiting out its delay is sent when the view changes
+// and when the canvas unmounts. Both are claims about WHEN a React effect runs
+// relative to others, and the suite has no DOM to mount the component in, so
+// they are pinned here from the source, the way this file pins the element
+// build. They were proven in a browser first (mountEditor, a drag, then
+// `unmount()` or a view switch inside the 500ms): the save reached the host
+// before its stop, against the dragged view, with that view's own positions.
+describe('a pending layout save is sent, not dropped (#641)', () => {
+  const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+  const FLUSH_ON_VIEW = 'dragSaveHandleRef.current?.flush()\n  }, [activeViewId])'
+
+  const at = (needle: string, from = 0): number => {
+    const found = SOURCE.indexOf(needle, from)
+    expect(found, `graph-canvas.tsx no longer contains ${needle}`).toBeGreaterThan(-1)
+    return found
+  }
+
+  it('flushes on a view change before anything moves the canvas to the new view', () => {
+    // Same-phase effects commit in source order. Until the effect that moves
+    // `activeViewIdRef`, the one that rebuilds the elements and the one that
+    // reapplies the filter have run, the canvas still draws the view the box
+    // was dragged in, so the save carries that view's positions and routes.
+    const flush = at(FLUSH_ON_VIEW)
+    expect(flush).toBeLessThan(at('activeViewIdRef.current = activeViewId'))
+    expect(flush).toBeLessThan(at('const elements = graphToElements('))
+    expect(flush).toBeLessThan(at('applyFilter(cyRef.current, matchedIds, quickFilterText)'))
+    // And after the one that hands it the current `onSaveLayout`, so it
+    // saves through the latest closure rather than the previous render's.
+    expect(flush).toBeGreaterThan(
+      at('onSaveLayoutRef.current = onSaveLayout'),
+    )
+  })
+
+  it('flushes on unmount from a layout effect, which cleans up before the session stops its host', () => {
+    // On unmount React runs layout-effect cleanups first and passive ones
+    // after, parent before child. The session lives in a parent and stops its
+    // host in a passive cleanup, so a flush from the canvas's own passive
+    // cleanup lands after the stop, where a host that drops sends once
+    // stopped loses it. Measured in a browser: the passive form wrote nothing.
+    expect(SOURCE).toMatch(
+      /useLayoutEffect\(\s*\(\) => \(\) => \{\s*dragSaveHandleRef\.current\?\.flush\(\)\s*\},\s*\[\],?\s*\)/,
+    )
+    const mountCleanup = SOURCE.slice(
+      at('dragSaveHandleRef.current?.dispose()') - 400,
+      at('dragSaveHandleRef.current?.dispose()') + 100,
+    )
+    expect(mountCleanup).not.toContain('.flush()')
+  })
+
+  it('flushes in exactly those two places, and a discard still cancels', () => {
+    expect(SOURCE.split('dragSaveHandleRef.current?.flush()').length - 1).toBe(2)
+    const discard = SOURCE.slice(
+      at('const discardSavedLayout = (): void => {'),
+      at('const zoomStep = '),
+    )
+    expect(discard).toContain('dragSaveHandleRef.current?.cancelPending()')
+    expect(discard).not.toContain('.flush()')
+  })
+
+  it('hands a read-only editor a save that writes nothing, flushed or not', () => {
+    // Every save, the flushed ones included, leaves the canvas through this
+    // one prop, so a viewer's is the no-op.
+    expect(APP).toContain('onSaveLayout={readOnly ? () => undefined : onSaveLayout}')
+  })
+})

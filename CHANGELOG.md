@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### A layout save waiting out its delay is sent, not dropped (#641)
+
+**fix:** a box dropped on the canvas is saved half a second later, and a save
+still waiting at that moment was thrown away in two cases: when the editor was
+unmounted (`unmount()`), and when the person opened another view. The last drag
+was lost without a word, and a host could not see the pending save or ask for it.
+Both now send it. On a view switch it is saved against the view that was dragged,
+with the positions and routes that view showed, never against the view being
+opened. On `unmount()` it goes to the host's `send` before the host's stop is
+called, so a host that drops sends once it has stopped still receives it. Measured
+in a browser (a drag, then `unmount()` or a view switch inside the half second):
+nothing was written before, one save is written now. Discarding a saved layout
+still drops the pending save, since the person asked to be rid of those
+positions, and a read-only editor still writes nothing. A switch or an unmount
+with no drag behind it writes nothing. A save is now aimed at the view the box
+was dropped in, where it used to read the active view when the delay ran out.
+
 ### The editor has a floor; below it, it scrolls instead of shrinking (#637)
 
 **fix:** in a host narrower than the editor's content wanted, the editor did not

@@ -1,5 +1,5 @@
 import type React from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import cytoscape from 'cytoscape'
 import type { Core, CollectionReturnValue, EdgeSingular, ElementDefinition, NodeCollection, NodeSingular } from 'cytoscape'
 import { spansNesting } from '../nesting-span.js'
@@ -1527,6 +1527,12 @@ export function modelPositionOf(
 export interface DragSaveHandle {
   /** Cancels a queued save without unbinding the drag listener. */
   readonly cancelPending: () => void
+  /**
+   * Sends a queued save now, against the view it was dragged in, instead of
+   * waiting out the delay (#641). Does nothing when no save is queued, so a
+   * view switch or an unmount with no drag behind it writes nothing.
+   */
+  readonly flush: () => void
   /** Unbinds the drag listener and cancels any queued save. */
   readonly dispose: () => void
 }
@@ -1536,40 +1542,51 @@ export interface DragSaveHandle {
 // over directly) so the component can keep this registration alive for its
 // whole lifetime while still always saving against the current view and
 // calling the current prop.
+//
+// The view is read when the box is dropped, not when the delay runs out (#641):
+// the save belongs to the view the reviewer dragged in, and a flush that lands
+// after the active view has already moved on must not retarget it. The
+// positions and routes are the canvas's at the moment the save goes out, so a
+// flush has to run while the canvas still draws that view.
 export function registerDragSave(
   cy: Core,
   getActiveViewId: () => string,
   onSaveLayout: (payload: VisualLayoutSavePayload) => void,
 ): DragSaveHandle {
   let timer: NodeJS.Timeout | null = null
+  let queuedViewId = ''
   const cancelPending = () => {
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
     }
   }
+  const flush = () => {
+    if (timer === null) return
+    cancelPending()
+    const projectionId = queuedViewId
+    // The unfiltered pseudo-view is not a saved projection; the server
+    // rejects a save aimed at it.
+    if (projectionId === '') return
+    // The routes in force beside the positions they were computed for
+    // (ADR 0147); a canvas drawing none writes none, so a `layered` save
+    // produces the bytes it always did.
+    const routes = buildRouteMap(cy.edges())
+    onSaveLayout({
+      projectionId,
+      positions: buildPositionMap(cy.nodes(), viewNodeIds(cy)),
+      ...(Object.keys(routes).length === 0 ? {} : { routes }),
+    })
+  }
   const handler = () => {
     cancelPending()
-    timer = setTimeout(() => {
-      timer = null
-      const projectionId = getActiveViewId()
-      // The unfiltered pseudo-view is not a saved projection; the server
-      // rejects a save aimed at it.
-      if (projectionId === '') return
-      // The routes in force beside the positions they were computed for
-      // (ADR 0147); a canvas drawing none writes none, so a `layered` save
-      // produces the bytes it always did.
-      const routes = buildRouteMap(cy.edges())
-      onSaveLayout({
-        projectionId,
-        positions: buildPositionMap(cy.nodes(), viewNodeIds(cy)),
-        ...(Object.keys(routes).length === 0 ? {} : { routes }),
-      })
-    }, DRAG_SAVE_DEBOUNCE_MS)
+    queuedViewId = getActiveViewId()
+    timer = setTimeout(flush, DRAG_SAVE_DEBOUNCE_MS)
   }
   cy.on('dragfree', 'node', handler)
   return {
     cancelPending,
+    flush,
     dispose: () => {
       cy.off('dragfree', 'node', handler)
       cancelPending()
@@ -1782,11 +1799,30 @@ export function GraphCanvas({
     savedRoutesRef.current = effectiveRoutes
   }, [effectiveRoutes])
 
-  // Cancel pending drag-save when the active view changes, so a queued save
-  // never lands against a different view's sidecar. Also cleared on unmount.
+  // Send a pending drag-save when the active view changes, instead of
+  // dropping the reviewer's last drag (#641). The save goes against the view
+  // that was dragged, and with what that view showed, because this effect is
+  // declared before every effect that moves to the new view: the one below
+  // that moves `activeViewIdRef`, and the ones that rebuild the elements and
+  // reapply the filter. Same-phase effects commit in source order, so until
+  // they run the canvas still draws the old view.
+  // `test/graph-canvas-effect-deps.test.ts` pins that order.
   useEffect(() => {
-    dragSaveHandleRef.current?.cancelPending()
+    dragSaveHandleRef.current?.flush()
   }, [activeViewId])
+
+  // Send a pending drag-save when the canvas goes (#641). A LAYOUT effect's
+  // cleanup, not the mount effect's: on unmount React runs layout cleanups
+  // first and passive ones after, parent before child, so by the time the
+  // mount effect below cleans up the session above has already stopped its
+  // host and a save sent then has nowhere to go. Here the session is still
+  // up and the canvas still drawn.
+  useLayoutEffect(
+    () => () => {
+      dragSaveHandleRef.current?.flush()
+    },
+    [],
+  )
 
   // The toolbar band, kept current on the instance (#533). The next fit reads
   // it, and a framing that is still ours is refitted to it now (#619): the
