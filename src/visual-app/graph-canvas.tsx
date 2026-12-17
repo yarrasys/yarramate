@@ -1027,6 +1027,14 @@ const LAYOUT_GENERATION = '_layoutGeneration'
 // `LAYOUT_GENERATION`, and not before (#641).
 const SETTLED_GENERATION = '_layoutSettled'
 
+// Set on a node once a layout run has placed it, and so only ever on a node a
+// layout was run over. A rebuild adds new nodes at (0,0), and one nobody draws
+// (a member of a folded box, a subject the quick filter hid) is never run
+// over, so its position is whatever the rebuild left. The editor keeps a save
+// as its own layout only when every box in it carries this (#645); the write
+// to the host never looks at it.
+const PLACED = '_placed'
+
 /**
  * Whether no layout is in flight. Between a layout being requested and its
  * answer being applied every element sits wherever the last run, or the
@@ -1253,6 +1261,13 @@ async function runLayout(
         animate: false,
       } as unknown as cytoscape.LayoutOptions)
       .run()
+    // A container's own box is derived from its members, so it is placed when
+    // it was laid out over; a leaf is placed only if ELK gave it a place.
+    forLayout.nodes().forEach((node) => {
+      if (node.isParent() || placement.nodes.has(node.id())) {
+        node.scratch(PLACED, true)
+      }
+    })
     fitReserved(cy, forLayout, FIT_PADDING)
     cy.emit(LAYOUT_FRAMED)
     if (!routesEdges(mode)) return
@@ -1595,7 +1610,7 @@ const reportSaveFailure = (error: unknown): void => {
 export function registerDragSave(
   cy: Core,
   getActiveViewId: () => string,
-  onSaveLayout: (payload: VisualLayoutSavePayload) => void,
+  onSaveLayout: (payload: VisualLayoutSavePayload, drawn: boolean) => void,
   viewSettled: () => boolean = () => true,
 ): DragSaveHandle {
   let timer: NodeJS.Timeout | null = null
@@ -1620,12 +1635,27 @@ export function registerDragSave(
     // (ADR 0147); a canvas drawing none writes none, so a `layered` save
     // produces the bytes it always did.
     const routes = buildRouteMap(cy.edges())
+    const positions = buildPositionMap(cy.nodes(), viewNodeIds(cy))
+    // Whether the editor may go on to hold this as its own layout (#645): no
+    // layout is running, the view's matches are drawn, and a layout has placed
+    // every box in the save. The write goes either way, and is the same write;
+    // `drawn` only decides what the editor keeps, and a canvas that cannot say
+    // yes costs the editor its copy, which is how it behaved before.
+    const drawn =
+      layoutSettled(cy) &&
+      viewSettled() &&
+      Object.keys(positions).every(
+        (id) => cy.getElementById(id).scratch(PLACED) === true,
+      )
     try {
-      onSaveLayout({
-        projectionId,
-        positions: buildPositionMap(cy.nodes(), viewNodeIds(cy)),
-        ...(Object.keys(routes).length === 0 ? {} : { routes }),
-      })
+      onSaveLayout(
+        {
+          projectionId,
+          positions,
+          ...(Object.keys(routes).length === 0 ? {} : { routes }),
+        },
+        drawn,
+      )
     } catch (error) {
       reportSaveFailure(error)
     }
@@ -1734,7 +1764,7 @@ interface GraphCanvasProps {
   readonly savedPositions: VisualLayoutPositions | undefined
   /** The routes that layout was drawing when saved (ADR 0147), if it kept any. */
   readonly savedRoutes?: VisualLayoutRoutes
-  readonly onSaveLayout: (payload: VisualLayoutSavePayload) => void
+  readonly onSaveLayout: (payload: VisualLayoutSavePayload, drawn: boolean) => void
   /**
    * A kind dropped from the palette (#295): the kind's label and the model
    * position under the pointer. Optional because only a shell with a palette
@@ -2022,7 +2052,7 @@ export function GraphCanvas({
     dragSaveHandleRef.current = registerDragSave(
       cy,
       () => activeViewIdRef.current,
-      (payload) => {
+      (payload, drawn) => {
         // A drag-save writes a fresh sidecar for this view, superseding
         // whatever the reviewer discarded - the new pin is their own work,
         // so it re-arms (#273). Untouched views keep their discards.
@@ -2032,7 +2062,7 @@ export function GraphCanvas({
           next.delete(payload.projectionId)
           return next
         })
-        onSaveLayoutRef.current(payload)
+        onSaveLayoutRef.current(payload, drawn)
       },
       () => drawnViewIdRef.current === activeViewIdRef.current,
     )

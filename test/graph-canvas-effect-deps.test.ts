@@ -204,15 +204,41 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
   // Nothing about "unsettled" may stop a drop being queued: the delay saves as
   // it always did. The checks are on the early send alone, so a condition that
   // never clears costs that send and nothing more.
-  it('checks the canvas on the early send only, never on the drop or the delay', () => {
+  it('checks the canvas on the early send only, and in the save only to say whether the editor may keep it', () => {
     const register = SOURCE.slice(at('export function registerDragSave('), at('interface GraphCanvasProps {'))
-    const flush = register.slice(register.indexOf('const flush = () => {'), register.indexOf('const handler = () => {'))
+    const flush = register.slice(register.indexOf('const flush = () => {'), register.indexOf('const handler = (event'))
     expect(flush).toContain('layoutSettled(cy)')
     expect(flush).toContain('viewSettled()')
     expect(flush).toContain('dropGeneration === cy.scratch(LAYOUT_GENERATION)')
-    const rest = register.replace(flush, '')
-    expect(rest).not.toContain('layoutSettled(cy)')
-    expect(rest).not.toContain('viewSettled()')
+    // The drop reads the canvas too, to refuse an early send later; it never
+    // decides whether the save is queued.
+    const handler = register.slice(register.indexOf('const handler = (event'), register.indexOf("cy.on('dragfree'"))
+    expect(handler).toContain('layoutSettled(cy) ? cy.scratch(LAYOUT_GENERATION) : NaN')
+    expect(handler).toContain('timer = setTimeout(send, DRAG_SAVE_DEBOUNCE_MS)')
+    expect(handler).not.toMatch(/if \(/)
+    const rest = register.replace(flush, '').replace(handler, '')
+    // The save asks the same two questions, for `drawn` and for nothing else:
+    // the write itself is never conditional on them (#645).
+    const drawn = rest.slice(rest.indexOf('const drawn ='), rest.indexOf('try {'))
+    expect(drawn).toContain('layoutSettled(cy)')
+    expect(drawn).toContain('viewSettled()')
+    expect(drawn).toContain('scratch(PLACED) === true')
+    expect(rest.replace(drawn, '')).not.toContain('layoutSettled(cy)')
+    expect(rest.replace(drawn, '')).not.toContain('viewSettled()')
+    const send = rest.slice(rest.indexOf('const send = () => {'), rest.indexOf('const flush = () => {') )
+    expect(send).not.toMatch(/if \([^)]*drawn/)
+    expect(send).toContain('        drawn,\n      )')
+  })
+
+  it('marks a node placed only where a layout ran, and only after the layout was applied', () => {
+    const run = SOURCE.slice(at('async function runLayout('), at('const nestedPairEdges = ('))
+    expect(run.indexOf('.run()')).toBeGreaterThan(-1)
+    expect(run.indexOf('node.scratch(PLACED, true)')).toBeGreaterThan(run.indexOf('.run()'))
+    expect(run.indexOf('if (cy.destroyed() || cy.scratch(LAYOUT_GENERATION) !== generation) return')).toBeLessThan(
+      run.indexOf('node.scratch(PLACED, true)'),
+    )
+    // Nothing else stamps it: a rebuild, a pin and a drag leave it as it was.
+    expect(SOURCE.split('scratch(PLACED, true)').length - 1).toBe(1)
   })
 
   it('lets go of the dropped box at the save and at a cancel, and reads it before cancelling', () => {

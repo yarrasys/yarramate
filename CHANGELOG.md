@@ -13,10 +13,18 @@ host reports the write landed. A save the host refuses changes nothing. Returnin
 to the view draws the arrangement, and the next save keeps it. In a browser, a
 drag, a visit to another view and back, and a drag of a second box ended with the
 first box back at its old place in both the picture and the file; it now ends
-with both where they were dropped. Nothing is redrawn when the save lands, and
-Discard still lets go of the saved layout. One thing now shows that did not: the
-"Saved layout in force" note appears after the first drag in a view, where it
-used to appear only once the page was reloaded.
+with both where they were dropped. Nothing is redrawn when the save lands.
+What is written is unchanged. The editor keeps a save as its own layout only
+when the canvas can vouch for it as it goes out: no layout is running, the
+view's matches are drawn, and a layout has placed every box in it. While a box
+is folded in the view, or a layout is running when the save goes out, the editor
+does not keep that save and the view behaves as before (#646, #647).
+Three things now show that did not. The "Saved layout in force" note appears
+after the first kept drag in a view, where it used to appear only once the page
+was reloaded. From then on, the Layout and Direction controls no longer move the
+boxes of that view until Discard, as was already the case after a reload. And
+the editor holds only the newest save for a view, so a save whose answer never
+arrives cannot leave it one drag behind.
 
 ### A layout save waiting out its delay is sent on a view switch and on unmount (#641)
 

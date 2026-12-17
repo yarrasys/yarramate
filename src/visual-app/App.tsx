@@ -459,7 +459,10 @@ const DiagramWorkspace = ({
     position: { readonly x: number; readonly y: number },
   ) => void;
   readonly onClearFilter: () => void;
-  readonly onSaveLayout: (payload: VisualLayoutSavePayload) => void;
+  readonly onSaveLayout: (
+    payload: VisualLayoutSavePayload,
+    drawn: boolean,
+  ) => void;
   readonly onCanvasReady: (png: (() => string) | null, fit?: () => void) => void;
   readonly onQuickFilterChange: (text: string) => void;
   readonly view: VisualViewSummary | null;
@@ -2585,7 +2588,7 @@ export const App = ({
             )
           }
           onClearFilter={clearFilter}
-          onSaveLayout={(payload) =>
+          onSaveLayout={(payload, drawn) =>
             // The reader's fold overrides ride with every save, in full, the
             // way the sidecar is documented to hold them (#473). The canvas
             // knows positions and routes; which boxes the reader opened or
@@ -2594,7 +2597,7 @@ export const App = ({
               ...payload,
               folded: [...workspace.folded],
               unfolded: [...workspace.unfolded],
-            })
+            }, drawn)
           }
           onCanvasReady={(png, fit) => {
             canvasPngRef.current = png;

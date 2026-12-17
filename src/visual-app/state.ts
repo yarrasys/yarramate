@@ -194,12 +194,14 @@ export interface VisualAppState {
   /** Transient notice from layout.save success/failure, cleared on next save. */
   readonly layoutNotice: string | null;
   /**
-   * Layout saves sent and not yet answered, oldest first (#645). The answer
-   * names the sidecar it wrote and carries nothing else, so what the browser
-   * sent is kept here until it is told the write landed: only then is it the
-   * layout the model holds for that view. Dropped when the connection goes or
-   * a session is loaded, because an answer that was lost would otherwise
-   * be paired with the next save's.
+   * The layout saves the browser may keep, sent and not yet answered, at most
+   * one per view and always the newest (#645). The answer names the sidecar it
+   * wrote and carries nothing else, so what the browser sent is held here until
+   * it is told the write landed: only then is it the layout the model holds for
+   * that view. A save the canvas could not vouch for is not held (a box folded
+   * away, a layout still running), and a view's older entry is dropped by a
+   * newer save either way, so an answer that never came cannot leave the model
+   * one save behind. Dropped when the connection goes or a session is loaded.
    */
   readonly pendingLayoutSaves: readonly VisualLayoutSavePayload[];
 }
@@ -282,6 +284,12 @@ export type VisualAppAction =
   | {
       readonly type: "layout.save.sent";
       readonly payload: VisualLayoutSavePayload;
+      /**
+       * Whether the canvas could vouch for what it wrote: no layout running,
+       * the view's matches drawn, every box placed by a layout. The save was
+       * written regardless; this is only whether the model may become it.
+       */
+      readonly drawn: boolean;
     }
   | {
       readonly type: "layout.saved";
@@ -911,21 +919,24 @@ const transition = (
     case "layout.save.sent":
       return {
         ...state,
-        pendingLayoutSaves: [...state.pendingLayoutSaves, action.payload],
+        pendingLayoutSaves: [
+          ...state.pendingLayoutSaves.filter(
+            (save) => save.projectionId !== action.payload.projectionId,
+          ),
+          ...(action.drawn ? [action.payload] : []),
+        ],
       };
     case "layout.saved": {
       if (!action.result.ok) {
-        // A refused save changes nothing the browser holds. The host answers
-        // in the order it was asked, so the one refused is the oldest.
-        return {
-          ...state,
-          layoutNotice: action.result.message,
-          pendingLayoutSaves: state.pendingLayoutSaves.slice(1),
-        };
+        // A refused save changes nothing the browser holds. The refusal does
+        // not say which save it was, and the queue is one per view, so it is
+        // left alone: the next save for the view replaces whatever is there.
+        return { ...state, layoutNotice: action.result.message };
       }
-      // The sidecar the host says it wrote names the view; the oldest save
-      // for that view is the one answered. A save the browser has no record of
-      // (one sent before a reconnect) is left alone rather than guessed at.
+      // The sidecar the host says it wrote names the view, and the slash keeps
+      // `apps.yaml` from matching `my-apps.yaml`. A save the browser has no
+      // record of (one it chose not to keep, or sent before a reconnect) is
+      // left alone rather than guessed at.
       const written = action.result.path;
       const index = state.pendingLayoutSaves.findIndex((save) =>
         written.endsWith(`/${save.projectionId}.yaml`),

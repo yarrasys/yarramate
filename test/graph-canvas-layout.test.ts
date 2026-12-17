@@ -309,10 +309,15 @@ describe('layout drag-save and position pinning', () => {
 
     handle.flush()
     expect(onSaveLayout).toHaveBeenCalledOnce()
-    expect(onSaveLayout).toHaveBeenCalledWith({
-      projectionId: 'view1',
-      positions: { node1: { x: 10, y: 20 }, node2: { x: 30, y: 40 } },
-    })
+    // No layout ever placed these boxes, so the canvas does not vouch for the
+    // save (#645): the write is the same, only the editor's own copy waits.
+    expect(onSaveLayout).toHaveBeenCalledWith(
+      {
+        projectionId: 'view1',
+        positions: { node1: { x: 10, y: 20 }, node2: { x: 30, y: 40 } },
+      },
+      false,
+    )
 
     // The timer went with it: the save is not sent a second time.
     vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS * 2)
@@ -614,6 +619,127 @@ describe('layout drag-save and position pinning', () => {
       expect(onSaveLayout).toHaveBeenCalledTimes(drop)
     }
     handle.dispose()
+  })
+
+  // #645. The write is always the same write. What the canvas adds is whether
+  // the editor may go on to hold it as its own layout: no layout running, the
+  // view's matches drawn, and a layout has placed every box in it. A box
+  // rebuilt at (0,0), or one nobody drew (inside a folded box, hidden by the
+  // quick filter), has not been placed, and a save that holds it is not one the
+  // editor can come back to.
+  const answeringEngine = () =>
+    installLayoutEngine({ layout: async (graph) => graph })
+  const sentWith = (
+    cy: cytoscape.Core,
+    viewSettled: () => boolean = () => true,
+  ): { readonly payload: unknown; readonly drawn: unknown } => {
+    vi.useFakeTimers()
+    const onSaveLayout = vi.fn()
+    const handle = registerDragSave(cy, () => 'view1', onSaveLayout, viewSettled)
+    cy.getElementById('node1').emit('dragfree')
+    vi.advanceTimersByTime(DRAG_SAVE_DEBOUNCE_MS)
+    handle.dispose()
+    expect(onSaveLayout).toHaveBeenCalledOnce()
+    return { payload: onSaveLayout.mock.calls[0]![0], drawn: onSaveLayout.mock.calls[0]![1] }
+  }
+
+  it('vouches for a save once a layout has placed every box in it (#645)', async () => {
+    answeringEngine()
+    const cy = twoNodes()
+    await relayoutVisible(cy, 'top-down')
+    expect(sentWith(cy).drawn).toBe(true)
+  })
+
+  it('keeps the vouch through a drag, which moves a box a layout placed (#645)', async () => {
+    answeringEngine()
+    const cy = twoNodes()
+    await relayoutVisible(cy, 'top-down')
+    cy.getElementById('node2').position({ x: 500, y: 600 })
+    expect(sentWith(cy).drawn).toBe(true)
+  })
+
+  it('does not vouch for a box no layout has placed: a canvas as the editor builds it, a fold rebuild (#645)', async () => {
+    answeringEngine()
+    const cy = twoNodes()
+    await relayoutVisible(cy, 'top-down')
+    // What a fold or a refresh does: every element removed and added again at
+    // the origin. The hidden members of a folded box are then never laid out.
+    cy.elements().remove()
+    cy.add(['node1', 'node2'].map((id) => ({ group: 'nodes' as const, data: { id }, position: { x: 0, y: 0 } })))
+    const sent = sentWith(cy)
+    expect(sent.drawn).toBe(false)
+    // The write is the one main writes.
+    expect(sent.payload).toEqual({
+      projectionId: 'view1',
+      positions: { node1: { x: 0, y: 0 }, node2: { x: 0, y: 0 } },
+    })
+  })
+
+  it('does not vouch while one box of the save was never laid out over, though the rest were (#645)', async () => {
+    answeringEngine()
+    const cy = twoNodes()
+    cy.getElementById('node2').style('display', 'none')
+    await relayoutVisible(cy, 'top-down')
+    expect(sentWith(cy).drawn).toBe(false)
+  })
+
+  it('vouches for a container laid out over with its members (#645)', async () => {
+    answeringEngine()
+    const cy = cytoscape({
+      styleEnabled: true,
+      elements: [
+        { group: 'nodes', data: { id: 'node1', parent: 'box' } },
+        { group: 'nodes', data: { id: 'node2', parent: 'box' } },
+        { group: 'nodes', data: { id: 'box' } },
+      ],
+    })
+    await relayoutVisible(cy, 'top-down')
+    expect(sentWith(cy).drawn).toBe(true)
+  })
+
+  it('does not vouch for a leaf the layout engine gave no place (#645)', async () => {
+    installLayoutEngine({
+      layout: async (graph) => ({
+        ...graph,
+        children: (graph.children ?? []).filter((child) => child.id !== 'node2'),
+      }),
+    })
+    const cy = twoNodes()
+    await relayoutVisible(cy, 'top-down')
+    expect(sentWith(cy).drawn).toBe(false)
+  })
+
+  it('does not vouch while a layout is running, and the write is unchanged (#645)', async () => {
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const first = relayoutVisible(cy, 'top-down')
+    calls[0]!.resolve()
+    await first
+    const running = relayoutVisible(cy, 'top-down')
+    const sent = sentWith(cy)
+    expect(sent.drawn).toBe(false)
+    expect(sent.payload).toMatchObject({ projectionId: 'view1' })
+    calls[1]!.resolve()
+    await running
+  })
+
+  it('does not vouch while the view on screen is not the one whose matches were drawn (#645)', async () => {
+    answeringEngine()
+    const cy = twoNodes()
+    await relayoutVisible(cy, 'top-down')
+    expect(sentWith(cy, () => false).drawn).toBe(false)
+  })
+
+  it('a layout that was superseded places nothing, so it vouches for nothing (#645)', async () => {
+    const calls = deferredEngine()
+    const cy = twoNodes()
+    const older = relayoutVisible(cy, 'top-down')
+    const newer = relayoutVisible(cy, 'top-down')
+    calls[0]!.resolve()
+    await older
+    calls[1]!.reject(new Error('refused'))
+    await expect(newer).rejects.toThrow('refused')
+    expect(sentWith(cy).drawn).toBe(false)
   })
 
   it('a layout that fails still settles, so a later flush sends (#641)', async () => {

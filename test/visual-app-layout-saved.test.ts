@@ -56,10 +56,10 @@ const withModel = (model: VisualRenderedModel | null): VisualAppState => ({
   activeView: "a",
 });
 
-const sent = (payload: VisualLayoutSavePayload): VisualAppAction => ({
-  type: "layout.save.sent",
-  payload,
-});
+const sent = (
+  payload: VisualLayoutSavePayload,
+  drawn = true,
+): VisualAppAction => ({ type: "layout.save.sent", payload, drawn });
 const wrote = (projectionId: string): VisualAppAction => ({
   type: "layout.saved",
   result: { ok: true, path: `.yarramate/visual-layout/${projectionId}.yaml` },
@@ -98,7 +98,6 @@ describe("a saved layout becomes the layout the editor holds (#645)", () => {
     expect(state.model!.layouts).toBe(loaded.layouts);
     expect(state.model).toBe(loaded);
     expect(state.layoutNotice).toBe("changed");
-    expect(state.pendingLayoutSaves).toEqual([]);
   });
 
   it("leaves every other view's layout, routes and folds as they were", () => {
@@ -132,6 +131,17 @@ describe("a saved layout becomes the layout the editor holds (#645)", () => {
     const state = apply(withModel(bare), sent(dragged), wrote("a"));
     expect(state.model!.layouts).toEqual({ a: dragged.positions });
     expect(state.model!.routes).toEqual({ a: dragged.routes });
+  });
+
+  it("holds the newest save for a view: an older one whose answer never came is dropped", () => {
+    const second: VisualLayoutSavePayload = {
+      projectionId: "a",
+      positions: { box1: { x: 100, y: 200 }, box2: { x: 300, y: 400 } },
+    };
+    const state = apply(withModel(loaded), sent(dragged), sent(second));
+    expect(state.pendingLayoutSaves).toEqual([second]);
+    const answered = apply(state, wrote("a"));
+    expect(answered.model!.layouts.a).toEqual(second.positions);
   });
 
   it("holds the later of two saves for one view, answered in order", () => {
@@ -180,7 +190,7 @@ describe("a saved layout becomes the layout the editor holds (#645)", () => {
     expect(state.pendingLayoutSaves).toEqual([dragged]);
   });
 
-  it("a refusal clears the oldest save and a later one still lands", () => {
+  it("a refusal leaves the held save, and a later save for the view replaces it", () => {
     const later: VisualLayoutSavePayload = {
       projectionId: "a",
       positions: { box1: { x: 7, y: 7 } },
@@ -204,6 +214,110 @@ describe("a saved layout becomes the layout the editor holds (#645)", () => {
     );
     expect(state.pendingLayoutSaves).toHaveLength(1);
     expect(state.pendingLayoutSaves[0]!.positions).toEqual({ box1: { x: 7, y: 7 } });
+  });
+
+  // The canvas could not vouch for the save (a box folded away, a layout still
+  // running): the write went to the host, and the editor's copy stays as it was
+  // (#646, #647). The two blockers of the review of #649.
+  it("does not keep a save the canvas could not vouch for", () => {
+    const state = apply(withModel(loaded), sent(dragged, false), wrote("a"));
+    expect(state.model).toBe(loaded);
+    expect(state.pendingLayoutSaves).toEqual([]);
+    expect(state.layoutNotice).toBe("Layout saved");
+  });
+
+  it("an unvouched save drops the older one held for its view, so the copy never goes back", () => {
+    const state = apply(
+      withModel(loaded),
+      sent(dragged),
+      sent({ projectionId: "a", positions: { box1: { x: 0, y: 0 } } }, false),
+      wrote("a"),
+      wrote("a"),
+    );
+    expect(state.model).toBe(loaded);
+  });
+
+  it("an unvouched save for one view leaves another view's held save alone", () => {
+    const other: VisualLayoutSavePayload = {
+      projectionId: "b",
+      positions: { box1: { x: 11, y: 12 } },
+    };
+    const state = apply(
+      withModel(loaded),
+      sent(other),
+      sent({ projectionId: "a", positions: { box1: { x: 0, y: 0 } } }, false),
+      wrote("b"),
+    );
+    expect(state.model!.layouts.b).toEqual(other.positions);
+    expect(state.model!.layouts.a).toBe(loaded.layouts.a);
+  });
+
+  it("a save whose answer never comes does not make the next one land as the one before", () => {
+    const second: VisualLayoutSavePayload = {
+      projectionId: "a",
+      positions: { box1: { x: 7, y: 7 } },
+    };
+    // No answer for `dragged` at all (a store that threw, a refusal frame).
+    const state = apply(withModel(loaded), sent(dragged), sent(second), wrote("a"));
+    expect(state.model!.layouts.a).toEqual(second.positions);
+  });
+
+  // Known and left: the refusal names no view, so a second save refused before
+  // the first is answered leaves the editor holding the second while the file
+  // holds the first. The editor has what the person arranged; the next drag
+  // writes it.
+  it("a second save refused before the first is answered leaves the editor on the second", () => {
+    const second: VisualLayoutSavePayload = {
+      projectionId: "a",
+      positions: { box1: { x: 7, y: 7 } },
+    };
+    const state = apply(
+      withModel(loaded),
+      sent(dragged),
+      sent(second),
+      refused(),
+      wrote("a"),
+    );
+    expect(state.model!.layouts.a).toEqual(second.positions);
+  });
+
+  it("matches the sidecar by its whole file name: my-apps.yaml is not apps.yaml", () => {
+    const apps: VisualLayoutSavePayload = {
+      projectionId: "apps",
+      positions: { box1: { x: 5, y: 5 } },
+    };
+    const state = apply(
+      withModel(loaded),
+      sent(apps),
+      { type: "layout.saved", result: { ok: true, path: ".yarramate/visual-layout/my-apps.yaml" } },
+    );
+    expect(state.model).toBe(loaded);
+    expect(state.pendingLayoutSaves).toEqual([apps]);
+    const right = apply(state, wrote("apps"));
+    expect(right.model!.layouts.apps).toEqual(apps.positions);
+  });
+
+  it("forgets what was in flight when a session is loaded, so a lost answer is never paired with a later save", () => {
+    const loadedSession = apply(withModel(loaded), sent(dragged), {
+      type: "session.loaded",
+      snapshot: {
+        authority: "canonical",
+        title: "t",
+        description: "d",
+        chatEnabled: false,
+        model: loaded,
+        transcript: [],
+        agentTurnOpen: false,
+        choices: null,
+        styleNonce: "n".repeat(32),
+        lastSequence: 0,
+        frozen: false,
+        capabilities: { chat: false, choices: false, navigation: false, transcript: false },
+        views: [],
+      } as never,
+    });
+    expect(loadedSession.pendingLayoutSaves).toEqual([]);
+    expect(apply(loadedSession, wrote("a")).model).toBe(loaded);
   });
 
   it("changes nothing for an answer it has no record of", () => {
@@ -263,9 +377,14 @@ describe("the session client keeps a save until it is answered (#645)", () => {
       new URL("../src/visual-app/session-client.tsx", import.meta.url),
       "utf8",
     );
-    const recorded = source.indexOf("dispatch({ type: 'layout.save.sent', payload })");
+    const recorded = source.indexOf("dispatch({ type: 'layout.save.sent', payload, drawn })");
     const sentAt = source.indexOf("send({ kind: 'save-layout', payload })");
     expect(recorded).toBeGreaterThan(-1);
     expect(recorded).toBeLessThan(sentAt);
+    // The write goes whatever the canvas said: nothing between the two lines
+    // may be conditional (#645).
+    const between = source.slice(recorded, sentAt);
+    expect(between).not.toContain("if (");
+    expect(between).not.toContain("return");
   });
 });

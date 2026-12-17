@@ -70,7 +70,10 @@ export interface VisualSession {
   readonly undoChangeset: () => void
   readonly redoChangeset: () => void
   readonly commitChangeset: () => void
-  readonly saveLayout: (payload: VisualLayoutSavePayload) => void
+  readonly saveLayout: (
+    payload: VisualLayoutSavePayload,
+    drawn: boolean,
+  ) => void
   readonly end: () => void
 }
 
@@ -260,10 +263,11 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
   }, [send])
 
   const saveLayout = useCallback(
-    (payload: VisualLayoutSavePayload) => {
+    (payload: VisualLayoutSavePayload, drawn: boolean) => {
       // Kept until the host says it wrote it (#645): the answer carries no
-      // layout, and the model only holds what a save actually landed.
-      dispatch({ type: 'layout.save.sent', payload })
+      // layout, and the model only holds what a save actually landed. The save
+      // goes to the host whatever `drawn` says.
+      dispatch({ type: 'layout.save.sent', payload, drawn })
       send({ kind: 'save-layout', payload })
     },
     [send],
