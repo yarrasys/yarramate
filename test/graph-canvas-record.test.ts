@@ -1,5 +1,5 @@
 import cytoscape from 'cytoscape'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   applyFilter,
   arrangementTicket,
@@ -8,6 +8,7 @@ import {
   positionsOf,
   recordDrop,
   registerDragSave,
+  saveRecordNow,
   relayoutVisible,
   type DragSaveHandle,
 } from '../src/visual-app/graph-canvas.js'
@@ -844,6 +845,408 @@ describe('what the canvas hands the record', () => {
     engine.asked[0]!.resolve()
     await laying
     expect(w.arrangements.pins('A')!.positions.gone).toBeUndefined()
+    w.handle.dispose()
+  })
+})
+
+// `MountedEditor.saveLayout()` (#642): the same send a drop's save goes
+// through, from the record, with no question asked of the canvas. `ask` is
+// what the shell's callback does: a payload from the record, or nothing sent.
+describe('saveLayout through the record (#642)', () => {
+  const asking = (w: ReturnType<typeof world>, order: readonly string[] = IDS) => {
+    const calls: VisualLayoutSavePayload[] = []
+    const behaviour = { throws: false, refuses: false, connected: true }
+    const send = (view: string): boolean => {
+      // The shell's send builds the payload (which marks the record sent and
+      // clears the unsent drops) before the host is handed the frame; a host
+      // that then throws or goes nowhere is the case a `false` must undo.
+      if (behaviour.throws || behaviour.refuses) {
+        layoutPayload(w.arrangements, view, order, { folded: [], unfolded: [] })
+        if (behaviour.throws) throw new Error('the host went away')
+        return false
+      }
+      const payload = layoutPayload(w.arrangements, view, order, { folded: [], unfolded: [] })
+      if (payload === null) return false
+      calls.push(payload)
+      return true
+    }
+    const ask = () =>
+      saveRecordNow(w.arrangements, w.state.picture, w.state.keepsDrops, behaviour.connected, w.handle, send)
+    return { calls, behaviour, ask }
+  }
+
+  it('a view nobody dragged on is saved as its layout drew it, and is then pinned whole', async () => {
+    const engine = gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    await w.lay()
+    const laid = positionsOf(cy.nodes())
+    expect(s.ask()).toBe(true)
+    expect(s.calls).toHaveLength(1)
+    expect(s.calls[0]!.projectionId).toBe('A')
+    expect(s.calls[0]!.positions).toEqual(laid)
+    // Pinned: a layout that wants everything elsewhere moves nothing.
+    engine.shift.x = 500
+    await w.lay()
+    expect(positionsOf(cy.nodes())).toEqual(laid)
+    expect(w.arrangements.pins('A')?.positions).toEqual(laid)
+    w.handle.dispose()
+  })
+
+  it('false while the first layout is still running: nothing is sent and nothing pinned', async () => {
+    const engine = gridEngine()
+    engine.hold.on = true
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    const laying = w.lay()
+    expect(s.ask()).toBe(false)
+    expect(s.calls).toHaveLength(0)
+    expect(w.arrangements.pins('A')).toBeNull()
+    engine.asked[0]!.resolve()
+    await laying
+    // The record answers by its own state: now there is a layout to save.
+    expect(s.ask()).toBe(true)
+    expect(s.calls).toHaveLength(1)
+    w.handle.dispose()
+  })
+
+  it('false with no view\'s picture on screen and in a read-only editor, and writes nothing', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    await w.lay()
+    w.state.picture = NO_PICTURE
+    expect(s.ask()).toBe(false)
+    w.state.picture = A
+    w.state.keepsDrops = false
+    expect(s.ask()).toBe(false)
+    expect(s.calls).toHaveLength(0)
+    expect(w.arrangements.pins('A')).toBeNull()
+    w.handle.dispose()
+  })
+
+  it('an edited query saves the record: the whole view reaches the file, never the narrowed picture', async () => {
+    const engine = gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    await w.lay()
+    const laid = positionsOf(cy.nodes())
+    w.state.picture = NOT_OWN
+    engine.shift.x = 1000
+    applyFilter(cy, ['a', 'b'], '')
+    await w.lay()
+    expect(s.ask()).toBe(true)
+    expect(s.calls[0]!.positions).toEqual(laid)
+    expect(Object.keys(s.calls[0]!.positions).sort()).toEqual(IDS)
+    w.handle.dispose()
+  })
+
+  it('a quick filter on saves every box where it was', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    await w.lay()
+    const laid = positionsOf(cy.nodes())
+    applyFilter(cy, null, 'al')
+    w.state.quick = 'al'
+    await w.lay()
+    expect(s.ask()).toBe(true)
+    expect(s.calls[0]!.positions).toEqual(laid)
+    w.handle.dispose()
+  })
+
+  it('a view dropped on before any layout landed: false, and the drop\'s own save still goes out on its timer', async () => {
+    vi.useFakeTimers()
+    try {
+      const engine = gridEngine()
+      engine.hold.on = true
+      const cy = canvas()
+      const w = world(cy)
+      const s = asking(w)
+      void w.lay()
+      w.drop('c', 777, 888)
+      expect(s.ask()).toBe(false)
+      expect(s.calls).toHaveLength(0)
+      vi.advanceTimersByTime(600)
+      // The timer's own save, untouched by the refused call.
+      expect(w.sent).toHaveLength(1)
+      expect(w.sent[0]!.positions).toEqual({ c: { x: 777, y: 888 } })
+      w.handle.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a drag save still waiting is sent by the call, and the timer does not send it again', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await w.lay()
+    vi.useFakeTimers()
+    try {
+      const s = asking(w)
+      w.drop('a', 5, 6)
+      expect(s.ask()).toBe(true)
+      expect(s.calls).toHaveLength(1)
+      expect(s.calls[0]!.positions.a).toEqual({ x: 5, y: 6 })
+      vi.advanceTimersByTime(600)
+      expect(w.sent).toHaveLength(0)
+      // A drop made after the call queues as ever.
+      w.drop('b', 7, 8)
+      vi.advanceTimersByTime(600)
+      expect(w.sent).toHaveLength(1)
+      expect(w.sent[0]!.positions.b).toEqual({ x: 7, y: 8 })
+      w.handle.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a send that throws or goes nowhere does not lose the drag save waiting behind it', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await w.lay()
+    vi.useFakeTimers()
+    // Under node there is no `reportError`, so the failure goes to the console.
+    const reported = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const s = asking(w)
+      w.drop('a', 5, 6)
+      s.behaviour.throws = true
+      expect(s.ask()).toBe(false)
+      expect(reported).toHaveBeenCalledOnce()
+      s.behaviour.throws = false
+      s.behaviour.refuses = true
+      expect(s.ask()).toBe(false)
+      vi.advanceTimersByTime(600)
+      // The queued drop went out on its timer, where it would have anyway.
+      expect(w.sent).toHaveLength(1)
+      expect(w.sent[0]!.positions.a).toEqual({ x: 5, y: 6 })
+      w.handle.dispose()
+    } finally {
+      reported.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('two calls in a row send twice, and the host showing the save back changes nothing', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    await w.lay()
+    const laid = positionsOf(cy.nodes())
+    expect(s.ask()).toBe(true)
+    expect(s.ask()).toBe(true)
+    expect(s.calls).toHaveLength(2)
+    expect(s.calls[1]).toEqual(s.calls[0])
+    // `saveLayout()` then `refresh()` at once: the host reads its copy back,
+    // as many times as it likes, in any order, and the record stays as saved.
+    for (const copy of [s.calls[0]!, s.calls[1]!, s.calls[0]!]) {
+      expect(
+        w.arrangements.hosted(
+          'A',
+          { positions: copy.positions, routes: copy.routes, folds: { folded: copy.folded ?? [], unfolded: copy.unfolded ?? [] } },
+          () => false,
+        ),
+      ).toBe(false)
+    }
+    expect(w.arrangements.pins('A')?.positions).toEqual(laid)
+    w.handle.dispose()
+  })
+
+  it('after Discard: false until the relayout lands, then true, and the save re-arms the layout', async () => {
+    const engine = gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    await w.lay()
+    expect(s.ask()).toBe(true)
+    w.arrangements.discard('A')
+    w.handle.forget('A')
+    engine.hold.on = true
+    const laying = w.lay()
+    expect(s.ask()).toBe(false)
+    engine.shift.x = 40
+    engine.asked[0]!.resolve()
+    await laying
+    expect(s.ask()).toBe(true)
+    expect(s.calls).toHaveLength(2)
+    expect(s.calls[1]!.positions.a).toEqual({ x: 140, y: 140 })
+    expect(w.arrangements.pins('A')).not.toBeNull()
+    w.handle.dispose()
+  })
+
+  it('a record that holds only part of the view is saved whole', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    w.arrangements.hosted('A', { positions: { a: { x: 1, y: 2 }, b: { x: 3, y: 4 } }, routes: undefined, folds: undefined }, () => false)
+    await w.lay()
+    expect(s.ask()).toBe(true)
+    expect(Object.keys(s.calls[0]!.positions).sort()).toEqual(IDS)
+    expect(s.calls[0]!.positions.a).toEqual({ x: 1, y: 2 })
+    expect(Object.keys(w.arrangements.pins('A')!.positions).sort()).toEqual(IDS)
+    w.handle.dispose()
+  })
+
+  it('with the host connection down it answers false and changes nothing: the unsent drop, the queued save and the pins are intact; after reconnecting one write holds the drop', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    await w.lay()
+    vi.useFakeTimers()
+    try {
+      // A host copy is on screen: the view is pinned by the file, and the person drops a box.
+      const file = positionsOf(cy.nodes())
+      w.arrangements.hosted('A', { positions: file, routes: undefined, folds: undefined }, () => false)
+      w.drop('a', 5, 6)
+      s.behaviour.connected = false
+      expect(s.ask()).toBe(false)
+      expect(s.calls).toHaveLength(0)
+      // Intact: the record still says the drop is not in any file, so a host copy
+      // that differs cannot take it away.
+      expect(
+        w.arrangements.hosted('A', { positions: { ...file, a: { x: 1, y: 1 }, b: { x: 2, y: 2 } }, routes: undefined, folds: undefined }, () => false),
+      ).toBe(true)
+      expect(w.arrangements.pins('A')?.positions.a).toEqual({ x: 5, y: 6 })
+      expect(w.arrangements.pins('A')?.positions.b).toEqual({ x: 2, y: 2 })
+      // Reconnected: one write, holding the drop; the drag save waiting behind it is the same one.
+      s.behaviour.connected = true
+      expect(s.ask()).toBe(true)
+      expect(s.calls).toHaveLength(1)
+      expect(s.calls[0]!.positions.a).toEqual({ x: 5, y: 6 })
+      vi.advanceTimersByTime(600)
+      expect(w.sent).toHaveLength(0)
+      w.handle.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('with the connection down a view nobody arranged is not newly pinned, and the drag save still goes out on its timer', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    await w.lay()
+    s.behaviour.connected = false
+    expect(s.ask()).toBe(false)
+    expect(w.arrangements.pins('A')).toBeNull()
+    vi.useFakeTimers()
+    try {
+      w.drop('b', 7, 8)
+      expect(s.ask()).toBe(false)
+      vi.advanceTimersByTime(600)
+      expect(w.sent).toHaveLength(1)
+      expect(w.sent[0]!.positions.b).toEqual({ x: 7, y: 8 })
+      w.handle.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  for (const [how, set] of [
+    ['throws', (b: { throws: boolean; refuses: boolean }) => { b.throws = true }],
+    ['answers not sent', (b: { throws: boolean; refuses: boolean }) => { b.refuses = true }],
+  ] as const) {
+    it(`a send that ${how} leaves a never-arranged view unpinned, and a later layout still moves its boxes`, async () => {
+      const engine = gridEngine()
+      const cy = canvas()
+      const w = world(cy)
+      const s = asking(w)
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        await w.lay()
+        const laid = positionsOf(cy.nodes())
+        set(s.behaviour)
+        expect(s.ask()).toBe(false)
+        expect(w.arrangements.pins('A')).toBeNull()
+        engine.shift.x = 500
+        await w.lay()
+        expect(positionsOf(cy.nodes())).not.toEqual(laid)
+        expect(positionsOf(cy.nodes()).a).toEqual({ x: 600, y: 600 })
+      } finally {
+        reported.mockRestore()
+        w.handle.dispose()
+      }
+    })
+
+    it(`a send that ${how} with a drop waiting: a differing host copy does not take the drop, and the timer's save holds it`, async () => {
+      gridEngine()
+      const cy = canvas()
+      const w = world(cy)
+      const s = asking(w)
+      await w.lay()
+      vi.useFakeTimers()
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        const file = positionsOf(cy.nodes())
+        w.arrangements.hosted('A', { positions: file, routes: undefined, folds: undefined }, () => false)
+        w.drop('a', 5, 6)
+        set(s.behaviour)
+        expect(s.ask()).toBe(false)
+        // Another writer's copy arrives before the timer.
+        expect(
+          w.arrangements.hosted('A', { positions: { ...file, a: { x: 1, y: 1 }, b: { x: 2, y: 2 } }, routes: undefined, folds: undefined }, () => false),
+        ).toBe(true)
+        expect(w.arrangements.pins('A')?.positions.a).toEqual({ x: 5, y: 6 })
+        vi.advanceTimersByTime(600)
+        expect(w.sent).toHaveLength(1)
+        expect(w.sent[0]!.positions.a).toEqual({ x: 5, y: 6 })
+        expect(w.sent[0]!.positions.b).toEqual({ x: 2, y: 2 })
+      } finally {
+        reported.mockRestore()
+        vi.useRealTimers()
+        w.handle.dispose()
+      }
+    })
+  }
+
+  it('a file naming only some boxes, called before the first layout lands: false, nothing sent, nothing changed; after it lands every box is written and pinned', async () => {
+    const engine = gridEngine()
+    engine.hold.on = true
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    w.arrangements.hosted('A', { positions: { a: { x: 1, y: 2 }, b: { x: 3, y: 4 } }, routes: undefined, folds: undefined }, () => false)
+    const before = w.arrangements.snapshot('A')
+    const laying = w.lay()
+    expect(s.ask()).toBe(false)
+    expect(s.calls).toHaveLength(0)
+    expect(w.arrangements.snapshot('A')).toEqual(before)
+    expect(Object.keys(w.arrangements.pins('A')!.positions).sort()).toEqual(['a', 'b'])
+    engine.asked[0]!.resolve()
+    await laying
+    expect(s.ask()).toBe(true)
+    expect(Object.keys(s.calls[0]!.positions).sort()).toEqual(IDS)
+    expect(s.calls[0]!.positions.a).toEqual({ x: 1, y: 2 })
+    expect(Object.keys(w.arrangements.pins('A')!.positions).sort()).toEqual(IDS)
+    w.handle.dispose()
+  })
+
+  it('a reopened view whose every box is pinned answers true once its layout has landed (the layout still reports)', async () => {
+    const engine = gridEngine()
+    engine.hold.on = true
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    const everything = Object.fromEntries(IDS.map((id, i) => [id, { x: i, y: i * 2 }]))
+    w.arrangements.hosted('A', { positions: everything, routes: undefined, folds: undefined }, () => false)
+    const laying = w.lay()
+    expect(s.ask()).toBe(false)
+    engine.asked[0]!.resolve()
+    await laying
+    expect(s.ask()).toBe(true)
+    expect(s.calls[0]!.positions).toEqual(everything)
     w.handle.dispose()
   })
 })

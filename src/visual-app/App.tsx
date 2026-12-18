@@ -478,10 +478,14 @@ const DiagramWorkspace = ({
   /** The arrangement record every view keeps (ADR 0170), one per editor. */
   readonly arrangements: Arrangements;
   /** Writes one view's record. Nothing about the canvas goes into it. */
-  readonly onSaveLayout: (viewId: string) => void;
+  readonly onSaveLayout: (viewId: string) => boolean;
   readonly onHostFolds: (viewId: string, folds: Folds) => void;
   readonly onDiscardLayout: () => void;
-  readonly onCanvasReady: (png: (() => string) | null, fit?: () => void) => void;
+  readonly onCanvasReady: (
+    png: (() => string) | null,
+    fit?: () => void,
+    saveNow?: (connected: boolean) => boolean,
+  ) => void;
   readonly onQuickFilterChange: (text: string) => void;
   readonly view: VisualViewSummary | null;
   readonly bottomPanel: {
@@ -1629,6 +1633,14 @@ export const App = ({
   // The Fit button's fit, handed up beside the picture, for a host's `fit()`
   // (#619). Null while there is no canvas, so the host's call does nothing.
   const canvasFitRef = useRef<(() => void) | null>(null);
+  // `saveLayout()`'s save, handed up the same way (#642). Null while there is
+  // no canvas, so the host's call answers false.
+  const canvasSaveRef = useRef<((connected: boolean) => boolean) | null>(null);
+  // Whether the host connection is up, read when the host asks to save and
+  // handed to the canvas, which refuses before it touches the record: a frame
+  // sent into a dropped socket goes nowhere, and the method says so.
+  const connectedRef = useRef(connected);
+  connectedRef.current = connected;
 
   // What the host's pointer reads at call time (#297, ADR 0118). Refreshed
   // every render rather than captured when the pointer was handed up, so a
@@ -1663,6 +1675,7 @@ export const App = ({
         setDecorations,
         navigate,
         () => canvasFitRef.current?.(),
+        () => canvasSaveRef.current?.(connectedRef.current) ?? false,
       ),
     );
   }, [onReady, navigate]);
@@ -2640,13 +2653,13 @@ export const App = ({
               state.model?.graph.nodes.map((node) => node.id) ?? [],
               folds,
             );
-            if (payload !== null) {
-              saveLayout(payload);
-              // What they changed in the folds has gone out with this save.
-              if (viewId === state.activeView) {
-                dispatchWorkspace({ type: "fold.settled" });
-              }
+            if (payload === null) return false;
+            saveLayout(payload);
+            // What they changed in the folds has gone out with this save.
+            if (viewId === state.activeView) {
+              dispatchWorkspace({ type: "fold.settled" });
             }
+            return true;
           }}
           onHostFolds={(viewId, folds) => {
             const action = foldActionFromHost(
@@ -2658,9 +2671,10 @@ export const App = ({
             if (action !== null) dispatchWorkspace(action);
           }}
           onDiscardLayout={() => dispatchWorkspace({ type: "fold.settled" })}
-          onCanvasReady={(png, fit) => {
+          onCanvasReady={(png, fit, saveNow) => {
             canvasPngRef.current = png;
             canvasFitRef.current = png === null ? null : (fit ?? null);
+            canvasSaveRef.current = png === null ? null : (saveNow ?? null);
           }}
           onQuickFilterChange={setQuickFilterText}
           view={

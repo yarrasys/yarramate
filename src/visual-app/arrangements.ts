@@ -76,6 +76,13 @@ interface Entry {
    */
   partial: boolean
   /**
+   * True once a layout over the whole of the view's own picture has finished in
+   * this editor (`placed`), whatever the record held from a host copy. A save on
+   * request waits for it: a file that names only some of the boxes is not the
+   * whole view, and `drawn` cannot say so, because a save empties it.
+   */
+  laid: boolean
+  /**
    * What this editor has dropped since its last save, and the edges whose
    * routes that dropped. Not yet in the host's file, so a copy the host comes
    * back with does not take it away.
@@ -196,6 +203,7 @@ export function createArrangements() {
         shown: null,
         sent: new Set(),
         partial: false,
+        laid: false,
         pending: { ids: new Set(), edges: new Set() },
       }
       entries.set(view, entry)
@@ -265,6 +273,7 @@ export function createArrangements() {
       info: BoxInfo,
     ): void {
       const entry = of(view)
+      entry.laid = true
       const before: Spots = { ...entry.drawn?.positions, ...entry.held?.positions }
       const kept: Spots = {}
       for (const [id, p] of Object.entries(before)) {
@@ -367,9 +376,77 @@ export function createArrangements() {
       return { positions, routes, folds: sent }
     },
 
+    /**
+     * Makes the view's record whole on request, for a save nobody dragged
+     * toward (`saveLayout()`, #642): a view never arranged holds only what its
+     * last layout drew (`drawn`), and a save writes only what is pinned, so the
+     * layout is pinned as a first drop with nothing moved would pin it. Answers
+     * whether there is a whole record to save:
+     *  - a record already pinned, or a layout that finished over the view's own
+     *    picture: yes (`save` names every box either holds, drawn and pinned
+     *    together, so a file with fewer entries than the view has boxes is saved
+     *    whole);
+     *  - a view dropped on before any layout landed (`partial`): no, one box is
+     *    not the view, and the drop's own save is already on its way;
+     *  - no layout has finished over the view's whole own picture in this
+     *    editor (still running, or Discard just emptied it), whatever a host
+     *    copy holds: no. A file naming some of the boxes is not the whole view.
+     *    This is the record's own state, not a question asked of the canvas.
+     */
+    pinWhole(view: string): boolean {
+      const entry = entries.get(view)
+      if (entry === undefined || entry.partial || !entry.laid) return false
+      if (entry.held !== null) return true
+      if (entry.drawn === null) return false
+      entry.held = { ...entry.drawn, folds: null }
+      return true
+    },
+
+    /**
+     * The record of one view as it stands, to be put back by `restore`. A save
+     * on request takes it before it changes anything, so that a send which
+     * throws or goes nowhere leaves the record exactly as it was: the pins, the
+     * unsent drops, the remembered sends, the folds. Null where the view has no
+     * record yet, which `restore` leaves alone. `held` and `drawn` are kept by
+     * reference: every writer here replaces them and none edits one in place.
+     * A writer that did would need this to copy.
+     */
+    snapshot(view: string): RecordSnapshot | null {
+      const entry = entries.get(view)
+      if (entry === undefined) return null
+      return {
+        held: entry.held,
+        drawn: entry.drawn,
+        shown: entry.shown,
+        partial: entry.partial,
+        laid: entry.laid,
+        sent: new Set(entry.sent),
+        ids: new Set(entry.pending.ids),
+        edges: new Set(entry.pending.edges),
+      }
+    },
+
+    /** Puts a view's record back as `snapshot` found it. */
+    restore(view: string, snapshot: RecordSnapshot | null): void {
+      const entry = entries.get(view)
+      if (entry === undefined || snapshot === null) return
+      entry.held = snapshot.held
+      entry.drawn = snapshot.drawn
+      entry.shown = snapshot.shown
+      entry.partial = snapshot.partial
+      entry.laid = snapshot.laid
+      entry.sent.clear()
+      for (const hash of snapshot.sent) entry.sent.add(hash)
+      entry.pending.ids.clear()
+      for (const id of snapshot.ids) entry.pending.ids.add(id)
+      entry.pending.edges.clear()
+      for (const id of snapshot.edges) entry.pending.edges.add(id)
+    },
+
     /** Discard: the record is empty, and the next drop starts a new one. */
     discard(view: string): void {
       const entry = of(view)
+      entry.laid = false
       entry.held = null
       entry.drawn = null
       entry.partial = false
@@ -379,6 +456,18 @@ export function createArrangements() {
   }
 }
 export type Arrangements = ReturnType<typeof createArrangements>
+
+/** A view's record at one moment (see `snapshot`). Opaque to everyone else. */
+export interface RecordSnapshot {
+  readonly held: Entry['held']
+  readonly drawn: Entry['drawn']
+  readonly shown: string | null
+  readonly partial: boolean
+  readonly laid: boolean
+  readonly sent: ReadonlySet<number>
+  readonly ids: ReadonlySet<string>
+  readonly edges: ReadonlySet<string>
+}
 
 /**
  * The save frame for one view's record, or null where the view has none. The

@@ -269,6 +269,31 @@ export interface MountedEditor {
    * happens before the canvas exists or after `unmount`; it returns nothing.
    */
   readonly fit: () => void
+  /**
+   * Saves the open view's arrangement (#642, ADR 0170), through the same
+   * `layout.save` a drag's save goes through: the view's arrangement record,
+   * every box in it, with the folds in force. A view nobody has dragged on is
+   * saved as its last layout drew it, and from then on the whole view is
+   * pinned ("Saved layout in force": Layout and Direction leave it where it is
+   * until Discard). A drag save still waiting out its delay is sent by this
+   * call and does not send again.
+   *
+   * `true` means a frame went to a connected host, never that the host
+   * accepted it. `false`, writing nothing: before the shell's first render and
+   * after `unmount`; in a viewer (`readOnly`); with no saved view open (the
+   * unfiltered pseudo-view, a panel or chat filter); until a layout over the
+   * view's whole own picture has landed in this editor, whatever a saved file
+   * holds (so also for a view dropped on before any layout landed, and for the
+   * layout Discard just asked for); and while the host connection is down.
+   * A layout over a query edited in the panel, or under a quick filter, is not
+   * the view's own: a view with no other layout yet answers `false` until the
+   * view is opened again (or, for a quick filter, cleared and laid out again).
+   * A `false` leaves everything the editor holds as it was before the call,
+   * including a send that throws or goes nowhere: the pins, the boxes moved and
+   * not yet written, and a queued drag save. Re-arms a discarded layout, as a
+   * drag does.
+   */
+  readonly saveLayout: () => boolean
 }
 
 /** {@link RefreshOutcome}, plus the two ways a handle itself can decline. */
@@ -484,6 +509,7 @@ const renderShell = (
     fit: () => {
       bridge.current?.fit()
     },
+    saveLayout: () => bridge.current?.saveLayout() ?? false,
     select: (subjectId) => bridge.current?.select(subjectId) ?? false,
     openDraft: (options) => bridge.current?.openDraft(options) ?? false,
     startConnection: (fromSubjectId) =>

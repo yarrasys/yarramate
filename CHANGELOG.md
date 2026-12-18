@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+### `saveLayout()`: a host can save the open view's layout (#642, ADR 0170)
+
+**feat:** `MountedEditor.saveLayout(): boolean` saves the open view's arrangement,
+through the same `layout.save` a drag goes through. A host with its own Save
+button, or one that leaves the Canvas tab, can now ask for the layout to be
+written without the person dragging anything. It takes no callback and no mount
+option.
+
+What it does:
+
+- It writes the view's arrangement record, every box of the view, with the folds
+  in force, never a reading of the canvas. A view nobody has dragged on is saved
+  as its last layout drew it, and from then on the whole view is pinned: "Saved
+  layout in force" shows, and Layout and Direction leave it where it is until
+  Discard. A host that offers a Save button should expect that.
+- It does not ask the canvas whether it may, so a layout that is still running
+  or a quick filter on never changes what is written. One rule for a host: it
+  answers `false` until a layout over the view's whole own picture has landed in
+  this editor, whatever a saved file holds, so a file that names only some of the
+  boxes is never saved as the whole view. That covers the first layout of a view
+  nobody arranged, a view dropped on before any layout landed, and the layout
+  Discard just asked for; the next call after that layout lands answers `true`.
+  A layout over a query edited in the panel, or under a quick filter, is not
+  that layout: a view that has had no other yet answers `false` until the filter
+  is cleared and Layout or Direction changed, or, for an edited query, until the
+  view is opened again.
+- `true` means a frame went to a connected host, never that the host accepted
+  it. `false`, with nothing written: before the first render and after
+  `unmount`; in a read-only editor; with no saved view open (the unfiltered
+  view, a panel or chat filter); with the nothing-whole-yet cases above; and
+  while the host connection is down. The editor does not queue a save for a
+  dropped socket, as it did not for a drag. A `false` leaves everything the
+  editor holds as it was, including when the host's own send throws: the view is
+  not pinned and boxes you moved are still marked as not yet written.
+- A drag save still waiting out its half second is sent by this call and does
+  not send a second identical save. A send that fails leaves that drag save
+  queued. A save made this way re-arms a layout you discarded, as a drag does.
+- Saving the open view is also a way to save a fold made without a
+  drag, which a drag alone does not (#658). That remains open.
+- An edited query in the editor saves the view's whole record, not the narrowed
+  boxes it shows, as a drop's save does.
+
+Calling it twice sends twice, and a host that shows each save back, however
+often, changes nothing.
+
 ### A layout save writes the view's arrangement, not a reading of the canvas (#647, #645, #646, ADR 0170)
 
 **fix:** a drag saved whatever the canvas looked like at the moment the save was

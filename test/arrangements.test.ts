@@ -756,3 +756,110 @@ describe('the folds the record holds', () => {
     expect(arrangements.hosted('v', { positions: undefined, routes: undefined, folds: undefined }, () => false)).toBe(false)
   })
 })
+
+// `saveLayout()` (#642): a save on request needs a record, and a view nobody
+// has dragged on holds only what its last layout drew.
+describe('pinning the whole view on request (#642)', () => {
+  it('a view never arranged is pinned as its last layout drew it, and the save names every box', () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    expect(arrangements.pins('v')).toBeNull()
+    expect(arrangements.pinWhole('v')).toBe(true)
+    expect(arrangements.pins('v')?.positions).toEqual(laid)
+    expect(arrangements.save('v', ORDER, FOLDS)?.positions).toEqual(laid)
+    // Laid out again after the save: the view is pinned, the layout moves nothing.
+    arrangements.placed('v', Object.fromEntries(ORDER.map((id) => [id, at(0, 0)])), null, {}, PLAIN)
+    expect(arrangements.pins('v')?.positions).toEqual(laid)
+  })
+
+  it('a record that holds only some of the boxes is saved whole: the rest come from the layout, and all are pinned', () => {
+    const arrangements = createArrangements()
+    // The file has two entries of five; the layout over it drew all five.
+    arrangements.hosted('v', { positions: { a: at(1, 1), b: at(2, 2) }, routes: undefined, folds: undefined }, () => false)
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    expect(Object.keys(arrangements.pins('v')!.positions).sort()).toEqual(['a', 'b'])
+    expect(arrangements.pinWhole('v')).toBe(true)
+    const saved = arrangements.save('v', ORDER, FOLDS)!
+    expect(saved.positions).toEqual({ a: at(1, 1), b: at(2, 2), c: at(30, 30), d: at(40, 40), e: at(50, 50) })
+    expect(Object.keys(arrangements.pins('v')!.positions).sort()).toEqual(ORDER)
+  })
+
+  it('a view dropped on before any layout landed has no whole record: false, and the record is untouched', () => {
+    const arrangements = createArrangements()
+    arrangements.dropped('v', { c: at(300, 301) }, none, PLAIN)
+    expect(arrangements.pinWhole('v')).toBe(false)
+    expect(arrangements.pins('v')?.positions).toEqual({ c: at(300, 301) })
+    // The drop's own save still goes out as it did.
+    expect(arrangements.save('v', ORDER, FOLDS)!.positions).toEqual({ c: at(300, 301) })
+  })
+
+  it('nothing pinned and no layout finished (still running, or just discarded): false until one lands', () => {
+    const arrangements = createArrangements()
+    expect(arrangements.pinWhole('never-seen')).toBe(false)
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.dropped('v', { c: at(1, 2) }, none, PLAIN)
+    arrangements.discard('v')
+    expect(arrangements.pinWhole('v')).toBe(false)
+    expect(arrangements.pins('v')).toBeNull()
+    // The relayout Discard started lands: there is a record to save again.
+    arrangements.placed('v', { ...laid, c: at(9, 9) }, null, {}, PLAIN)
+    expect(arrangements.pinWhole('v')).toBe(true)
+    expect(arrangements.save('v', ORDER, FOLDS)?.positions.c).toEqual(at(9, 9))
+  })
+
+  it('asked again after a save it saves the same record again, and the host showing it back changes nothing', () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.pinWhole('v')
+    const first = arrangements.save('v', ORDER, FOLDS)!
+    expect(arrangements.pinWhole('v')).toBe(true)
+    const second = arrangements.save('v', ORDER, FOLDS)!
+    expect(second).toEqual(first)
+    // The host shows it back, once or on every save: not news.
+    expect(arrangements.hosted('v', { positions: first.positions, routes: undefined, folds: undefined }, () => false)).toBe(false)
+    expect(arrangements.pins('v')?.positions).toEqual(laid)
+  })
+
+  it('pinning leaves the folds to the save that goes out', () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.pinWhole('v')
+    const folds = { folded: ['x'], unfolded: [] }
+    expect(arrangements.save('v', ORDER, folds)?.folds).toEqual(folds)
+    expect(arrangements.foldsOf('v')).toEqual(folds)
+  })
+
+  it('a file naming some of the boxes is not the whole view until a layout has landed in this editor', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted('v', { positions: { a: at(1, 1), b: at(2, 2) }, routes: undefined, folds: undefined }, () => false)
+    expect(arrangements.pinWhole('v')).toBe(false)
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    expect(arrangements.pinWhole('v')).toBe(true)
+    // A later host copy does not make the view unlaid: the screen is laid out.
+    arrangements.hosted('v', { positions: { a: at(7, 7) }, routes: undefined, folds: undefined }, () => false)
+    expect(arrangements.pinWhole('v')).toBe(true)
+    // Discard empties the record and the wait begins again.
+    arrangements.discard('v')
+    expect(arrangements.pinWhole('v')).toBe(false)
+  })
+
+  it('a snapshot puts the record back exactly: pins, unsent drops, remembered sends, folds', () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.dropped('v', { c: at(300, 301) }, new Set(['e1']), PLAIN)
+    const snap = arrangements.snapshot('v')
+    const pins = arrangements.pins('v')
+    arrangements.pinWhole('v')
+    const saved = arrangements.save('v', ORDER, { folded: ['x'], unfolded: [] })!
+    arrangements.restore('v', snap)
+    expect(arrangements.pins('v')).toEqual(pins)
+    expect(arrangements.foldsOf('v')).toBeNull()
+    expect(arrangements.snapshot('v')).toEqual(snap)
+    // What was never sent is news again if a host shows it, and the unsent drop still wins over a differing copy.
+    expect(arrangements.hosted('v', { positions: saved.positions, routes: saved.routes, folds: saved.folds ?? undefined }, () => false)).toBe(true)
+    expect(arrangements.pins('v')?.positions.c).toEqual(at(300, 301))
+    // A view with no record is left alone.
+    expect(arrangements.snapshot('nobody')).toBeNull()
+    expect(() => arrangements.restore('nobody', null)).not.toThrow()
+  })
+})

@@ -492,6 +492,11 @@ its frames to every attached socket, forwards each `VisualBrowserInput` to
 `send`, and calls `refresh` after a write that did not come through the
 editor.
 
+A host you build for `mountEditorWith` must call `events.connected(true)` once
+it can take frames, and `connected(false)` when it cannot. Until it does, no view
+applies and `saveLayout()` answers `false`; the local host and the socket host
+do it for you.
+
 `mountEditorWith` takes the same options `mountEditor` does, minus the
 store's (ADR 0157): `mountEditorWith(element, host, { sections, readOnly,
 decorations, workerFactory, view, onFirstModel, onDelegateQuestion })`. Pass
@@ -780,6 +785,9 @@ const viewer = mountEditor(dialogBody, {
 viewer.panes() // for example { tree: 'collapsed', stack: 'collapsed', stackWidth: 380 }
 viewer.setPanes({ stack: 'open' }) // the tree stays collapsed
 viewer.fit() // what the "Fit diagram" button does
+
+// A host with its own Save button, or one about to leave the Canvas tab:
+const sent = editor.saveLayout() // true: a save went to the host. false: nothing written.
 ```
 
 - `panes` at mount is applied before the first paint. Keys you leave out take
@@ -813,6 +821,45 @@ viewer.fit() // what the "Fit diagram" button does
   exists or after `unmount`, and returns nothing: call it after a change of
   your own that the editor cannot see, such as an animation that ends with the
   host's box unchanged.
+- `saveLayout()` saves the open view's arrangement (#642, ADR 0170), through the
+  same `layout.save` a drag goes through, so a host does not have to wait for a
+  drag or reach into the editor. It writes the view's whole arrangement, every
+  box, with the folds in force, never a reading of the canvas. A view nobody
+  has dragged on is saved as its last layout drew it.
+  - **A visible consequence:** after it the whole view is pinned, "Saved layout
+    in force" shows, and Layout and Direction leave the boxes where they are
+    until the reviewer presses Discard. A Save button is a choice to keep the
+    arrangement; say so in your own label if that surprises your users.
+  - `true` means a frame went to a connected host. It does not mean the host
+    accepted it: a host that refuses (a write that fails) is told again with the
+    next save, which always carries the whole record. `false` writes nothing:
+    before the shell's first render and after `unmount`; in a viewer
+    (`readOnly`); with no saved view open (the unfiltered view, a panel or chat
+    filter); until a layout over the view's whole own picture has landed in this
+    editor, whatever a saved file holds (so a file that names only some of the
+    boxes is not saved as the whole view before then; also a view dropped on
+    before any layout landed, and the layout Discard just asked for: call again
+    once it lands); and while the host connection is down (the editor knows from
+    its host: a socket host reports its socket, the local host is always up). The
+    rule for a host is one line: `false` until the first layout has landed. A
+    layout over a query edited in the panel, or under a quick filter, does not
+    count: if the view has had no other yet (the query was edited while the
+    first layout ran or just after Discard, or the view was first opened with
+    a quick filter on), clear the filter and change Layout or Direction, or
+    open the view again; an edited query needs the view opened again. A
+    `false` changes nothing the editor holds, including when the send itself
+    throws or goes nowhere: the view is not pinned, a drag still waiting is
+    still queued, and the boxes you moved are still marked as not yet written.
+    The editor holds no queue for a dropped socket, so a host that gets `false`
+    there saves again when it is back.
+  - It never asks the canvas whether a layout is running: that cannot spoil a
+    save, because a save reads the editor's record of the view. A quick filter
+    or an edited query does not narrow it either: the whole view is saved.
+  - A drag still waiting out its half second is sent by the call and does not
+    send again. Calling it twice sends twice. A host that reads the file back
+    (`refresh()` right after, or after every save) changes nothing it holds.
+  - The folds in force go out with it. So it is also a way to save a fold made
+    without a drag, which a drag alone does not (#658).
 - `panes()` reports the state, not what is drawn. Below 900px (the window's
   width) the editor stacks its panes in rows: the tree across the top, the
   canvas, the stack across the foot. A collapsed pane is drawn there as its

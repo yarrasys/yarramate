@@ -388,4 +388,40 @@ describe('a filter answer is settled against the ask that carried its Responsibi
     // The canvas tells the shell when Discard is pressed.
     expect(SOURCE).toContain('onDiscardLayout?.()')
   })
+
+  // #642: `saveLayout()` is a path no test of the pure pieces drives end to end,
+  // so the seams are pinned here: handle, pointer, shell, canvas.
+  it('hands the shell the canvas\'s save through the same send a drop uses, and the pointer asks it only while connected', () => {
+    // The canvas offers it beside the fit, and it goes through the record.
+    const offered = SOURCE.slice(SOURCE.indexOf('// `saveLayout()` (#642): through the same send'))
+    expect(offered.slice(0, 700)).toContain('saveRecordNow(')
+    expect(offered.slice(0, 700)).toContain('(view) => onSaveLayoutRef.current(view) === true')
+    expect(offered.slice(0, 700)).toContain('pictureRef.current')
+    expect(offered.slice(0, 700)).toContain('keepsDropsRef.current')
+    expect(offered.slice(0, 700)).toContain('connected,')
+    // What it answers is what the send answered, and the pinned view is redrawn.
+    expect(offered.slice(0, 1100)).toContain('return sent')
+    expect(offered.slice(0, 1100)).toContain('redraw((n) => n + 1)')
+    // The shell keeps it for the pointer and answers false with the host away.
+    expect(APP).toContain('canvasSaveRef.current = png === null ? null : (saveNow ?? null)')
+    expect(APP).toContain('canvasSaveRef.current?.(connectedRef.current) ?? false')
+    // The shell's callback tells the truth about whether a frame went out.
+    const save = APP.slice(APP.indexOf('if (payload === null) return false;'))
+    expect(save.slice(0, 400)).toContain('saveLayout(payload);')
+    expect(save.slice(0, 500)).toContain('return true;')
+  })
+
+  it('never asks the canvas whether it may save: no layout-running check on this path', () => {
+    const fn = SOURCE.slice(SOURCE.indexOf('export function saveRecordNow('), SOURCE.indexOf('const NO_HELD_FOLDS'))
+    expect(fn).not.toMatch(/running|isLaying|layoutBusy|pending/i)
+    expect(fn).toContain('arrangements.pinWhole(view)')
+    // The connection is asked before anything touches the record.
+    expect(fn.indexOf('if (!connected) return false')).toBeGreaterThan(-1)
+    expect(fn.indexOf('if (!connected) return false')).toBeLessThan(fn.indexOf('arrangements.pinWhole(view)'))
+    // Forgotten only after the send is known to have gone.
+    expect(fn.indexOf('send(view)')).toBeLessThan(fn.indexOf('handle.forget(view)'))
+    // ...and only when it went: a send that did not go puts the record back first.
+    expect(fn.indexOf('arrangements.restore(view, before)')).toBeLessThan(fn.indexOf('handle.forget(view)'))
+    expect(fn.indexOf('arrangements.snapshot(view)')).toBeLessThan(fn.indexOf('arrangements.pinWhole(view)'))
+  })
 })
