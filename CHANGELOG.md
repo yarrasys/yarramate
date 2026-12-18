@@ -52,8 +52,8 @@ a view that folds by default shut again. Measured on main in a view of 15 boxes,
 reopened from the saved file: fold a box, drag another, reopen, and the box is
 open; open one box by hand in a `fold: instances` view, drag, reopen, and it is
 shut again. Now the view opens with the folds it was saved with, laid over the
-view's own default, and a box whose parts you had placed unfolds with its parts
-where they were.
+view's own default. The parts of a box that comes back folded are where you
+left them when you unfold it, as they already were when it came back open.
 
 What you see:
 

@@ -184,7 +184,7 @@ Slice 3 is built too (#646): the record's folds are applied over the view's
 default when a view is applied and when a host copy that is news is taken for the
 view on screen, never straight from the model frame, so Discard empties them with
 the positions. The person's unsaved fold change (a toggle, Fold all, Unfold
-everything) stands over a host copy until a fold.set, a save, Discard or leaving
+everything) stands over a host copy until a fold.set, a save sent (accepted or not), Discard or leaving
 the view clears it; the host's positions are taken either way and drawn under the
 person's folds. Ids no longer in the model stay in the lists. A fold alone still
 saves nothing (#658). Slice 4 is not built.
