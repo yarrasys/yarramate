@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.45.0
 
 ### `saveLayout()`: a host can save the open view's layout (#642, ADR 0170)
 
