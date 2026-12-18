@@ -214,14 +214,14 @@ export function createArrangements() {
      * editor has dropped since its last save: those are the person's latest
      * word and not yet in any file, so they stay and go out with the next save.
      */
-    hosted(view: string, copy: HostedCopy, isBox: (id: string) => boolean): void {
+    hosted(view: string, copy: HostedCopy, isBox: (id: string) => boolean): boolean {
       const entry = of(view)
       const key = contentKey(copy.positions, copy.routes, copy.folds)
-      if (key === entry.shown) return
+      if (key === entry.shown) return false
       entry.shown = key
       // What this editor sent is never news, however late the host shows it.
-      if (entry.sent.has(hashOf(key))) return
-      if (copy.positions === undefined) return
+      if (entry.sent.has(hashOf(key))) return false
+      if (copy.positions === undefined) return false
       const positions: Spots = unpiled(copy.positions, isBox)
       const unsent = entry.held
       for (const id of entry.pending.ids) {
@@ -238,7 +238,16 @@ export function createArrangements() {
             }
       entry.drawn = null
       entry.partial = false
+      return true
     },
+
+    /**
+     * What the view was saved with: the folds the record holds, loaded from the
+     * host or sent, or null where it holds none. A sidecar that names folds
+     * with no positions to pin (`positions: {}`, or every entry taken for
+     * damage) leaves no record, so its folds are not held either.
+     */
+    foldsOf: (view: string): Folds | null => entries.get(view)?.held?.folds ?? null,
 
     /** What a layout must leave where it is, or null where nothing is pinned. */
     pins: (view: string): Part | null => entries.get(view)?.held ?? null,

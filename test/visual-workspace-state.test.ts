@@ -8,6 +8,7 @@ import {
   formatContextualQuestion,
   normalizeSelectedElement,
   normalizeSelectedRelationship,
+  foldActionFromHost,
   presentationActionsFor,
   viewNeedingApplication,
   visualWorkspaceReducer,
@@ -1342,5 +1343,123 @@ describe("#473: fold state survives a view switch", () => {
     });
     expect(none.folded).toEqual([]);
     expect(none.unfolded).toEqual(["app", "other"]);
+  });
+});
+
+// Slice 3 of ADR 0170 (#646): the folds a view was saved with are applied over
+// its default, and an unsaved fold change is not undone by a host copy.
+describe("saved folds are read back (#646)", () => {
+  const apply = (
+    state: VisualWorkspaceState,
+    presentation: Parameters<typeof presentationActionsFor>[0],
+    saved: Parameters<typeof presentationActionsFor>[1] = null,
+  ) => presentationActionsFor(presentation, saved).reduce(visualWorkspaceReducer, state);
+  const fresh = () => createVisualWorkspaceState(1568);
+
+  it("a view applied with saved folds carries them in its fold.set", () => {
+    const actions = presentationActionsFor({}, { folded: ["box"], unfolded: ["other"] });
+    expect(actions).toContainEqual({
+      type: "fold.set",
+      mode: "none",
+      folded: ["box"],
+      unfolded: ["other"],
+    });
+    const state = apply(fresh(), {}, { folded: ["box"], unfolded: ["other"] });
+    expect(state.folded).toEqual(["box"]);
+    expect(state.unfolded).toEqual(["other"]);
+  });
+
+  it("a view with nothing saved starts with both sets empty, as before", () => {
+    const shut = apply(fresh(), {}, { folded: ["box"], unfolded: [] });
+    const back = apply(shut, {}, null);
+    expect(back.folded).toEqual([]);
+    expect(back.unfolded).toEqual([]);
+  });
+
+  it("the saved lists sit over the view's own default: one box opened by hand in a view that folds every instance", () => {
+    const state = apply(fresh(), { fold: "instances" }, { folded: [], unfolded: ["hand"] });
+    expect(state.foldMode).toBe("instances");
+    expect(state.unfolded).toEqual(["hand"]);
+    expect(state.folded).toEqual([]);
+  });
+
+  it("the saved lists are copied, so a later toggle cannot reach the record's lists", () => {
+    const saved = { folded: ["box"], unfolded: [] as string[] };
+    const state = apply(fresh(), {}, saved);
+    const toggled = visualWorkspaceReducer(state, { type: "fold.toggled", id: "box" });
+    expect(saved.folded).toEqual(["box"]);
+    expect(toggled.folded).toEqual([]);
+  });
+
+  describe("an unsaved fold change is the person's latest word", () => {
+    const touched = () => visualWorkspaceReducer(fresh(), { type: "fold.toggled", id: "box" });
+
+    it("a toggle and Fold all and Unfold everything touch the folds", () => {
+      expect(fresh().foldsTouched).toBe(false);
+      expect(touched().foldsTouched).toBe(true);
+      expect(
+        visualWorkspaceReducer(fresh(), { type: "fold.all", folded: true, ids: ["a"] }).foldsTouched,
+      ).toBe(true);
+      expect(
+        visualWorkspaceReducer(fresh(), { type: "fold.all", folded: false, ids: ["a"] }).foldsTouched,
+      ).toBe(true);
+    });
+
+    it("a view's own default applied on open is not a touch", () => {
+      expect(apply(fresh(), { fold: "instances" }).foldsTouched).toBe(false);
+      expect(apply(fresh(), { fold: "instances" }, { folded: [], unfolded: ["x"] }).foldsTouched).toBe(false);
+    });
+
+    it("cleared by a fold.set, even one that changes nothing (a view applied, a host copy taken)", () => {
+      const same = visualWorkspaceReducer(touched(), {
+        type: "fold.set",
+        mode: "none",
+        folded: ["box"],
+        unfolded: [],
+      });
+      expect(same.foldsTouched).toBe(false);
+      const other = visualWorkspaceReducer(touched(), {
+        type: "fold.set",
+        mode: "none",
+        folded: ["z"],
+        unfolded: [],
+      });
+      expect(other.foldsTouched).toBe(false);
+    });
+
+    it("cleared by leaving the view: applying any view settles it", () => {
+      expect(apply(touched(), {}, null).foldsTouched).toBe(false);
+    });
+
+    it("cleared by a save or Discard, which leave the folds as they are", () => {
+      const settled = visualWorkspaceReducer(touched(), { type: "fold.settled" });
+      expect(settled.foldsTouched).toBe(false);
+      expect(settled.folded).toEqual(["box"]);
+    });
+
+    it("a settle with nothing touched is not a change", () => {
+      const state = fresh();
+      expect(visualWorkspaceReducer(state, { type: "fold.settled" })).toBe(state);
+    });
+
+    it("a host copy is applied while the folds are untouched, to the view on screen only", () => {
+      const state = fresh();
+      expect(foldActionFromHost(state, "v", "v", { folded: ["a"], unfolded: [] })).toEqual({
+        type: "fold.set",
+        mode: "none",
+        folded: ["a"],
+        unfolded: [],
+      });
+      expect(foldActionFromHost(state, "v", "other", { folded: ["a"], unfolded: [] })).toBeNull();
+    });
+
+    it("a host copy does not take the person's unsaved folds away", () => {
+      expect(foldActionFromHost(touched(), "v", "v", { folded: [], unfolded: [] })).toBeNull();
+    });
+
+    it("once settled, the next host copy is taken again", () => {
+      const settled = visualWorkspaceReducer(touched(), { type: "fold.settled" });
+      expect(foldActionFromHost(settled, "v", "v", { folded: ["a"], unfolded: [] })).not.toBeNull();
+    });
   });
 });

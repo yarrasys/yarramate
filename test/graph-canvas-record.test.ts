@@ -631,6 +631,55 @@ describe('a folded box through the canvas (rows 4, 5 and the writing half of 6)'
     w.handle.dispose()
   })
 
+  // Slice 3 (#646): when the person's unsaved fold change stands over a host
+  // copy, the copy's POSITIONS are still taken and their folds are drawn over
+  // them. No part may land on one point, and no pinned box moves.
+  const hostCopy = (folds: { folded: string[]; unfolded: string[] } | undefined) => ({
+    positions: {
+      fb: { x: 200, y: 200 },
+      m1: { x: 150, y: 210 },
+      m2: { x: 250, y: 190 },
+      z: { x: 700, y: 700 },
+    },
+    routes: undefined,
+    folds,
+  })
+
+  it('host saved it folded, the person has it open: the parts are drawn where the host put them, apart', async () => {
+    gridEngine()
+    const cy = open()
+    const w = world(cy, A, ORDER)
+    w.arrangements.hosted('A', hostCopy({ folded: ['fb'], unfolded: [] }), () => false)
+    await w.lay()
+    const got = positionsOf(cy.nodes())
+    expect(got.m1).toEqual({ x: 150, y: 210 })
+    expect(got.m2).toEqual({ x: 250, y: 190 })
+    expect(got.fb).toEqual({ x: 200, y: 200 })
+    expect(new Set(['fb', 'm1', 'm2', 'z'].map((id) => JSON.stringify(got[id]))).size).toBe(4)
+    w.handle.dispose()
+  })
+
+  it('host saved it open, the person has it folded: the parts keep the host\'s places for when they open it', async () => {
+    gridEngine()
+    const cy = open()
+    fold(cy)
+    const w = world(cy, A, ORDER)
+    w.arrangements.hosted('A', hostCopy(undefined), () => false)
+    await w.lay()
+    const got = positionsOf(cy.nodes())
+    expect(got.fb).toEqual({ x: 200, y: 200 })
+    const kept = w.arrangements.pins('A')!.positions
+    expect(kept.m1).toEqual({ x: 150, y: 210 })
+    expect(kept.m2).toEqual({ x: 250, y: 190 })
+    // A save from here names them where the host had them, not on one point.
+    w.drop('z', 701, 701)
+    w.handle.flush()
+    const saved = w.sent[0]!.positions
+    expect(saved.m1).toEqual({ x: 150, y: 210 })
+    expect(saved.m2).toEqual({ x: 250, y: 190 })
+    w.handle.dispose()
+  })
+
   it('rule 6: a box folded from the first layout never gets a made-up entry for its parts', async () => {
     gridEngine()
     const cy = open()

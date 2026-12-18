@@ -695,7 +695,20 @@ earlier save wrote: the editor treats them as unsaved and lays them out again. A
 container counts as a box whichever nesting the open view draws, so a container
 that only an assignment nests, with one part, is not mistaken for that damage.
 
-A read-only mount records no drops and writes nothing.
+The editor now reads the folds back (ADR 0170, slice 3). When it applies a view
+it takes `folded` and `unfolded` from the record it holds for that view, as
+overrides over the view's own `fold` default, and it applies them again when a
+model frame carries a copy of the view's sidecar that is news (a copy the editor
+sent is never news). A host that pushes a copy with changed folds therefore sees
+them drawn, unless the person has folded or unfolded something in that view
+since the folds were last applied or saved: their change stands and goes out
+with their next save, and the positions in the copy are taken either way. A
+fold change alone is still not saved, only a drag saves (#658). A sidecar whose
+`positions` is empty, or whose every entry is taken for damage, leaves no record,
+so the folds in it are not read. Ids in the lists that the model no longer has
+are kept and written back.
+
+A read-only mount records no drops and writes nothing; it reads the folds.
 
 Pass `workerFactory` to run the layout engine in a Web Worker (#490). The
 bundle runs ELK on the calling thread by default, and a routed layout of a

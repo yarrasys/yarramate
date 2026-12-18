@@ -88,6 +88,7 @@ import {
   normalizeSelectedElement,
   normalizeSelectedRelationship,
   presentationActionsFor,
+  foldActionFromHost,
   viewNeedingApplication,
   visualWorkspaceReducer,
   type ConnectionDraft,
@@ -383,6 +384,8 @@ const DiagramWorkspace = ({
   onClearFilter,
   arrangements,
   onSaveLayout,
+  onHostFolds,
+  onDiscardLayout,
   onCanvasReady,
   onQuickFilterChange,
   view,
@@ -476,6 +479,8 @@ const DiagramWorkspace = ({
   readonly arrangements: Arrangements;
   /** Writes one view's record. Nothing about the canvas goes into it. */
   readonly onSaveLayout: (viewId: string) => void;
+  readonly onHostFolds: (viewId: string, folds: Folds) => void;
+  readonly onDiscardLayout: () => void;
   readonly onCanvasReady: (png: (() => string) | null, fit?: () => void) => void;
   readonly onQuickFilterChange: (text: string) => void;
   readonly view: VisualViewSummary | null;
@@ -761,6 +766,8 @@ const DiagramWorkspace = ({
             // working either way; Discard is session-local.
             keepsDrops={!readOnly}
             onSaveLayout={onSaveLayout}
+            onHostFolds={onHostFolds}
+            onDiscardLayout={onDiscardLayout}
             // No palette in a read-only mount, so nothing honest could drop:
             // an undefined handler makes the canvas refuse the drag itself.
             onKindDrop={readOnly ? undefined : onKindDrop}
@@ -1781,6 +1788,9 @@ export const App = ({
   useEffect(() => {
     if (state.activeView === "") {
       appliedViewRef.current = null;
+      // Leaving every view: what the person changed in the folds was never
+      // saved and is not waiting for anything.
+      dispatchWorkspace({ type: "fold.settled" });
       return;
     }
     const view = viewNeedingApplication(
@@ -1797,10 +1807,15 @@ export const App = ({
       view.presentation?.nesting,
       view.presentation?.showResponsibility,
     );
-    for (const action of presentationActionsFor(view.presentation)) {
+    // The folds the view was saved with come from the arrangement record, the
+    // one place a Discard also empties (ADR 0170, slice 3).
+    for (const action of presentationActionsFor(
+      view.presentation,
+      arrangements.foldsOf(view.id),
+    )) {
       dispatchWorkspace(action);
     }
-  }, [state.activeView, state.views, connected, filter]);
+  }, [state.activeView, state.views, connected, filter, arrangements]);
 
   // Only what arrived from the agent counts as attention: everything the
   // reviewer did themselves is already in front of them.
@@ -2625,8 +2640,24 @@ export const App = ({
               state.model?.graph.nodes.map((node) => node.id) ?? [],
               folds,
             );
-            if (payload !== null) saveLayout(payload);
+            if (payload !== null) {
+              saveLayout(payload);
+              // What they changed in the folds has gone out with this save.
+              if (viewId === state.activeView) {
+                dispatchWorkspace({ type: "fold.settled" });
+              }
+            }
           }}
+          onHostFolds={(viewId, folds) => {
+            const action = foldActionFromHost(
+              workspace,
+              state.activeView,
+              viewId,
+              folds,
+            );
+            if (action !== null) dispatchWorkspace(action);
+          }}
+          onDiscardLayout={() => dispatchWorkspace({ type: "fold.settled" })}
           onCanvasReady={(png, fit) => {
             canvasPngRef.current = png;
             canvasFitRef.current = png === null ? null : (fit ?? null);

@@ -467,6 +467,17 @@ export interface VisualWorkspaceState {
   readonly folded: readonly string[];
   readonly unfolded: readonly string[];
   /**
+   * True once the person has folded or unfolded something in the active view
+   * (a toggle, Fold all, Unfold everything) and that change has not been
+   * applied over, saved or left behind. While it stands, a copy of the view's
+   * sidecar that the host sends does not take their folds away: an unsaved
+   * fold change is the person's latest word, as an unsent drop is for
+   * positions (ADR 0170, slice 3). Cleared by `fold.set` (a view applied, or a
+   * host copy taken), by `fold.settled` (a save, Discard, leaving the view).
+   * The view's own default applied on open is not a touch.
+   */
+  readonly foldsTouched: boolean;
+  /**
    * Which way the active view runs its layers (#274, ADR 0121). A view that
    * says nothing runs `DEFAULT_DIRECTION`, the same rule `nesting` follows:
    * silence restores the default rather than carrying the previous view's
@@ -581,6 +592,13 @@ export type VisualWorkspaceAction =
       readonly unfolded: readonly string[];
     }
   | {
+      /**
+       * The person's fold change is no longer unsaved: it was sent in a save,
+       * Discard was pressed, or the view was left. Folds themselves stay.
+       */
+      readonly type: "fold.settled";
+    }
+  | {
       /** One box opened or shut by a reader. */
       readonly type: "fold.toggled";
       readonly id: string;
@@ -638,6 +656,31 @@ const sameNesting = (
   left.length === right.length &&
   left.every((kind, index) => kind === right[index]);
 
+/**
+ * What a copy of a view's sidecar that was news does to the folds on screen
+ * (ADR 0170, slice 3): the folds it holds are applied, but only to the view on
+ * screen and only where the person has not changed folds since they were last
+ * applied or saved. Their unsaved change is their latest word; it goes out with
+ * the next save and the host's positions are still taken either way.
+ */
+export const foldActionFromHost = (
+  workspace: Pick<VisualWorkspaceState, "foldMode" | "foldsTouched">,
+  activeView: string,
+  view: string,
+  folds: {
+    readonly folded: readonly string[];
+    readonly unfolded: readonly string[];
+  },
+): VisualWorkspaceAction | null =>
+  view !== activeView || workspace.foldsTouched
+    ? null
+    : {
+        type: "fold.set",
+        mode: workspace.foldMode,
+        folded: [...folds.folded],
+        unfolded: [...folds.unfolded],
+      };
+
 export const presentationActionsFor = (
   presentation:
     | {
@@ -652,6 +695,16 @@ export const presentationActionsFor = (
         readonly showKindLabels?: boolean;
       }
     | undefined,
+  /**
+   * What the view was saved with: the arrangement record's folds for it, or
+   * null when the record holds none. They are the two override sets laid over
+   * the view's own default (ADR 0143), so a view saved with one box opened by
+   * hand reopens with that box open and the rest as the default says.
+   */
+  saved: {
+    readonly folded: readonly string[];
+    readonly unfolded: readonly string[];
+  } | null = null,
 ): readonly VisualWorkspaceAction[] => {
   const actions: VisualWorkspaceAction[] = [];
   // Unconditional, the rule `direction.set` follows (ADR 0147): a view that
@@ -670,13 +723,13 @@ export const presentationActionsFor = (
   });
   // Unconditional for the same reason as nesting: a view that omits `fold`
   // folds NOTHING, and must not inherit the folded state of the view the
-  // reviewer came from. The saved sidecar, if there is one, is applied over
-  // this by the caller — which is why both override sets start empty here.
+  // reviewer came from. The saved lists, if the view has any, are the
+  // overrides over that default; with none, both sets start empty.
   actions.push({
     type: "fold.set",
     mode: presentation?.fold ?? DEFAULT_FOLD,
-    folded: [],
-    unfolded: [],
+    folded: [...(saved?.folded ?? [])],
+    unfolded: [...(saved?.unfolded ?? [])],
   });
   // Unconditional for the same reason as nesting above: a view that omits
   // `direction` runs top-down, and must not inherit the left-right run of the
@@ -1484,6 +1537,7 @@ export const createVisualWorkspaceState = (
   foldMode: DEFAULT_FOLD,
   folded: [],
   unfolded: [],
+  foldsTouched: false,
   direction: DEFAULT_DIRECTION,
   layout: DEFAULT_LAYOUT,
   showLifecycle: true,
@@ -1801,15 +1855,21 @@ export const visualWorkspaceReducer = (
         state.foldMode === action.mode &&
         sameIds(state.folded, action.folded) &&
         sameIds(state.unfolded, action.unfolded);
-      return unchanged
-        ? state
-        : {
-            ...state,
-            foldMode: action.mode,
-            folded: action.folded,
-            unfolded: action.unfolded,
-          };
+      // A `fold.set` is the view's folds being applied, so whatever the person
+      // had touched is settled by it, even when the lists come out the same.
+      if (unchanged) {
+        return state.foldsTouched ? { ...state, foldsTouched: false } : state;
+      }
+      return {
+        ...state,
+        foldMode: action.mode,
+        folded: action.folded,
+        unfolded: action.unfolded,
+        foldsTouched: false,
+      };
     }
+    case "fold.settled":
+      return state.foldsTouched ? { ...state, foldsTouched: false } : state;
     case "fold.toggled": {
       // A toggle MOVES the id between the two sets rather than flipping one
       // flag, because "the reader opened this" has to survive the view's
@@ -1825,14 +1885,15 @@ export const visualWorkspaceReducer = (
         unfolded: shut
           ? [...state.unfolded.filter((id) => id !== action.id), action.id]
           : state.unfolded.filter((id) => id !== action.id),
+        foldsTouched: true,
       };
     }
     case "fold.all":
       // A statement about the whole view, so nothing may be left holding an
       // opinion from before it.
       return action.folded
-        ? { ...state, folded: [...action.ids], unfolded: [] }
-        : { ...state, folded: [], unfolded: [...action.ids] };
+        ? { ...state, folded: [...action.ids], unfolded: [], foldsTouched: true }
+        : { ...state, folded: [], unfolded: [...action.ids], foldsTouched: true };
     case "direction.set":
       // Restating the same direction is not a change, the rule `nesting.set`
       // states above: every view declares one, so without this a view switch
