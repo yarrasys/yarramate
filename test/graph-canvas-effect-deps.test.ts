@@ -420,6 +420,8 @@ describe('a filter answer is settled against the ask that carried its Responsibi
     expect(fn.indexOf('if (!connected) return false')).toBeLessThan(fn.indexOf('arrangements.pinWhole(view)'))
     // Forgotten only after the send is known to have gone.
     expect(fn.indexOf('send(view)')).toBeLessThan(fn.indexOf('handle.forget(view)'))
-    expect(fn).toContain('if (sent) handle.forget(view)')
+    // ...and only when it went: a send that did not go puts the record back first.
+    expect(fn.indexOf('arrangements.restore(view, before)')).toBeLessThan(fn.indexOf('handle.forget(view)'))
+    expect(fn.indexOf('arrangements.snapshot(view)')).toBeLessThan(fn.indexOf('arrangements.pinWhole(view)'))
   })
 })

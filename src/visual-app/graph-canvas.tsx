@@ -1757,6 +1757,9 @@ export function recordDrop(
  *    still waiting out its delay for this view is taken out of the queue only
  *    AFTER the send has gone, so a send that throws or is refused leaves it
  *    queued and the drop is not lost; once sent the timer has nothing to say.
+ *  - Every `false` leaves the record exactly as it was before the call: it is
+ *    snapshotted first and put back when the send throws or goes nowhere, since
+ *    the send marks it sent and clears the drops not yet in the file.
  *  - A send that throws is reported, never thrown, as a drag's is.
  */
 export function saveRecordNow(
@@ -1770,16 +1773,22 @@ export function saveRecordNow(
   if (!connected) return false
   const view = picture.viewId
   if (view === '' || !keepsDrops) return false
+  // Taken before anything changes: a `false` from here on leaves the record as
+  // it was, because the send below marks it sent and clears the unsent drops.
+  const before = arrangements.snapshot(view)
   if (!arrangements.pinWhole(view)) return false
   let sent = false
   try {
     sent = send(view)
   } catch (error) {
     reportSaveFailure(error)
+  }
+  if (!sent) {
+    arrangements.restore(view, before)
     return false
   }
-  if (sent) handle.forget(view)
-  return sent
+  handle.forget(view)
+  return true
 }
 
 const NO_HELD_FOLDS: Folds = { folded: [], unfolded: [] }

@@ -857,8 +857,14 @@ describe('saveLayout through the record (#642)', () => {
     const calls: VisualLayoutSavePayload[] = []
     const behaviour = { throws: false, refuses: false, connected: true }
     const send = (view: string): boolean => {
-      if (behaviour.throws) throw new Error('the host went away')
-      if (behaviour.refuses) return false
+      // The shell's send builds the payload (which marks the record sent and
+      // clears the unsent drops) before the host is handed the frame; a host
+      // that then throws or goes nowhere is the case a `false` must undo.
+      if (behaviour.throws || behaviour.refuses) {
+        layoutPayload(w.arrangements, view, order, { folded: [], unfolded: [] })
+        if (behaviour.throws) throw new Error('the host went away')
+        return false
+      }
       const payload = layoutPayload(w.arrangements, view, order, { folded: [], unfolded: [] })
       if (payload === null) return false
       calls.push(payload)
@@ -1146,5 +1152,101 @@ describe('saveLayout through the record (#642)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  for (const [how, set] of [
+    ['throws', (b: { throws: boolean; refuses: boolean }) => { b.throws = true }],
+    ['answers not sent', (b: { throws: boolean; refuses: boolean }) => { b.refuses = true }],
+  ] as const) {
+    it(`a send that ${how} leaves a never-arranged view unpinned, and a later layout still moves its boxes`, async () => {
+      const engine = gridEngine()
+      const cy = canvas()
+      const w = world(cy)
+      const s = asking(w)
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        await w.lay()
+        const laid = positionsOf(cy.nodes())
+        set(s.behaviour)
+        expect(s.ask()).toBe(false)
+        expect(w.arrangements.pins('A')).toBeNull()
+        engine.shift.x = 500
+        await w.lay()
+        expect(positionsOf(cy.nodes())).not.toEqual(laid)
+        expect(positionsOf(cy.nodes()).a).toEqual({ x: 600, y: 600 })
+      } finally {
+        reported.mockRestore()
+        w.handle.dispose()
+      }
+    })
+
+    it(`a send that ${how} with a drop waiting: a differing host copy does not take the drop, and the timer's save holds it`, async () => {
+      gridEngine()
+      const cy = canvas()
+      const w = world(cy)
+      const s = asking(w)
+      await w.lay()
+      vi.useFakeTimers()
+      const reported = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        const file = positionsOf(cy.nodes())
+        w.arrangements.hosted('A', { positions: file, routes: undefined, folds: undefined }, () => false)
+        w.drop('a', 5, 6)
+        set(s.behaviour)
+        expect(s.ask()).toBe(false)
+        // Another writer's copy arrives before the timer.
+        expect(
+          w.arrangements.hosted('A', { positions: { ...file, a: { x: 1, y: 1 }, b: { x: 2, y: 2 } }, routes: undefined, folds: undefined }, () => false),
+        ).toBe(true)
+        expect(w.arrangements.pins('A')?.positions.a).toEqual({ x: 5, y: 6 })
+        vi.advanceTimersByTime(600)
+        expect(w.sent).toHaveLength(1)
+        expect(w.sent[0]!.positions.a).toEqual({ x: 5, y: 6 })
+        expect(w.sent[0]!.positions.b).toEqual({ x: 2, y: 2 })
+      } finally {
+        reported.mockRestore()
+        vi.useRealTimers()
+        w.handle.dispose()
+      }
+    })
+  }
+
+  it('a file naming only some boxes, called before the first layout lands: false, nothing sent, nothing changed; after it lands every box is written and pinned', async () => {
+    const engine = gridEngine()
+    engine.hold.on = true
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    w.arrangements.hosted('A', { positions: { a: { x: 1, y: 2 }, b: { x: 3, y: 4 } }, routes: undefined, folds: undefined }, () => false)
+    const before = w.arrangements.snapshot('A')
+    const laying = w.lay()
+    expect(s.ask()).toBe(false)
+    expect(s.calls).toHaveLength(0)
+    expect(w.arrangements.snapshot('A')).toEqual(before)
+    expect(Object.keys(w.arrangements.pins('A')!.positions).sort()).toEqual(['a', 'b'])
+    engine.asked[0]!.resolve()
+    await laying
+    expect(s.ask()).toBe(true)
+    expect(Object.keys(s.calls[0]!.positions).sort()).toEqual(IDS)
+    expect(s.calls[0]!.positions.a).toEqual({ x: 1, y: 2 })
+    expect(Object.keys(w.arrangements.pins('A')!.positions).sort()).toEqual(IDS)
+    w.handle.dispose()
+  })
+
+  it('a reopened view whose every box is pinned answers true once its layout has landed (the layout still reports)', async () => {
+    const engine = gridEngine()
+    engine.hold.on = true
+    const cy = canvas()
+    const w = world(cy)
+    const s = asking(w)
+    const everything = Object.fromEntries(IDS.map((id, i) => [id, { x: i, y: i * 2 }]))
+    w.arrangements.hosted('A', { positions: everything, routes: undefined, folds: undefined }, () => false)
+    const laying = w.lay()
+    expect(s.ask()).toBe(false)
+    engine.asked[0]!.resolve()
+    await laying
+    expect(s.ask()).toBe(true)
+    expect(s.calls[0]!.positions).toEqual(everything)
+    w.handle.dispose()
   })
 })

@@ -828,4 +828,38 @@ describe('pinning the whole view on request (#642)', () => {
     expect(arrangements.save('v', ORDER, folds)?.folds).toEqual(folds)
     expect(arrangements.foldsOf('v')).toEqual(folds)
   })
+
+  it('a file naming some of the boxes is not the whole view until a layout has landed in this editor', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted('v', { positions: { a: at(1, 1), b: at(2, 2) }, routes: undefined, folds: undefined }, () => false)
+    expect(arrangements.pinWhole('v')).toBe(false)
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    expect(arrangements.pinWhole('v')).toBe(true)
+    // A later host copy does not make the view unlaid: the screen is laid out.
+    arrangements.hosted('v', { positions: { a: at(7, 7) }, routes: undefined, folds: undefined }, () => false)
+    expect(arrangements.pinWhole('v')).toBe(true)
+    // Discard empties the record and the wait begins again.
+    arrangements.discard('v')
+    expect(arrangements.pinWhole('v')).toBe(false)
+  })
+
+  it('a snapshot puts the record back exactly: pins, unsent drops, remembered sends, folds', () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.dropped('v', { c: at(300, 301) }, new Set(['e1']), PLAIN)
+    const snap = arrangements.snapshot('v')
+    const pins = arrangements.pins('v')
+    arrangements.pinWhole('v')
+    const saved = arrangements.save('v', ORDER, { folded: ['x'], unfolded: [] })!
+    arrangements.restore('v', snap)
+    expect(arrangements.pins('v')).toEqual(pins)
+    expect(arrangements.foldsOf('v')).toBeNull()
+    expect(arrangements.snapshot('v')).toEqual(snap)
+    // What was never sent is news again if a host shows it, and the unsent drop still wins over a differing copy.
+    expect(arrangements.hosted('v', { positions: saved.positions, routes: saved.routes, folds: saved.folds ?? undefined }, () => false)).toBe(true)
+    expect(arrangements.pins('v')?.positions.c).toEqual(at(300, 301))
+    // A view with no record is left alone.
+    expect(arrangements.snapshot('nobody')).toBeNull()
+    expect(() => arrangements.restore('nobody', null)).not.toThrow()
+  })
 })

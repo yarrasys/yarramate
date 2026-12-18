@@ -270,7 +270,7 @@ export interface MountedEditor {
    */
   readonly fit: () => void
   /**
-   * Saves what the open view shows (#642, ADR 0170), through the same
+   * Saves the open view's arrangement (#642, ADR 0170), through the same
    * `layout.save` a drag's save goes through: the view's arrangement record,
    * every box in it, with the folds in force. A view nobody has dragged on is
    * saved as its last layout drew it, and from then on the whole view is
@@ -281,11 +281,14 @@ export interface MountedEditor {
    * `true` means a frame went to a connected host, never that the host
    * accepted it. `false`, writing nothing: before the shell's first render and
    * after `unmount`; in a viewer (`readOnly`); with no saved view open (the
-   * unfiltered pseudo-view, a panel or chat filter); while the record has
-   * nothing whole to save (the first layout still running, a view dropped on
-   * before any layout landed, a layout Discard just asked for); and while the
-   * host connection is down. A refusal never leaves a queued drag save lost.
-   * Re-arms a discarded layout, as a drag does.
+   * unfiltered pseudo-view, a panel or chat filter); until a layout over the
+   * view's whole own picture has landed in this editor, whatever a saved file
+   * holds (so also for a view dropped on before any layout landed, and for the
+   * layout Discard just asked for); and while the host connection is down.
+   * A `false` leaves everything the editor holds as it was before the call,
+   * including a send that throws or goes nowhere: the pins, the boxes moved and
+   * not yet written, and a queued drag save. Re-arms a discarded layout, as a
+   * drag does.
    */
   readonly saveLayout: () => boolean
 }
