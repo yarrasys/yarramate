@@ -203,6 +203,14 @@ export interface EditorPointer {
    * Reading, so a viewer accepts it; nothing happens while there is no canvas.
    */
   readonly fit: () => void;
+  /**
+   * Saves what the open view shows, as a drop's save would (#642, ADR 0170):
+   * true when a frame was handed to a connected host, which is not the host
+   * accepting it. False before the first render and after disposal, in a
+   * viewer, with no saved view open, with nothing to save yet, and while the
+   * host connection is down.
+   */
+  readonly saveLayout: () => boolean;
 }
 
 /**
@@ -218,9 +226,15 @@ export const editorPointerFor = (
   replaceDecorations: (decorations: DecorationMap) => void,
   navigate: (viewId: string) => void,
   fit: () => void = () => undefined,
+  saveNow: () => boolean = () => false,
 ): EditorPointer => ({
   fit: () => {
     fit();
+  },
+  saveLayout: () => {
+    // A viewer writes nothing, whatever the canvas would say.
+    if (context().readOnly) return false;
+    return saveNow();
   },
   showView: (viewId) => {
     const { views } = context();
@@ -1079,6 +1093,7 @@ export const shellPointerFor = (
   replaceDecorations: (decorations: DecorationMap) => void,
   navigate: (viewId: string) => void,
   fit?: () => void,
+  saveNow?: () => boolean,
 ): EditorPointer =>
   editorPointerFor(
     () => context.current,
@@ -1093,6 +1108,7 @@ export const shellPointerFor = (
     replaceDecorations,
     navigate,
     fit,
+    saveNow,
   );
 
 /** The two callbacks a host passes to hear the shell (#619). */

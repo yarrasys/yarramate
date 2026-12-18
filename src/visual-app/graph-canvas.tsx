@@ -1736,6 +1736,52 @@ export function recordDrop(
   return picture.viewId
 }
 
+/**
+ * `MountedEditor.saveLayout()` (#642): save the record of the view whose
+ * picture is on screen now, as a drop's save would. Answers whether a save went
+ * to the host; it never asks the canvas whether it may (ADR 0170), so a layout
+ * still running cannot spoil it and decides nothing here.
+ *
+ *  - A host connection that is down answers false FIRST, before anything in
+ *    the record is touched: a frame sent into a dropped socket goes nowhere,
+ *    and `save` marks the record as sent and clears the drops not yet in the
+ *    file, so saving without sending would let a later host copy overwrite a
+ *    drop that never reached it. A refusal changes nothing, queued drag save
+ *    included.
+ *  - No view's picture on screen (the unfiltered pseudo-view, a panel or chat
+ *    filter, before the first answer) and a read-only editor answer false and
+ *    write nothing. A picture that is a view's but not its own (an edited
+ *    query) saves: the record is the view's whole arrangement whatever the
+ *    canvas shows, and a narrowed layout never reaches it.
+ *  - The record pins the view whole (`pinWhole`) and then goes out. A drag save
+ *    still waiting out its delay for this view is taken out of the queue only
+ *    AFTER the send has gone, so a send that throws or is refused leaves it
+ *    queued and the drop is not lost; once sent the timer has nothing to say.
+ *  - A send that throws is reported, never thrown, as a drag's is.
+ */
+export function saveRecordNow(
+  arrangements: Arrangements,
+  picture: Picture,
+  keepsDrops: boolean,
+  connected: boolean,
+  handle: DragSaveHandle,
+  send: (viewId: string) => boolean,
+): boolean {
+  if (!connected) return false
+  const view = picture.viewId
+  if (view === '' || !keepsDrops) return false
+  if (!arrangements.pinWhole(view)) return false
+  let sent = false
+  try {
+    sent = send(view)
+  } catch (error) {
+    reportSaveFailure(error)
+    return false
+  }
+  if (sent) handle.forget(view)
+  return sent
+}
+
 const NO_HELD_FOLDS: Folds = { folded: [], unfolded: [] }
 
 interface GraphCanvasProps {
@@ -1828,8 +1874,11 @@ interface GraphCanvasProps {
   readonly picture: Picture
   /** False for a read-only editor, which records no drops. */
   readonly keepsDrops: boolean
-  /** The record of this view is ready to write: the shell sends it. */
-  readonly onSaveLayout: (viewId: string) => void
+  /**
+   * The record of this view is ready to write: the shell sends it. Answers
+   * whether a frame went out (false when the record had nothing to send).
+   */
+  readonly onSaveLayout: (viewId: string) => boolean | void
   /**
    * The record took a copy of a view's sidecar that was news, and these are the
    * folds it now holds for that view (ADR 0170, slice 3). The shell decides
@@ -1858,7 +1907,11 @@ interface GraphCanvasProps {
    * no canvas to photograph, which is what the menu reads to stay honest.
    * Handed with it, the Fit button's own fit, for a host's `fit()` (#619).
    */
-  readonly onCanvasReady?: (png: (() => string) | null, fit?: () => void) => void
+  readonly onCanvasReady?: (
+    png: (() => string) | null,
+    fit?: () => void,
+    saveNow?: (connected: boolean) => boolean,
+  ) => void
 }
 
 /**
@@ -2105,6 +2158,23 @@ export function GraphCanvas({
     onCanvasReadyRef.current?.(
       () => cy.png({ full: true, scale: 2, bg: '#ffffff' }),
       () => framingRef.current?.fitAndRemember(),
+      // `saveLayout()` (#642): through the same send a drop's save goes
+      // through, for the picture on screen when it is called.
+      (connected) => {
+        const handle = dragSaveHandleRef.current
+        if (handle === null) return false
+        const sent = saveRecordNow(
+          arrangements,
+          pictureRef.current,
+          keepsDropsRef.current,
+          connected,
+          handle,
+          (view) => onSaveLayoutRef.current(view) === true,
+        )
+        // The record is pinned whole now: the "Saved layout in force" mark.
+        redraw((n) => n + 1)
+        return sent
+      },
     )
 
     // Tap handler for nodes

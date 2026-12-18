@@ -587,6 +587,8 @@ const mounted: MountedEditor = mountEditor(
 )
 
 void host
+const saved: boolean = mounted.saveLayout()
+void saved
 mounted.unmount()
 `,
         )

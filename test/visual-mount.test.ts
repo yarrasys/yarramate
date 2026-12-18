@@ -169,6 +169,7 @@ describe('mountEditorWith', () => {
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
+      saveLayout: vi.fn(() => true),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -202,6 +203,7 @@ describe('mountEditorWith', () => {
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
+      saveLayout: vi.fn(() => true),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -228,6 +230,7 @@ describe('mountEditorWith', () => {
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
+      saveLayout: vi.fn(() => true),
     })
 
     // The named documents are what a host puts in front of a reviewer, so
@@ -248,6 +251,7 @@ describe('mountEditorWith', () => {
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
+      saveLayout: vi.fn(() => true),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -280,6 +284,7 @@ describe('mountEditorWith', () => {
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
+      saveLayout: vi.fn(() => true),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -290,6 +295,34 @@ describe('mountEditorWith', () => {
     expect(pointer.select).not.toHaveBeenCalled()
     expect(editor.setDecorations({})).toBe(false)
     expect(pointer.setDecorations).not.toHaveBeenCalled()
+  })
+
+  it('saves the layout through the pointer, and answers false before the shell and after unmount (#642)', () => {
+    const editor = mountEditorWith({} as Element, host, sections)
+    // Before the shell's first render there is no pointer: nothing was saved.
+    expect(editor.saveLayout()).toBe(false)
+    const pointer = {
+      select: vi.fn(() => true),
+      openDraft: vi.fn(() => true),
+      startConnection: vi.fn(() => true),
+      showView: vi.fn(() => true),
+      setDecorations: vi.fn(() => true),
+      stagedPins: vi.fn(() => ({})),
+      panes: vi.fn(() => PANES),
+      setPanes: vi.fn(() => true),
+      stagedCount: vi.fn(() => 0),
+      fit: vi.fn(),
+      saveLayout: vi.fn(() => true),
+    }
+    onReadyOf(root.render.mock.calls[0]!)(pointer)
+    expect(editor.saveLayout()).toBe(true)
+    expect(pointer.saveLayout).toHaveBeenCalledOnce()
+    // The pointer's answer is the answer: a save that went nowhere is false.
+    pointer.saveLayout.mockReturnValueOnce(false)
+    expect(editor.saveLayout()).toBe(false)
+    editor.unmount()
+    expect(editor.saveLayout()).toBe(false)
+    expect(pointer.saveLayout).toHaveBeenCalledTimes(2)
   })
 
   it('fits through the pointer, and is a quiet no-op before the shell and after unmount (#619)', () => {
@@ -308,6 +341,7 @@ describe('mountEditorWith', () => {
       setPanes: vi.fn(() => true),
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(() => 'leaked' as unknown as void),
+      saveLayout: vi.fn(() => true),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -396,6 +430,24 @@ describe('editorPointerFor', () => {
     )
     return { pointer, dispatched, seeded, decorated, navigated }
   }
+
+  it('saves through the canvas, never in a viewer, and answers false with no canvas (#642)', () => {
+    const context: EditorPointerContext = {
+      graph, readOnly: false, stagedPins: {}, views: [],
+      workspace: createVisualWorkspaceState(1280, 800), stagedCount: 0,
+    }
+    const save = vi.fn(() => true)
+    const pointer = editorPointerFor(() => context, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), save)
+    expect(pointer.saveLayout()).toBe(true)
+    expect(save).toHaveBeenCalledOnce()
+    // No canvas save handed in: nothing was saved.
+    expect(editorPointerFor(() => context, vi.fn(), vi.fn(), vi.fn(), vi.fn()).saveLayout()).toBe(false)
+    // A viewer never writes, and does not even ask the canvas.
+    const viewer = { ...context, readOnly: true }
+    const reading = editorPointerFor(() => viewer, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), save)
+    expect(reading.saveLayout()).toBe(false)
+    expect(save).toHaveBeenCalledOnce()
+  })
 
   it("fits through the canvas's own fit, in a viewer too, and does nothing with none (#619)", () => {
     const context: EditorPointerContext = {
@@ -1010,6 +1062,7 @@ describe('the pane and staged half of the handle (#619)', () => {
     setPanes: vi.fn(() => true),
     stagedCount: vi.fn(() => staged),
     fit: vi.fn(),
+    saveLayout: vi.fn(() => true),
   })
 
   it('threads the panes and both callbacks to the shell, from either options form', () => {

@@ -187,7 +187,23 @@ the positions. The person's unsaved fold change (a toggle, Fold all, Unfold
 everything) stands over a host copy until a fold.set, a save sent (accepted or not), Discard or leaving
 the view clears it; the host's positions are taken either way and drawn under the
 person's folds. Ids no longer in the model stay in the lists. A fold alone still
-saves nothing (#658). Slice 4 is not built.
+saves nothing (#658).
+
+Slice 4 is built too (#642), and it is the last: `MountedEditor.saveLayout()`
+saves the record of the view whose picture is on screen, through the same send a
+drop's save goes through. It reaches the record from the mount handle through
+the shell's pointer to a function the canvas hands up, and what it writes comes
+from `arrangements.pinWhole`, which pins a never-arranged view as its last
+layout drew it (as a first drop with nothing moved does) and refuses where the
+record has no whole view to save: a first layout still running, a view dropped on
+before any layout landed, a layout Discard just asked for. That refusal is the
+record's own state; no question is asked of the canvas. A picture that is a
+view's but not its own (an edited query) saves, because the record is the view's
+whole arrangement whatever the canvas shows. A queued drag save for the view is
+taken out of the queue only after the send has gone, so a failed send loses
+nothing. The return value is whether a frame went to a connected host; a
+dropped socket answers `false` because the session client keeps no queue for it.
+All four slices are built.
 
 ## Rules for slice 2
 

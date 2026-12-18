@@ -367,6 +367,31 @@ export function createArrangements() {
       return { positions, routes, folds: sent }
     },
 
+    /**
+     * Makes the view's record whole on request, for a save nobody dragged
+     * toward (`saveLayout()`, #642): a view never arranged holds only what its
+     * last layout drew (`drawn`), and a save writes only what is pinned, so the
+     * layout is pinned as a first drop with nothing moved would pin it. Answers
+     * whether there is a whole record to save:
+     *  - a record already pinned, or a layout that finished over the view's own
+     *    picture: yes (`save` names every box either holds, drawn and pinned
+     *    together, so a file with fewer entries than the view has boxes is saved
+     *    whole);
+     *  - a view dropped on before any layout landed (`partial`): no, one box is
+     *    not the view, and the drop's own save is already on its way;
+     *  - nothing pinned and no layout finished yet (still running, or Discard
+     *    just emptied it): no. This is the record's own state, not a question
+     *    asked of the canvas.
+     */
+    pinWhole(view: string): boolean {
+      const entry = entries.get(view)
+      if (entry === undefined || entry.partial) return false
+      if (entry.held !== null) return true
+      if (entry.drawn === null) return false
+      entry.held = { ...entry.drawn, folds: null }
+      return true
+    },
+
     /** Discard: the record is empty, and the next drop starts a new one. */
     discard(view: string): void {
       const entry = of(view)
