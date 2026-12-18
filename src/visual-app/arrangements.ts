@@ -407,7 +407,9 @@ export function createArrangements() {
      * on request takes it before it changes anything, so that a send which
      * throws or goes nowhere leaves the record exactly as it was: the pins, the
      * unsent drops, the remembered sends, the folds. Null where the view has no
-     * record yet, which `restore` leaves alone.
+     * record yet, which `restore` leaves alone. `held` and `drawn` are kept by
+     * reference: every writer here replaces them and none edits one in place.
+     * A writer that did would need this to copy.
      */
     snapshot(view: string): RecordSnapshot | null {
       const entry = entries.get(view)

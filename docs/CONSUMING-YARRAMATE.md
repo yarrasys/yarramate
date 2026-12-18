@@ -842,6 +842,11 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
     once it lands); and while the host connection is down (the editor knows from
     its host: a socket host reports its socket, the local host is always up). The
     rule for a host is one line: `false` until the first layout has landed. A
+    layout over a query edited in the panel, or under a quick filter, does not
+    count: if the view has had no other yet (the query was edited while the
+    first layout ran or just after Discard, or the view was first opened with
+    a quick filter on), clear the filter and change Layout or Direction, or
+    open the view again; an edited query needs the view opened again. A
     `false` changes nothing the editor holds, including when the send itself
     throws or goes nowhere: the view is not pinned, a drag still waiting is
     still queued, and the boxes you moved are still marked as not yet written.

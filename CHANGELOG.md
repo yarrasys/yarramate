@@ -24,6 +24,10 @@ What it does:
   boxes is never saved as the whole view. That covers the first layout of a view
   nobody arranged, a view dropped on before any layout landed, and the layout
   Discard just asked for; the next call after that layout lands answers `true`.
+  A layout over a query edited in the panel, or under a quick filter, is not
+  that layout: a view that has had no other yet answers `false` until the filter
+  is cleared and Layout or Direction changed, or, for an edited query, until the
+  view is opened again.
 - `true` means a frame went to a connected host, never that the host accepted
   it. `false`, with nothing written: before the first render and after
   `unmount`; in a read-only editor; with no saved view open (the unfiltered

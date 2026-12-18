@@ -285,6 +285,9 @@ export interface MountedEditor {
    * view's whole own picture has landed in this editor, whatever a saved file
    * holds (so also for a view dropped on before any layout landed, and for the
    * layout Discard just asked for); and while the host connection is down.
+   * A layout over a query edited in the panel, or under a quick filter, is not
+   * the view's own: a view with no other layout yet answers `false` until the
+   * view is opened again (or, for a quick filter, cleared and laid out again).
    * A `false` leaves everything the editor holds as it was before the call,
    * including a send that throws or goes nowhere: the pins, the boxes moved and
    * not yet written, and a queued drag save. Re-arms a discarded layout, as a
