@@ -19,7 +19,11 @@ write back. A pure append was never affected.
 - The Supersedes row writes untouched entries back with their respect. A row
   whose id is retyped names another predecessor and is written bare. A pending
   list edit keeps the respects too, so a second edit before the commit does not
-  drop what the first kept.
+  drop what the first kept, and a predecessor named again (retyped away and
+  back, or removed and added again) gets the respect the model recorded for it
+  back. A predecessor that was never scoped stays bare. Removing a row and then
+  adding one before a single commit still loses the other entries of the list
+  (#697, on main too, not fixed here).
 
 **This is a wire change to `yarramate/visual-graph/v1`.** `supersedesRespect`
 is optional: reading a graph is unaffected and a `CanvasNode` object literal

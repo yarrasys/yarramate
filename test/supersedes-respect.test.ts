@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -8,7 +8,7 @@ import { projectGraphForCanvas } from '../src/graph-projection.js'
 import type { CanvasNode } from '../src/graph-projection.js'
 import type { YarramateOperation } from '../src/operations.js'
 import { loadWorkspaceManifest } from '../src/workspace.js'
-import { overlayConceptFields, stageSuccessionChange } from '../src/visual-app/subject-form.js'
+import { carriedRespect, overlayConceptFields, stageSuccessionChange } from '../src/visual-app/subject-form.js'
 
 /**
  * Editing the Supersedes list keeps the respect of every entry it does not
@@ -155,6 +155,18 @@ describe('the overlay keeps the respect in step with what is staged', () => {
     expect('supersedesRespect' in staged).toBe(false)
   })
 
+  it('clearing another field leaves the respect of the Supersedes list in place', () => {
+    const clear: YarramateOperation = {
+      op: 'update-concept',
+      document: base.document,
+      concept: { id: base.localId },
+      remove: ['description'],
+    }
+    const staged = overlayConceptFields(base, [clear])
+    expect(staged.supersedes).toEqual(base.supersedes)
+    expect(staged.supersedesRespect).toEqual(base.supersedesRespect)
+  })
+
   it('a proposed scoped entry shows its respect, so a later list edit keeps it', () => {
     const proposal: YarramateOperation = {
       op: 'update-concept',
@@ -217,6 +229,69 @@ describe('through apply, the edit leaves the respects in the file', () => {
       'legacy-b': 'reads of the order feed',
       'legacy-c': 'nightly batch',
     })
+  })
+
+  // What the form does for each edit: read the row as the pending edits leave it,
+  // write back the respect the pending edits and the committed node carry.
+  const editRow = (
+    committed: CanvasNode,
+    pending: readonly YarramateOperation[],
+    to: readonly string[],
+  ): readonly YarramateOperation[] => {
+    const seen = overlayConceptFields(committed, pending)
+    return stageSuccessionChange(
+      seen.document,
+      seen.localId,
+      seen.supersedes,
+      carriedRespect(committed.supersedesRespect, seen.supersedesRespect),
+      to,
+    )
+  }
+
+  it('a predecessor retyped away and back keeps the respect the model recorded for it', () => {
+    const node = nodeOf(document(MIXED))
+    const away = editRow(node, [], ['legacy-a', 'legacy-d', 'legacy-c'])
+    const back = editRow(node, away, ['legacy-a', 'legacy-b', 'legacy-c'])
+    const text = applied(document(MIXED), [...away, ...back])
+    const after = nodeOf(text)
+    expect(after.supersedes).toEqual(['legacy-a', 'legacy-b', 'legacy-c'])
+    expect(after.supersedesRespect).toEqual({
+      'legacy-b': 'reads of the order feed',
+      'legacy-c': 'nightly batch',
+    })
+  })
+
+  it('removing every row and then naming one again keeps its respect', () => {
+    const node = nodeOf(document(MIXED))
+    const none = editRow(node, [], [])
+    const again = editRow(node, none, ['legacy-b'])
+    const after = nodeOf(applied(document(MIXED), [...none, ...again]))
+    expect(after.supersedes).toEqual(['legacy-b'])
+    expect(after.supersedesRespect).toEqual({ 'legacy-b': 'reads of the order feed' })
+  })
+
+  it('a predecessor that was never scoped stays bare when it comes back', () => {
+    const node = nodeOf(document(MIXED))
+    const away = editRow(node, [], ['legacy-d', 'legacy-b', 'legacy-c'])
+    const back = editRow(node, away, ['legacy-a', 'legacy-b', 'legacy-c'])
+    const after = nodeOf(applied(document(MIXED), [...away, ...back]))
+    expect(after.supersedes).toEqual(['legacy-a', 'legacy-b', 'legacy-c'])
+    expect(after.supersedesRespect).toEqual({
+      'legacy-b': 'reads of the order feed',
+      'legacy-c': 'nightly batch',
+    })
+  })
+
+  it('carriedRespect: what is pending wins, the committed map fills in, nothing stays nothing', () => {
+    expect(carriedRespect({ b: 'old', c: 'kept' }, { b: 'new', d: 'added' })).toEqual({ b: 'new', c: 'kept', d: 'added' })
+    expect(carriedRespect({ b: 'old' }, undefined)).toEqual({ b: 'old' })
+    expect(carriedRespect(undefined, { d: 'added' })).toEqual({ d: 'added' })
+    expect(carriedRespect(undefined, undefined)).toBeUndefined()
+  })
+
+  it('the form writes the row back through carriedRespect', () => {
+    const source = readFileSync(new URL('../src/visual-app/subject-form.tsx', import.meta.url), 'utf8')
+    expect(source).toContain('carriedRespect(node.supersedesRespect, effective.supersedesRespect)')
   })
 
   it('two edits staged before one commit land with the respects of what is left', () => {

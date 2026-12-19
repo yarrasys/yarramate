@@ -219,6 +219,19 @@ export const stageSuccessionChange = (
   return stageConceptListChange<NativeSuccession>(document, id, 'supersedes', previous.map(entry), next.map(entry))
 }
 
+/**
+ * The respect the Supersedes row writes back: what the pending edits say, and
+ * for a predecessor they say nothing about, what the committed node says. A
+ * predecessor retyped away and back, or removed and named again before one
+ * commit, is the same predecessor and keeps what the model recorded for it; one
+ * that was never scoped stays bare.
+ */
+export const carriedRespect = (
+  committed: Readonly<Record<string, string>> | undefined,
+  pending: Readonly<Record<string, string>> | undefined,
+): Readonly<Record<string, string>> | undefined =>
+  committed === undefined && pending === undefined ? undefined : { ...committed, ...pending }
+
 export const stageRelationshipListChange = <T,>(
   document: string,
   id: string,
@@ -881,7 +894,15 @@ export const ConceptForm = ({ node, model, operations, onStageChange }: ConceptF
         label="Supersedes"
         values={effective.supersedes}
         onCommit={(next) =>
-          stage(stageSuccessionChange(document, id, effective.supersedes, effective.supersedesRespect, next))
+          stage(
+            stageSuccessionChange(
+              document,
+              id,
+              effective.supersedes,
+              carriedRespect(node.supersedesRespect, effective.supersedesRespect),
+              next,
+            ),
+          )
         }
       />
       <StringRows

@@ -63,12 +63,13 @@ writes nothing and the browser is shown exactly the diagnostics that refused
 it, pointed at the changeset row that produced them
 ([ADR 0062](adr/0062-an-apply-diff-is-exactly-the-answer-it-landed.md)).
 
-Editing a list field's rows restages the whole list, so the **Supersedes** row
+Removing or changing a row restages the whole list, so the **Supersedes** row
 keeps the respect (`inRespectOf`, [ADR 0109](adr/0109-a-succession-can-be-partial.md))
 of every entry the edit did not touch: the node carries it as
 `supersedesRespect`, keyed by predecessor, and the form writes it back. A row
 whose id is retyped names another predecessor and is written bare, because the
-respect was about the old one.
+respect was about the old one; naming the old predecessor again before the
+commit (or after removing it) gives it back the respect the model recorded.
 
 **A saved view is a staged change too**
 ([ADR 0103](adr/0103-a-write-can-remove-and-a-view-lands-in-the-same-batch-as-the-model.md)).
