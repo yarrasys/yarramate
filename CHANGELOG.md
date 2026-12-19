@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### A staged new view no longer replaces a file another writer created since (#692)
+
+**fix:** a view staged as new carries no pin, so the local host's commit check
+had nothing to compare, and the store's compare-and-swap was asked against the
+revision read a moment before, which always matches. A file another writer
+created at that path after the view was staged was replaced without a word. The
+local host now refuses it: the whole batch is refused with `YMVS312` (`View
+"<path>" was created elsewhere after this view was staged. Nothing was written,
+and the other version is shown. Discard the staged change, then make it again if
+you still want it.`), nothing is written, and the file is listed in the `model`
+frame that follows, so a view staged next pins it. This is the rule the session
+server already had for an existing document staged with no pin (`YMVS313`).
+
+**What a host sees differently:** a commit of a new view over a file created
+elsewhere used to land and now answers `apply-result` with that diagnostic. A
+file that exists at the path but does not load as a view is refused too, stays
+unlisted, and keeps being refused until the view is staged under another path
+(it used to be overwritten). A write with no pin to a view the model lists, and
+a delete, are unchanged.
+
 ### Editing the Supersedes list keeps the respect of the entries it does not touch (#620)
 
 **fix:** on the canvas, removing or retyping a row in a concept's

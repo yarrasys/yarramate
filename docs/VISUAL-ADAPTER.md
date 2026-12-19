@@ -103,7 +103,9 @@ A commit also states what it was staged against. Each row pins the sha256 the
 browser rendered for the document it targets, taken from the model frame that
 row was staged against and never refreshed from a later one, and the server
 refuses the whole batch if any document it touches no longer matches
-(`YMVS312`) or was left unpinned (`YMVS313`). The refusal is
+(`YMVS312`) or was left unpinned (`YMVS313`); the local host, which has no
+digest for a view it never listed, refuses a new view written over a file
+another writer created since (`YMVS312`, "created elsewhere", #692). The refusal is
 preserve-and-refresh: the rows stay staged, the freshly compiled model is
 pushed, and the affected rows are marked with the value that is there now, so
 two reviewers editing one field can no longer produce a silent lost update

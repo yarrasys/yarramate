@@ -1241,6 +1241,19 @@ now; a host that never calls `refresh()` is not left refusing. The staged rows
 stay where they are. Model documents are unchanged: their operations are
 applied over what the store holds at commit.
 
+A view staged as **new** has nothing to pin, and the same rule covers it (#692).
+If a file already sits at that path and the model never listed it (another
+writer created it after the view was staged), the local host refuses the whole
+batch with `YMVS312`, writes nothing, and says: `View "<path>" was created
+elsewhere after this view was staged. Nothing was written, and the other version
+is shown. Discard the staged change, then make it again if you still want it.`
+The file is then listed in the `model` frame that follows, so a view staged
+after that pins it. A file at that path that does not load as a view stays
+unlisted and the path stays refused; stage the view under another path. A write
+with no pin to a view the model does list is left as it was, and so is a delete.
+What a host sees differently: a new-view commit that used to replace a file
+created elsewhere now gets this refusal.
+
 After `{ applied: true }` the canvas follows the store: documents, profiles, the
 list of views and each view's saved layout (#665). A layout file another writer
 changed is shown, under the boxes the reviewer has dropped and not yet saved,
