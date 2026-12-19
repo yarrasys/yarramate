@@ -647,6 +647,19 @@ describe('a rewritten list is one row (#697, #698)', () => {
     expect(html.slice(0, html.lastIndexOf('<li class="changeset-row'))).not.toContain('YM903')
   })
 
+  it('a view row after a list row is checked against its own pin, not the model row\'s index', () => {
+    const view: VisualViewOperation = { op: 'delete-view', path: '.yarramate/projections/v.yaml' }
+    const html = render({
+      pendingChangeset: staged([retraction, rewrite], { '.yarramate/projections/v.yaml': 'old' }, [view]),
+      model: { ...baseState.model!, projectionDigests: { '.yarramate/projections/v.yaml': 'new' } },
+    })
+    expect(rowsIn(html)).toHaveLength(2)
+    const second = html.slice(html.lastIndexOf('<li class="changeset-row'))
+    expect(second).toContain('conflicted')
+    expect(second).toContain('.yarramate/projections/v.yaml changed after this edit was staged')
+    expect(html.slice(0, html.lastIndexOf('<li class="changeset-row'))).not.toContain('conflicted')
+  })
+
   it('marks the pair stale when its document moved, like any other row', () => {
     const html = render({
       pendingChangeset: staged([retraction, rewrite], { 'architecture/main.yaml': 'old' }),

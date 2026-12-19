@@ -558,6 +558,44 @@ const isEditOf = (operation: YarramateOperation, scope: ListEditScope): boolean 
 };
 
 /**
+ * An operation with one list field taken out of it, for the list edit that is
+ * about to say that field whole (#697): null when nothing else is left in it. An
+ * agent's proposal can set the list beside other fields, or retract it beside
+ * another retraction; the list edit is stated against the committed list, so
+ * what the proposal contributed to the field is already in it, and left in the
+ * operation it would be applied twice.
+ */
+const withoutField = (
+  operation: YarramateOperation,
+  scope: ListEditScope,
+): YarramateOperation | null => {
+  const about = touched(operation);
+  if (
+    about === undefined ||
+    operation.document !== scope.document ||
+    about.kind !== scope.kind ||
+    about.id !== scope.id ||
+    (!about.set.includes(scope.field) && !about.removed.includes(scope.field))
+  ) {
+    return operation;
+  }
+  const key = about.kind === "concept" ? "concept" : "relationship";
+  const { remove: _removed, ...rest } = operation as YarramateOperation & {
+    readonly remove?: readonly string[];
+  };
+  const { [scope.field]: _field, ...payload } = (
+    operation as unknown as Record<string, Record<string, unknown>>
+  )[key]!;
+  const remove = about.removed.filter((field) => field !== scope.field);
+  if (Object.keys(payload).length === 1 && remove.length === 0) return null;
+  return {
+    ...rest,
+    [key]: payload,
+    ...(remove.length > 0 ? { remove } : {}),
+  } as unknown as YarramateOperation;
+};
+
+/**
  * The staged operations as the rows the tray shows (#697, #698): indexes into
  * the list, one group per row. A list edit that rewrote a field is staged as its
  * retraction followed by the list written again, which is one edit to the
@@ -933,16 +971,23 @@ const transition = (
     }
     case "changeset.listStaged": {
       const pending = state.pendingChangeset.operations;
-      const kept = pending.filter((op) => !isEditOf(op, action.scope));
-      // Nothing was staged for the field and nothing is: not a step to undo.
-      if (kept.length === pending.length && action.operations.length === 0) {
-        return state;
-      }
+      // What is staged about the field comes out: the operations that are only
+      // that edit, and the field itself from an operation that says more (an
+      // agent's proposal setting it beside another field).
+      const rest = pending.filter((op) => !isEditOf(op, action.scope));
+      const kept = rest.flatMap((op) => {
+        const left = withoutField(op, action.scope);
+        return left === null ? [] : [left];
+      });
       // Said again, word for word: a form that commits on blur says it every
       // time a half-filled row loses focus, and an answer that changes
-      // nothing must not hand the form a new value to redraw itself from.
+      // nothing must not hand the form a new value to redraw itself from. That
+      // is also the answer for a field with nothing staged and nothing said,
+      // which is not a step to undo.
       const already = pending.filter((op) => isEditOf(op, action.scope));
       if (
+        kept.length === rest.length &&
+        kept.every((op, at) => op === rest[at]) &&
         already.length === action.operations.length &&
         already.every(
           (op, at) => JSON.stringify(op) === JSON.stringify(action.operations[at]),

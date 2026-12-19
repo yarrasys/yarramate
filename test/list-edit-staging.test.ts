@@ -1,6 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, describe, expect, it } from 'vitest'
 import { applyOperations } from '../src/apply-command.js'
 import { compileWorkspaceWithProfileContext } from '../src/compiler.js'
@@ -9,6 +11,7 @@ import type { CanvasEdge, CanvasNode } from '../src/graph-projection.js'
 import type { YarramateOperation } from '../src/operations.js'
 import { loadWorkspaceManifest } from '../src/workspace.js'
 import {
+  ConceptForm,
   carriedRespect,
   overlayConceptFields,
   stageAttestationsChange,
@@ -543,5 +546,225 @@ describe('the inspector stages a list as one edit against the model (#697)', () 
   it('no list edit goes through the one-operation-at-a-time path', () => {
     expect(FORM).not.toMatch(/stage\(stage(Concept|Relationship)ListChange/)
     expect(FORM).not.toMatch(/stage\(stage(Constraints|Attestations|Succession)Change/)
+  })
+})
+
+describe('an agent proposal that also touches the list, then the reviewer edits it (#703)', () => {
+  const agent = (operation: YarramateOperation) => ({ type: 'changeset.staged', operation }) as const
+
+  it('a proposal setting description and Aka, then the reviewer adds Nix: Zed is written once, as on main', () => {
+    const s = new Inspector()
+    s.dispatch(agent({ op: 'update-concept', document: PATH, concept: { id: 'next', description: 'New', aka: ['Zed'] } }))
+    // The form shows the proposal; the reviewer adds to what they see.
+    expect(s.overlaid.aka).toEqual(['Neo', 'Newt', 'Nova', 'Zed'])
+    s.list('aka', ['Neo', 'Newt', 'Nova', 'Zed', 'Nix'])
+    expect(s.operations).toEqual([
+      { op: 'update-concept', document: PATH, concept: { id: 'next', description: 'New' } },
+      { op: 'update-concept', document: PATH, concept: { id: 'next', aka: ['Zed', 'Nix'] } },
+    ])
+    expect(applied(s.operations).ok).toBe(true)
+    expect(s.file.aka).toEqual(['Neo', 'Newt', 'Nix', 'Nova', 'Zed'])
+    expect(s.file.description).toBe('New')
+  })
+
+  it('and taking Zed back out again leaves the description and a plain list', () => {
+    const s = new Inspector()
+    s.dispatch(agent({ op: 'update-concept', document: PATH, concept: { id: 'next', description: 'New', aka: ['Zed'] } }))
+    s.list('aka', ['Neo', 'Newt', 'Nova'])
+    expect(s.operations).toEqual([{ op: 'update-concept', document: PATH, concept: { id: 'next', description: 'New' } }])
+    expect(s.file.aka).toEqual(['Neo', 'Newt', 'Nova'])
+  })
+
+  it('a proposal that only sets the list is replaced by the reviewer\'s edit, not added to it', () => {
+    const s = new Inspector()
+    s.dispatch(agent({ op: 'update-concept', document: PATH, concept: { id: 'next', aka: ['Zed'] } }))
+    s.list('aka', ['Neo', 'Newt', 'Nova', 'Zed', 'Nix'])
+    expect(s.operations).toEqual([{ op: 'update-concept', document: PATH, concept: { id: 'next', aka: ['Zed', 'Nix'] } }])
+    expect(s.file.aka).toEqual(['Neo', 'Newt', 'Nix', 'Nova', 'Zed'])
+  })
+
+  it('one proposal that both retracts and rewrites the field, then an addition: the batch that results is valid', () => {
+    const s = new Inspector()
+    s.dispatch(agent({ op: 'update-concept', document: PATH, concept: { id: 'next', aka: ['Zed'] }, remove: ['aka'] }))
+    // By itself the proposal is not a batch `apply` accepts (set and retract of one field).
+    expect(applied(s.operations).ok).toBe(false)
+    // The form shows the field as the proposal leaves it, retraction last: empty.
+    expect(s.overlaid.aka).toEqual([])
+    s.list('aka', ['Nix'])
+    expect(s.operations).toEqual([
+      { op: 'update-concept', document: PATH, concept: { id: 'next' }, remove: ['aka'] },
+      { op: 'update-concept', document: PATH, concept: { id: 'next', aka: ['Nix'] } },
+    ])
+    expect(s.file.aka).toEqual(['Nix'])
+  })
+
+  it('a retraction of two lists in one proposal keeps the other list retracted', () => {
+    const s = new Inspector()
+    s.dispatch(agent({ op: 'update-concept', document: PATH, concept: { id: 'next' }, remove: ['aka', 'references'] }))
+    expect(s.overlaid.aka).toEqual([])
+    s.list('aka', ['Nix'])
+    expect(s.operations[0]).toEqual({ op: 'update-concept', document: PATH, concept: { id: 'next' }, remove: ['references'] })
+    expect(s.file.aka).toEqual(['Nix'])
+    expect(s.file.references).toEqual([])
+  })
+
+  it('a proposal that sets the list and retracts another keeps the retraction', () => {
+    const s = new Inspector()
+    s.dispatch(agent({ op: 'update-concept', document: PATH, concept: { id: 'next', aka: ['Zed'] }, remove: ['references'] }))
+    s.list('aka', ['Neo', 'Newt', 'Nova', 'Zed', 'Nix'])
+    expect(s.operations[0]).toEqual({ op: 'update-concept', document: PATH, concept: { id: 'next' }, remove: ['references'] })
+    expect(s.file.aka).toEqual(['Neo', 'Newt', 'Nix', 'Nova', 'Zed'])
+    expect(s.file.references).toEqual([])
+  })
+
+  it('a list edit leaves a proposal about another subject, document or list alone', () => {
+    const s = new Inspector()
+    const other: YarramateOperation[] = [
+      { op: 'update-concept', document: PATH, concept: { id: 'legacy-a', name: 'A', aka: ['Zed'] } },
+      { op: 'update-concept', document: 'architecture/other.yaml', concept: { id: 'next', name: 'N', aka: ['Zed'] } },
+      { op: 'update-concept', document: PATH, concept: { id: 'next', name: 'Renamed', references: [{ id: 'r9', ref: 'legacy-d' }] } },
+    ]
+    for (const operation of other) s.dispatch(agent(operation))
+    s.list('aka', ['Neo', 'Newt'])
+    expect(s.operations.slice(0, 3)).toEqual(other)
+  })
+
+  it('a relationship\'s list: a proposal that sets it beside another field, then an addition', () => {
+    const s = new Inspector()
+    s.dispatch(
+      agent({
+        op: 'update-relationship',
+        document: PATH,
+        relationship: { id: 'next-serves-legacy-a', description: 'x', references: [{ id: 'x9', ref: 'legacy-d' }] },
+      } as never),
+    )
+    s.edgeReferences(['legacy-a', 'legacy-b', 'legacy-c', 'legacy-d', 'legacy-a'])
+    expect(s.operations[0]).toEqual({
+      op: 'update-relationship',
+      document: PATH,
+      relationship: { id: 'next-serves-legacy-a', description: 'x' },
+    })
+    const outcome = applied(s.operations)
+    expect(outcome.ok, JSON.stringify(outcome.ok ? [] : outcome.diagnostics)).toBe(true)
+    expect(s.edgeFile.references.map((reference) => reference.ref).sort()).toEqual(['legacy-a', 'legacy-a', 'legacy-b', 'legacy-c', 'legacy-d'])
+  })
+})
+
+describe('what a list edit is about is the document, the subject and the field (#703)', () => {
+  const scopeOf = (document: string, id: string, field = 'aka'): ListEditScope => ({ document, kind: 'concept', id, field })
+  const edit = (document: string, id: string): readonly YarramateOperation[] =>
+    stageConceptListChange(document, id, 'aka', ['a', 'b'], ['b', 'c'])
+  const stagedTwice = (first: ListEditScope, second: ListEditScope) => {
+    let state = initialVisualAppState
+    for (const scope of [first, second]) {
+      state = visualAppReducer(state, { type: 'changeset.listStaged', scope, operations: edit(scope.document, scope.id) })
+    }
+    return state.pendingChangeset.operations
+  }
+
+  it('the same field of the same subject in another document is another edit', () => {
+    expect(stagedTwice(scopeOf('a.yaml', 'next'), scopeOf('b.yaml', 'next'))).toEqual([
+      ...edit('a.yaml', 'next'),
+      ...edit('b.yaml', 'next'),
+    ])
+  })
+
+  it('the same field of another subject is another edit', () => {
+    expect(stagedTwice(scopeOf(PATH, 'next'), scopeOf(PATH, 'other'))).toEqual([...edit(PATH, 'next'), ...edit(PATH, 'other')])
+  })
+
+  it('saying the same edit again replaces it', () => {
+    expect(stagedTwice(scopeOf(PATH, 'next'), scopeOf(PATH, 'next'))).toEqual(edit(PATH, 'next'))
+  })
+
+  it('a retraction and a write are one row only on one subject', () => {
+    const retraction: YarramateOperation = { op: 'update-concept', document: PATH, concept: { id: 'next' }, remove: ['aka'] }
+    const write = (id: string): YarramateOperation => ({ op: 'update-concept', document: PATH, concept: { id, aka: ['x'] } })
+    expect(operationGroups([retraction, write('next')])).toEqual([[0, 1]])
+    expect(operationGroups([retraction, write('other')])).toEqual([[0], [1]])
+  })
+
+  it('an edit that says nothing, with nothing staged, is the same state and no undo step', () => {
+    const state = visualAppReducer(initialVisualAppState, { type: 'changeset.listStaged', scope: scopeOf(PATH, 'next'), operations: [] })
+    expect(state).toBe(initialVisualAppState)
+  })
+
+  it('relationship retractions of different fields are different operations, and of one field are one', () => {
+    const retract = (field: string): YarramateOperation => ({
+      op: 'update-relationship',
+      document: PATH,
+      relationship: { id: 'e' },
+      remove: [field] as never,
+    })
+    const staged = (...operations: YarramateOperation[]) =>
+      operations.reduce<VisualAppState>(
+        (state, operation) => visualAppReducer(state, { type: 'changeset.staged', operation }),
+        initialVisualAppState,
+      ).pendingChangeset.operations
+    expect(staged(retract('references'), retract('presentIn'))).toEqual([retract('references'), retract('presentIn')])
+    expect(staged(retract('references'), retract('references'))).toEqual([retract('references')])
+  })
+})
+
+describe('a constraint staged from the inspector renders (#704)', () => {
+  const nodeWithConstraints = (): CanvasNode => {
+    const base = nodeOf(SOURCE)
+    return {
+      ...base,
+      constraints: [
+        { id: 'c1', ref: 'legacy-a', expects: null },
+        { id: 'c2', ref: 'legacy-b', expects: { provider: 'git', key: 'branch', value: 'main' } },
+      ],
+    }
+  }
+  const model = {
+    authority: 'canonical',
+    initialView: '',
+    graph: { nodes: [], edges: [] },
+    documents: [],
+    vocabulary: { conceptKinds: [], relationshipKinds: [] },
+    layouts: {},
+    sourceDigests: {},
+    projectionDigests: {},
+  } as never
+  const render = (node: CanvasNode, operations: readonly YarramateOperation[]): string =>
+    renderToStaticMarkup(
+      createElement(ConceptForm, { node, model, operations, onStageChange: () => {}, onStageList: () => {} }),
+    )
+
+  it('removing a constraint', () => {
+    const node = nodeWithConstraints()
+    const operations = stageConstraintsChange(PATH, 'next', node.constraints, [node.constraints[1]!])
+    const html = render(node, operations)
+    expect(html).toContain('value="c2"')
+    expect(html).not.toContain('value="c1"')
+    expect(html).toContain('value="main"')
+  })
+
+  it('removing the one that expects something leaves a row with no expectation unchecked', () => {
+    const node = nodeWithConstraints()
+    const operations = stageConstraintsChange(PATH, 'next', node.constraints, [node.constraints[0]!])
+    const html = render(node, operations)
+    expect(html).toContain('value="c1"')
+    expect(html).not.toContain('checked=""')
+  })
+
+  it('adding a constraint, and the overlay row says there is no expectation', () => {
+    const node = nodeWithConstraints()
+    const operations = stageConstraintsChange(PATH, 'next', node.constraints, [
+      ...node.constraints,
+      { id: 'c3', ref: 'legacy-c', expects: null },
+    ])
+    expect(overlayConceptFields(node, operations).constraints[2]).toEqual({ id: 'c3', ref: 'legacy-c', expects: null })
+    const html = render(node, operations)
+    expect(html).toContain('value="c3"')
+  })
+
+  it('a proposal that sets a constraint with no expects renders too', () => {
+    const node = nodeWithConstraints()
+    const html = render(node, [
+      { op: 'update-concept', document: PATH, concept: { id: 'next', constraints: [{ id: 'c4', ref: 'legacy-d' }] } },
+    ])
+    expect(html).toContain('value="c4"')
   })
 })

@@ -333,10 +333,18 @@ const applyConceptOperation = (
     if (additions !== undefined && additions.length > 0) {
       // A node lists predecessors by id, and a proposed operation may write
       // one scoped (ADR 0109).
+      // A staged constraint has no `expects` when it carries none, and a row
+      // on screen has `null` (#704): the form reads `row.expects.provider`
+      // for any row that is not `null`.
       const written =
         field === 'supersedes'
           ? (additions as readonly NativeSuccession[]).map(successionSubject)
-          : additions
+          : field === 'constraints'
+            ? (additions as readonly ConstraintReference[]).map((entry) => ({
+                ...entry,
+                expects: entry.expects ?? null,
+              }))
+            : additions
       draft[field] = [...(draft[field] as readonly unknown[]), ...written]
       if (field === 'supersedes') {
         const scoped = (additions as readonly NativeSuccession[]).filter(

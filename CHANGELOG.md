@@ -34,8 +34,23 @@ a session that edits no list sends the bytes it sent before. A diagnostic
 still points at `/operations/N`, and the row carries the diagnostics of both
 halves.
 
-Not fixed here: an agent that proposes an append onto a list the reviewer has
-rewritten still replaces the reviewer's addition (a separate issue).
+An agent's proposal that sets a list beside other fields (or retracts it beside
+another retraction) and is then followed by a list edit of that field keeps
+its other fields: the list edit says the field whole, so the field is taken out
+of the proposal and the rest stays.
+
+**fix (#704):** editing a Constraints row in the inspector no longer crashes
+the editor. A constraint staged without an expectation was shown as a row whose
+`expects` was missing rather than `null`, and the form read `expects.provider`
+of it; removing a constraint, or adding one and moving on, took the tray and
+the canvas down with it, on 1.48.0 too. It is shown as a row with no
+expectation, as the model's own are.
+
+Not fixed here (#702): an agent that proposes an append onto a list the
+reviewer has already edited still replaces the reviewer's edit. The field then
+commits as exactly what the agent appended, so the reviewer's other entries go
+with their addition; it does the same after a reviewer's plain append, and is
+the same on 1.48.0.
 
 ### Editing the Supersedes list keeps the respect of the entries it does not touch (#620)
 
