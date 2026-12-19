@@ -345,6 +345,13 @@ export function createArrangements() {
     pins: (view: string): Part | null => entries.get(view)?.held ?? null,
 
     /**
+     * Whether a layout over the view's whole own picture has finished in this
+     * editor (#662): the record's own answer, the one `pinWhole` gives. False
+     * for a view never laid out, and again after `discard` or `forget`.
+     */
+    laid: (view: string): boolean => entries.get(view)?.laid ?? false,
+
+    /**
      * A layout over the view's whole own picture finished. It places the boxes
      * nobody has pinned; a pinned box stays. Entries for what the view no
      * longer draws go, and a folded box's hidden parts move with it.

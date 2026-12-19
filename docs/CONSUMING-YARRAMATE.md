@@ -1103,8 +1103,9 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
     the first layout ran or just after Discard, putting the query back to the
     view's own is enough (#662): the layout that follows is the view's, and
     the next call answers `true` with the view still open. If it was first
-    opened with a quick filter on, clear the filter and change Layout or
-    Direction, or open the view again. A
+    opened with a quick filter on, clearing the filter lays the view out once
+    (a view that already has a layout is never moved by a filter), and the call
+    answers `true` once that layout has landed. A
     `false` changes nothing the editor holds, including when the send itself
     throws or goes nowhere: the view is not pinned, a drag still waiting is
     still queued, and the boxes you moved are still marked as not yet written.

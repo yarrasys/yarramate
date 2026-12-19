@@ -252,6 +252,21 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(registration).not.toContain('activeViewIdRef.current')
   })
 
+  it('clearing a filter lays an unlaid view out through the one decision, with the ticket and the record\'s answer (#662)', () => {
+    const effect = SOURCE.slice(at('const quickBefore = '), at('// Discard the saved layout of the view on screen'))
+    // The text before the change is read before it is overwritten.
+    expect(effect.indexOf('const quickBefore = quickFilterTextRef.current')).toBeLessThan(
+      effect.indexOf('quickFilterTextRef.current = quickFilterText'),
+    )
+    const branch = effect.slice(effect.indexOf('quickFilterChanged &&'), effect.indexOf('framingRef.current?.fitAndRemember()'))
+    expect(branch).toContain('layOutOnFilterCleared(')
+    expect(branch).toContain('arrangements.laid(pictureRef.current.viewId)')
+    expect(branch).toContain('relayoutVisible(')
+    expect(branch).toContain('ticketFor(cyRef.current)')
+    // The ticket's own rule is the canvas's: a blank filter hides nothing.
+    expect(SOURCE).toContain("const whole = picture.own && quickFilterText.trim() === ''")
+  })
+
   it('applies the record\'s pins when a run lands and reports what it placed in a finally', () => {
     const run = SOURCE.slice(at('async function runLayout('), at('const nestedPairEdges = ('))
     // Pins are read after the awaited layout, not before it (rule 4).
