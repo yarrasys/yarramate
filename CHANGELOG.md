@@ -61,31 +61,40 @@ writer's arrangement was. Now:
   as the views and the workspace, and the `model` frame carries them. A file
   another writer changed is shown (under the boxes the reviewer has dropped and
   not yet saved, which stay, as ADR 0170 says); one they deleted is gone from
-  the host's copy. A copy the editor itself sent is not news, so a refresh
+  the host's copy, while the screen keeps what it shows and the next save writes
+  it back. A copy the editor itself sent is not news, so a refresh
   right after your own save changes nothing on screen. A refresh that is
   refused changes no layout the host holds.
 - A save names the revision the host **last read or wrote** for that file (when
   it opened, at a refresh that applied, after its own save), never one read at
   save time, and a file that did not exist is create-only. Two saves in a row
   never conflict with each other.
-- **A refused save.** When the file moved since, nothing is written. The host
-  answers `layout-save-result { ok: false }` with `The layout of "<id>" was
-  changed elsewhere, so this save was not written. Nothing was overwritten.`
-  (the notice the reviewer sees), reads THAT ONE file again, and sends a `model`
-  frame carrying it. The reviewer sees the other writer's arrangement, and the
-  next drag lands, knowing what it replaces. The refused save is not tried
-  again, and a host that never calls `refresh()` is not left refusing every
-  save. This is the first time the local host can refuse a layout save for
+- **A refused save.** When the file moved since, nothing is written, and the
+  file is never overwritten. The host answers `layout-save-result { ok: false }`
+  with a notice that says what happened on screen, reads THAT ONE file again, and
+  sends a `model` frame carrying it. **What a refused save costs:** everything it
+  carried, that is every drop since the last landed save and a fold made with
+  them. If the other writer changed or created the file, the notice is `The
+  layout of "<id>" was changed elsewhere. Your last changes were not saved, and
+  the other arrangement is shown.` and the other arrangement replaces the
+  picture. If they removed it, it is `The saved layout of "<id>" was removed
+  elsewhere. Your last changes are not saved yet; the next change saves them.`
+  and the reviewer's boxes stay, because the editor has no other copy to show;
+  the next save recreates the file. The next drag lands, knowing what it
+  replaces. The refused save is not tried again, and a host that never calls
+  `refresh()` is not left refusing every save. This is the first time the local host can refuse a layout save for
   this reason; the session server's own file write is unchanged.
 - `saveLayout()` still answers `true` when it handed the save to a connected
   host. That is the host's receipt, not the file's: a refusal arrives after it,
   as the notice above.
 - **A view deleted through the editor** (a committed `delete-view`) now takes
   its layout file with it in the same write, and the host stops serving that
-  arrangement. A view another writer removed has its held arrangement dropped at
-  the refresh that finds it gone; its layout file, if they left one, is theirs
-  and stays. Either way a view added later under the same id starts from a fresh
-  layout.
+  arrangement, so a view added later under the same id starts from a fresh
+  layout. A view another writer removed has its held arrangement dropped at the
+  refresh that finds it gone; its layout file, if they left one, is theirs and
+  stays in the store. The next refresh or mount reads that file again, as it
+  would any layout file for an id no view has, and any view with that id picks
+  it up.
 
 ### A host is told which view is open: `onViewChange` and `view()` (#655)
 

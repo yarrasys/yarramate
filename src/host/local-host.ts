@@ -858,37 +858,48 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
             },
           ])
           if (!written.ok) {
-            deliver?.frame({
-              kind: 'layout-save-result',
-              result: {
-                ok: false,
-                message: `The layout of "${projectionId}" was changed elsewhere, so this save was not written. Nothing was overwritten.`,
-              },
-            })
             // The file is read again, this one file, so the reviewer sees the
             // other writer's arrangement and the next save names what it
             // replaces. A host that never calls `refresh()` would otherwise
             // refuse every save from here on. The refused save is not tried
             // again: the person has not seen what it would replace.
             const now = store.read(path)
+            const reread =
+              now === undefined
+                ? { layouts: {}, folds: {}, routes: {} }
+                : readLayoutSidecars([{ path, source: now.source }])
+            // What the notice says is what happens on screen. A refused save
+            // loses what it carried: every drop since the last landed save,
+            // and a fold sent with it. Where the other writer left an
+            // arrangement it replaces the picture. Where they removed the file
+            // (or left one with nothing readable in it) the editor has no copy
+            // to show, so the reviewer's boxes stay and the next save writes
+            // them back.
+            const message =
+              now === undefined
+                ? `The saved layout of "${projectionId}" was removed elsewhere. Your last changes are not saved yet; the next change saves them.`
+                : reread.layouts[projectionId] === undefined
+                  ? `The saved layout of "${projectionId}" was replaced elsewhere by a file with no arrangement in it. Your last changes are not saved yet; the next change saves them.`
+                  : `The layout of "${projectionId}" was changed elsewhere. Your last changes were not saved, and the other arrangement is shown.`
+            deliver?.frame({
+              kind: 'layout-save-result',
+              result: { ok: false, message },
+            })
             layoutRevisions = new Map(
               [...layoutRevisions].filter(([held]) => held !== path).concat(
                 now === undefined ? [] : [[path, now.revision] as const],
               ),
             )
-            model = withReadSidecar(
-              model,
-              projectionId,
-              now === undefined
-                ? { layouts: {}, folds: {}, routes: {} }
-                : readLayoutSidecars([{ path, source: now.source }]),
-            )
+            model = withReadSidecar(model, projectionId, reread)
             deliver?.frame({ kind: 'model', model, views })
             return
           }
           // What this host last wrote is what the next save replaces, so two
           // saves in a row never conflict with each other (#665).
-          const landed = written.revisions.get(path) ?? store.read(path)?.revision
+          // A store that answers `{ ok: true }` with no `revisions` at all
+          // broke its contract, but it wrote every save before #665 and must
+          // not turn into a conflict on every second one: read it back.
+          const landed = written.revisions?.get(path) ?? store.read(path)?.revision
           layoutRevisions = new Map(
             [...layoutRevisions].filter(([held]) => held !== path).concat(
               landed === undefined ? [] : [[path, landed] as const],

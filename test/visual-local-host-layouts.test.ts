@@ -157,8 +157,12 @@ const result = (frames: readonly VisualServerFrame[]) => {
 const A = { checkout: { x: 10, y: 20 }, ledger: { x: 30, y: 40 } }
 const B = { checkout: { x: 111, y: 222 }, ledger: { x: 333, y: 444 } }
 const C = { checkout: { x: 5, y: 6 }, ledger: { x: 7, y: 8 } }
-const REFUSED = (id: string) =>
-  `The layout of "${id}" was changed elsewhere, so this save was not written. Nothing was overwritten.`
+const CHANGED = (id: string) =>
+  `The layout of "${id}" was changed elsewhere. Your last changes were not saved, and the other arrangement is shown.`
+const REMOVED = (id: string) =>
+  `The saved layout of "${id}" was removed elsewhere. Your last changes are not saved yet; the next change saves them.`
+const UNREADABLE = (id: string) =>
+  `The saved layout of "${id}" was replaced elsewhere by a file with no arrangement in it. Your last changes are not saved yet; the next change saves them.`
 
 describe('a save names the revision it last read (#665)', () => {
   it('the first save of a view with no file is create-only', () => {
@@ -187,7 +191,7 @@ describe('a save names the revision it last read (#665)', () => {
     const { save, held, elsewhere, batches } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
     elsewhere(SIDECAR('apps'), sidecar('apps', B))
     const answered = save('apps', C)
-    expect(result(answered)).toEqual({ ok: false, message: REFUSED('apps') })
+    expect(result(answered)).toEqual({ ok: false, message: CHANGED('apps') })
     expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: B })
     // The refused save is not tried again.
     expect(batches.filter((batch) => batch[0]?.path === SIDECAR('apps'))).toHaveLength(1)
@@ -228,7 +232,7 @@ describe('a save names the revision it last read (#665)', () => {
       [SIDECAR('apps')]: sidecar('apps', A),
     })
     elsewhere(SIDECAR('apps'), null)
-    expect(result(save('apps', B))).toEqual({ ok: false, message: REFUSED('apps') })
+    expect(result(save('apps', B))).toEqual({ ok: false, message: REMOVED('apps') })
     expect(lastModel().layouts.apps).toBeUndefined()
     expect(held.has(SIDECAR('apps'))).toBe(false)
     expect(result(save('apps', B)).ok).toBe(true)
@@ -238,7 +242,7 @@ describe('a save names the revision it last read (#665)', () => {
   it('a file another writer created where the host saw none: refused once, then lands', () => {
     const { save, elsewhere, lastModel, held } = start()
     elsewhere(SIDECAR('apps'), sidecar('apps', B))
-    expect(result(save('apps', A))).toEqual({ ok: false, message: REFUSED('apps') })
+    expect(result(save('apps', A))).toEqual({ ok: false, message: CHANGED('apps') })
     expect(lastModel().layouts.apps).toEqual(B)
     expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: B })
     expect(result(save('apps', A)).ok).toBe(true)
@@ -257,6 +261,35 @@ describe('a save names the revision it last read (#665)', () => {
     const { save, frames } = start()
     expect(result(save('nope', A))).toEqual({ ok: false, message: '"nope" is not a known view id' })
     expect(frames.filter((f) => f.kind === 'model')).toHaveLength(0)
+  })
+})
+
+describe('the notice says what happened on screen (#665)', () => {
+  it('a file changed elsewhere: the other arrangement is shown, the last changes are lost', () => {
+    const { save, elsewhere } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
+    elsewhere(SIDECAR('apps'), sidecar('apps', B))
+    expect(result(save('apps', C))).toEqual({ ok: false, message: CHANGED('apps') })
+  })
+
+  it('a file created elsewhere reads the same way', () => {
+    const { save, elsewhere } = start()
+    elsewhere(SIDECAR('apps'), sidecar('apps', B))
+    expect(result(save('apps', C))).toEqual({ ok: false, message: CHANGED('apps') })
+  })
+
+  it('a file removed elsewhere says the reviewer\'s changes are not saved yet, and the next save writes them', () => {
+    const { save, elsewhere, held } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
+    elsewhere(SIDECAR('apps'), null)
+    expect(result(save('apps', C))).toEqual({ ok: false, message: REMOVED('apps') })
+    expect(held.has(SIDECAR('apps'))).toBe(false)
+    expect(result(save('apps', C)).ok).toBe(true)
+    expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: C })
+  })
+
+  it('a file replaced elsewhere by one with no arrangement in it is not called an arrangement', () => {
+    const { save, elsewhere } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
+    elsewhere(SIDECAR('apps'), 'not: [valid')
+    expect(result(save('apps', C))).toEqual({ ok: false, message: UNREADABLE('apps') })
   })
 })
 
@@ -415,8 +448,8 @@ describe('a view deleted through the editor takes its layout file with it (#665)
     expect(held.has(SIDECAR('actors'))).toBe(false)
   })
 
-  it('a view made again with the same id starts with no arrangement', () => {
-    const { host, lastModel, held } = start({
+  it('a view made again with the same id starts with no arrangement, and its first save lands', () => {
+    const { host, lastModel, held, save, batches } = start({
       ...FILES,
       [SIDECAR('actors')]: sidecar('actors', { teller: { x: 1, y: 1 } }),
     })
@@ -436,6 +469,11 @@ describe('a view deleted through the editor takes its layout file with it (#665)
     )
     expect(lastModel().layouts.actors).toBeUndefined()
     expect(held.has(SIDECAR('actors'))).toBe(false)
+    // The revision the deleted view's file had is forgotten with it: a save
+    // under the same id is create-only, not refused as `missing`.
+    expect(result(save('actors', { teller: { x: 2, y: 3 } })).ok).toBe(true)
+    expect(batches.at(-1)?.[0]).toMatchObject({ path: SIDECAR('actors'), expected: null })
+    expect(held.has(SIDECAR('actors'))).toBe(true)
   })
 
   it('a deletion the store refuses removes no layout file', () => {
@@ -452,3 +490,28 @@ describe('a view deleted through the editor takes its layout file with it (#665)
 })
 
 const parseProjection = (source: string): never => parse(source) as never
+
+describe('a store whose writeAll answers ok with no revisions (#665)', () => {
+  it('writes every save, as before, instead of refusing every second one', () => {
+    const backing = memoryStore(FILES)
+    const bare: SourceStore = {
+      ...backing.store,
+      writeAll: (writes) => {
+        const outcome = backing.store.writeAll(writes)
+        return outcome.ok ? ({ ok: true } as unknown as WriteOutcome) : outcome
+      },
+    }
+    const host = createLocalHost({ store: bare, workspace: WORKSPACE })
+    const frames: VisualServerFrame[] = []
+    host.open({ frame: (f) => frames.push(f), connected: () => {}, lost: () => {}, session: () => ({ lastSequence: 0, closed: false }) })
+    const save = (positions: Record<string, { x: number; y: number }>) => {
+      const before = frames.length
+      host.send(input('layout.save', { projectionId: 'apps', positions }))
+      return result(frames.slice(before))
+    }
+    expect(save(A).ok).toBe(true)
+    expect(save(B).ok).toBe(true)
+    expect(save(C).ok).toBe(true)
+    expect(save(A).ok).toBe(true)
+  })
+})
