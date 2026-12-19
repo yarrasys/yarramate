@@ -18,15 +18,21 @@ every attestation claim id in every graph.
   (RTM, governance, responsibility, markdown, briefs, `ask`, `interrogate`,
   `reconcile`) wherever it does not print an attestation claim id; `ask` prints
   one when its answer cites an attestation. One ordering can move: claims are
-  sorted by id, so on a concept with two topics where one is the other plus a
-  hyphen and a digit below 6 or another hyphen (`review` and `review-2`), the
-  two attestations swap places wherever they are listed in claim order.
+  sorted by id, so when one topic of a concept is the other plus a hyphen and
+  more (`review` and `review-2`), the order of their two claims can depend on
+  the authority's id. It moves the claim order in `export graph`, the order of
+  an `ask <subject>` answer, and the order of a cell's sources in
+  `responsibility --json`. It does not move RTM, governance, markdown, briefs,
+  `reconcile`, `ask --open` or `ask --next`.
 - **What must be read again:** anything that stored or targeted an attestation
   claim id. An evidence observation with `claim: <subject>~attestation-<topic>`
   now fails with `YM802` (the claim does not exist): point it at the new id,
   which ends in `-<hex>`. A ledger keyed by claim id, or a graph snapshot taken
-  before this change, holds the old form. Comparing a graph from before with one
-  from after reads every attestation as removed and added.
+  before this change, holds the old form, and so does anything else that
+  matches by claim id: read it again. `compareWorkspaces` is the exception: it
+  reads a sign-off by its subject, topic and authority, so a graph from before
+  this change against one from after shows no attestation fact that is not a
+  real change, with or without moves.
 - **How to tell the new form:** the id ends in `-` and the lowercase hex of the
   authority's id (`pm` is `706d`).
 - **`YM317`, new:** a second entry by the same authority on the same topic of
@@ -39,9 +45,13 @@ every attestation claim id in every graph.
   `unconfirmed-attestation` report one finding per entry, ordered by topic, then
   authority, then day. The governance log's latest review is the latest day,
   and on one day the authority that sorts first.
-- `compareWorkspaces` re-derives the id under a move, so an authority renamed
-  with its move passed costs no fact, and a changed day by one authority is one
-  changed fact.
+- `compareWorkspaces` identifies every attestation claim by its subject, topic
+  and authority, whatever id its graph held and with or without moves: an
+  authority renamed with its move passed costs no fact, a changed day by one
+  authority is one changed fact, and the fact's `claim` is the derived id (the
+  `from` side still shows the id its graph held where that differs). A graph from
+  before this change in which two authorities shared one id is comparable; the
+  same authority twice is still `YMW108`.
 
 ## 1.47.0
 

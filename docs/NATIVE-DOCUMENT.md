@@ -606,7 +606,10 @@ stands behind a topic once: a second entry by the same authority on the same
 topic, whatever its day or recorder, is `YM317`. To change the day, change the
 entry that is there. Over operations, `attestations` appends and `remove:
 ["attestations"]` clears the list, so changing one entry is a clear followed by
-the whole list again in one batch.
+the whole list again in one batch. The operations schema requires `recordedBy`
+on every entry, so an entry written by hand without a recorder cannot be written
+back as it was: it must gain a recorder, which changes its packed value. A
+per-entry operation that avoids this is #681.
 
 `missing-attestation` is satisfied by one authority: a topic one authority has
 stood behind is attested, and a second authority adds a claim without changing

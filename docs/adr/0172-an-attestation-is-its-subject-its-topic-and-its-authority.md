@@ -37,12 +37,22 @@ Decision: **a sign-off has its own identity: concept, topic and authority.**
   topic, then authority, then day, so it does not depend on claim order. The
   governance log's latest review is the latest day, and on one day the authority
   that sorts first (code-unit order), never the last claim written.
-- **`compareWorkspaces` re-derives the id under a move.** An authority renamed
-  with its move passed costs no fact; a changed day by one authority is one
-  changed fact; another authority in place of the first is a removed fact and an
-  added one, because it is another identity.
-- **`YMW108` stays** for a graph built by hand; the compiler no longer writes
-  one.
+- **`compareWorkspaces` identifies an attestation by what it says, always.**
+  For every attestation claim on both sides, with or without moves, the key is
+  `attestationClaimId(owner, topic, authority)` from the predicate and the
+  packed value, with moves applied on the `from` side, before the repeated-id
+  check. A graph compiled before this ADR against one compiled after it shows no
+  spurious fact, whether or not an unrelated move is passed (deriving only under
+  a move would have read the same pair two ways). An old graph in which two
+  authorities shared one id is comparable; the same authority twice is still
+  `YMW108`; a value that does not parse keeps its own id. The fact's `claim` is
+  the derived id, and `from.claim` appears where the graph held another. An
+  authority renamed with its move costs no fact; a changed day by one authority
+  is one changed fact; another authority in place of the first is a removed fact
+  and an added one, because it is another identity. This is the stated exception
+  to ADR 0171's matching by claim id.
+- **`YMW108` stays** for a graph built by hand, and for the same authority twice
+  in an old graph; the compiler no longer writes one.
 
 This is a compiler defect fix under the Compatibility clause of
 `docs/SEMANTIC-GRAPH.md`: the old output violated the v2 contract that a claim id
@@ -52,6 +62,9 @@ under its own heading, with how to tell the new form and what to read again
 snapshot or ledger keyed by the old id is stale). Whether this is a minor or a
 major release is the owner's call at release.
 
-Not decided here: an operation that changes or removes one attestation entry.
-Over operations, `attestations` appends and `remove` clears the list, so
-changing one authority's day is a clear and a rewrite of every entry.
+Not decided here: an operation that changes or removes one attestation entry
+(#681). Over operations, `attestations` appends and `remove` clears the list, so
+changing one authority's day is a clear and a rewrite of every entry. The
+operations schema requires `recordedBy` on every entry, so an entry that was
+written by hand without a recorder cannot be written back as it was: it has to
+gain one, which changes its packed value.

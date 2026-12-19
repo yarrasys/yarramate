@@ -154,6 +154,10 @@ graph is newer; `export graph` writes a graph you can read back.
 
 - **A fact is a claim, matched by claim id.** In a graph whose claim ids are
   unique, `changed` is the same id with another subject, predicate or object.
+  An attestation is matched by its subject, topic and authority instead, with or
+  without moves, so a graph compiled before attestation ids carried the
+  authority (ADR 0172) compares correctly against one compiled since; the fact's
+  `claim` is that derived id.
   A graph that holds one claim id more than once is refused with `YMW108`, naming
   the id and the graph: the compiler does not write one (an attestation's id
   carries its authority, ADR 0172), but a hand-built graph can, and matching

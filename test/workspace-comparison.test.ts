@@ -711,7 +711,7 @@ describe('compareWorkspaces: a renamed subject carries its claims, whatever thei
 describe('compareWorkspaces: a graph whose claim ids repeat (#679)', () => {
   // The compiler no longer writes one id twice (two authorities on a topic are two
   // claims, a repeated authority is refused), so the graph is made by hand: a claim
-  // copied under another value.
+  // copied under a later day by the same authority.
   const repeated = releaseClaim
   const doubled: SemanticGraph = {
     ...after,
@@ -719,7 +719,7 @@ describe('compareWorkspaces: a graph whose claim ids repeat (#679)', () => {
       ...after.claims,
       ...after.claims
         .filter((claim) => claim.id === repeated)
-        .map((claim) => ({ ...claim, object: { value: 'platform-team 2026-12-01' } })),
+        .map((claim) => ({ ...claim, object: { value: 'quality-chair 2026-12-01' } })),
     ],
   }
   const issuesOf = (result: ReturnType<typeof compareWorkspaces>) =>
@@ -1088,5 +1088,124 @@ describe('compareWorkspaces: a sign-off is its subject, topic and authority (#67
     // Without the moves each sign-off is a different identity, and so is everything else that named them.
     const unmoved = compare(both, renamedBoth).facts.filter((fact) => fact.claim.includes('~attestation-'))
     expect(unmoved.map((fact) => fact.change).sort()).toEqual(['added', 'added', 'added', 'removed', 'removed', 'removed'])
+  })
+})
+
+// An attestation graph as one compiled before the id carried the authority held it.
+const inOldForm = (graph: SemanticGraph): SemanticGraph => ({
+  ...graph,
+  claims: graph.claims.map((claim) =>
+    claim.predicate.startsWith('yarramate/attestation/')
+      ? { ...claim, id: `${claim.subject}~attestation-${claim.predicate.slice('yarramate/attestation/'.length)}` }
+      : claim,
+  ),
+})
+
+describe('compareWorkspaces: a sign-off is read by what it says, whatever id its graph gave it (#679)', () => {
+  const oldId = (subject: string, topic: string) => `${subject}~attestation-${topic}`
+  const sign = (id: string, subject: string, topic: string, value: string): readonly [string, string, string, GraphClaim['object']] => [
+    id,
+    subject,
+    `yarramate/attestation/${topic}`,
+    { value },
+  ]
+  const attestationFacts = (comparison: WorkspaceComparison) =>
+    comparison.facts.filter((fact) => fact.claim.includes('~attestation-'))
+
+  it('a graph compiled before the change against one compiled after: no attestation fact, with no move', () => {
+    const old = inOldForm(after)
+    expect(old.claims.some((claim) => claim.id === releaseClaim)).toBe(false)
+    expect(compare(old, after).facts).toEqual([])
+    expect(compare(after, old).facts).toEqual([])
+  })
+
+  it('and with a move that concerns no attestation, or one that renames an authority', () => {
+    const from = handBuilt(
+      [['s', 'concept'], ['y', 'concept'], ['pm', 'concept']],
+      [sign(oldId('s', 't'), 's', 't', 'pm 2026-01-02')],
+    )
+    const sameAuthority = handBuilt(
+      [['s', 'concept'], ['y2', 'concept'], ['pm', 'concept']],
+      [sign(attestationClaimId('s', 't', 'pm'), 's', 't', 'pm 2026-01-02')],
+    )
+    const unrelated = compareWorkspaces(from, sameAuthority, { moves: [{ from: 'y', to: 'y2' }] })
+    expect(unrelated.ok && unrelated.comparison.facts).toEqual([])
+    const renamedAuthority = handBuilt(
+      [['s', 'concept'], ['y', 'concept'], ['pm2', 'concept']],
+      [sign(attestationClaimId('s', 't', 'pm2'), 's', 't', 'pm2 2026-01-02')],
+    )
+    const moved = compareWorkspaces(from, renamedAuthority, { moves: [{ from: 'pm', to: 'pm2' }] })
+    expect(moved.ok && moved.comparison.facts).toEqual([])
+    // Without the move another authority is another sign-off, old form or new.
+    expect(lines(compare(from, renamedAuthority))).toEqual([
+      `removed s ${attestationClaimId('s', 't', 'pm')}`,
+      `added s ${attestationClaimId('s', 't', 'pm2')}`,
+    ])
+  })
+
+  it('two authorities who shared one id in an old graph are two sign-offs, not a refusal', () => {
+    const old = handBuilt(
+      [['s', 'concept'], ['pm', 'concept'], ['sponsor', 'concept']],
+      [
+        sign(oldId('s', 't'), 's', 't', 'pm 2026-01-02'),
+        sign(oldId('s', 't'), 's', 't', 'sponsor 2026-01-03'),
+      ],
+    )
+    const now = (sponsorDay: string) =>
+      handBuilt(
+        [['s', 'concept'], ['pm', 'concept'], ['sponsor', 'concept']],
+        [
+          sign(attestationClaimId('s', 't', 'pm'), 's', 't', 'pm 2026-01-02'),
+          sign(attestationClaimId('s', 't', 'sponsor'), 's', 't', `sponsor ${sponsorDay}`),
+        ],
+      )
+    expect(compareWorkspaces(old, now('2026-01-03')).ok).toBe(true)
+    expect(compare(old, now('2026-01-03')).facts).toEqual([])
+    // One authority's day changed: one fact, reported under the derived id, with the id the old graph held.
+    const changed = compare(old, now('2026-02-01')).facts
+    expect(changed).toHaveLength(1)
+    expect(changed[0]).toMatchObject({
+      change: 'changed',
+      claim: attestationClaimId('s', 't', 'sponsor'),
+      from: { claim: oldId('s', 't'), object: { attestation: { by: 'sponsor', on: '2026-01-03' } } },
+      to: { object: { attestation: { by: 'sponsor', on: '2026-02-01' } } },
+    })
+    expect('claim' in changed[0]!.to!).toBe(false)
+  })
+
+  it('the same authority twice in an old graph is still refused, under the id the comparison matches on', () => {
+    const old = handBuilt(
+      [['s', 'concept'], ['pm', 'concept']],
+      [
+        sign(oldId('s', 't'), 's', 't', 'pm 2026-01-02'),
+        sign(oldId('s', 't'), 's', 't', 'pm 2026-01-09'),
+      ],
+    )
+    const result = compareWorkspaces(old, handBuilt([['s', 'concept'], ['pm', 'concept']], []))
+    expect(result.ok ? null : result.issues).toEqual([
+      expect.objectContaining({ code: 'YMW108', graph: 'from', claim: attestationClaimId('s', 't', 'pm'), count: 2 }),
+    ])
+  })
+
+  it('a value that does not parse keeps its own id, in either form', () => {
+    const odd = (id: string, value: string) =>
+      handBuilt([['s', 'concept']], [sign(id, 's', 't', value)])
+    expect(parseAttestationClaimValue('not a sign-off')).toBeUndefined()
+    expect(compare(odd(oldId('s', 't'), 'not a sign-off'), odd(oldId('s', 't'), 'not a sign-off')).facts).toEqual([])
+    const changed = compare(odd(oldId('s', 't'), 'not a sign-off'), odd(oldId('s', 't'), 'still not')).facts
+    expect(changed).toHaveLength(1)
+    expect(changed[0]).toMatchObject({ change: 'changed', claim: oldId('s', 't') })
+    // It is not mistaken for the sign-off it might have been: another id is removed plus added.
+    expect(lines(compare(odd(oldId('s', 't'), 'not a sign-off'), odd(attestationClaimId('s', 't', 'pm'), 'not a sign-off')))).toEqual([
+      `removed s ${oldId('s', 't')}`,
+      `added s ${attestationClaimId('s', 't', 'pm')}`,
+    ])
+  })
+
+  it('claims that are not attestations are still matched by the id their graph holds', () => {
+    const was = handBuilt([['s', 'concept']], [['s', 's', 'yarramate/concept/name', { value: 'A' }]])
+    const is = handBuilt([['s', 'concept']], [['s', 's', 'yarramate/concept/name', { value: 'B' }]])
+    expect(attestationFacts(compare(was, is))).toEqual([])
+    expect(compare(was, is).facts).toHaveLength(1)
   })
 })

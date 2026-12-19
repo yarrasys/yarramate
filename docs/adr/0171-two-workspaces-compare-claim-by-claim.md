@@ -26,7 +26,9 @@ reads no clock, and has no idea which of the two graphs is newer: `from` and
 ## What is compared
 
 - **A fact is a claim.** In a graph whose claim ids are unique, two claims are
-  the same fact when their ids are equal. `changed` is the same id with a
+  the same fact when their ids are equal (an attestation is the exception: its
+  identity is its subject, topic and authority, whatever id its graph held, ADR
+  0172). `changed` is the same id with a
   different subject, predicate or object. `added` and `removed` are an id on one
   side only. A graph that holds one claim id more than once is refused
   (`YMW108`, below), because there an id is not a key.
