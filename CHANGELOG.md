@@ -56,6 +56,36 @@ elsewhere. The other arrangement is shown. The boxes and folds you changed stay
 as you left them and are not saved yet; the next change saves them.` A host
 that shows the message verbatim shows the new text.
 
+### Editing the Supersedes list keeps the respect of the entries it does not touch (#620)
+
+**fix:** on the canvas, removing or retyping a row in a concept's
+Supersedes list wrote every entry back as a bare id, so each recorded respect
+(`inRespectOf`, ADR 0109) was lost without a diagnostic, and
+`succession-unscoped` could reopen for a succession that had been answered.
+A list edit is a retraction of the whole field followed by the list written
+again, and the node held only the predecessor ids, so there was nothing to
+write back. A pure append was never affected.
+
+- A canvas node now carries `supersedesRespect`, the respect of each scoped
+  entry keyed by the predecessor the list names. It is **absent when no entry
+  is scoped**, so a node without a scoped succession, and a graph made only of
+  such nodes, serialises exactly as it did before.
+- The Supersedes row writes untouched entries back with their respect. A row
+  whose id is retyped names another predecessor and is written bare. A pending
+  list edit keeps the respects too, so a second edit before the commit does not
+  drop what the first kept, and a predecessor named again (retyped away and
+  back, or removed and added again) gets the respect the model recorded for it
+  back. A predecessor that was never scoped stays bare. Removing a row and then
+  adding one before a single commit still loses the other entries of the list
+  (#697, on main too, not fixed here).
+
+**This is a wire change to `yarramate/visual-graph/v1`.** `supersedesRespect`
+is optional: reading a graph is unaffected and a `CanvasNode` object literal
+needs nothing. But the node schema is closed, so a consumer validating against
+a pinned older copy of the visual-graph schema will refuse a node that has a
+scoped succession until it upgrades the schema together with the package.
+Nodes without a scoped succession still validate against the old copy.
+
 ## 1.48.0
 
 ### A save never replaces what it should not: drops kept until they land, staged views checked at commit, a returning view reads its layout file (#660, #673, #674)
