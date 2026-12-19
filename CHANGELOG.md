@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### A model change waits while a box is held (#667)
+
+**fix:** a model change that reached the canvas while a person was still
+holding a box (a `refresh()` that applied, or any other change to what is
+drawn) cleared the boxes and built them again under the pointer. The held box
+snapped back, and letting go recorded a box that was no longer there, or
+nothing.
+
+- While a box is held the canvas draws nothing new. When it is let go the drop
+  is recorded first, where the person left it, and then the newest state is
+  drawn, once. Several changes during one hold draw as one.
+- The rest of the editor (panels, the view list, the staged changes) follows
+  the change at once, as before. Only the drawing waits, and only for the hold.
+- A host that held back its `refresh()` while a pointer was down on the canvas
+  no longer needs to.
+
 ### Attestation claim ids changed: each sign-off now has its own identity (#679)
 
 **fix:** an attestation's claim id was `<subject>~attestation-<topic>`, so two

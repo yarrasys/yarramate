@@ -1106,6 +1106,11 @@ replaced. It hands the store no bytes: your host already owns the store and the
 editor reads through it, so this asks for a re-read rather than opening a
 second way in.
 
+It can be called at any moment, a person holding a box on the canvas included.
+The drawing waits for the box to be let go, records the drop where it was left,
+and then draws the newest state once. A host that held its `refresh()` back
+while a pointer was down on the canvas no longer needs to.
+
 It answers with what happened, not a boolean, because a host has to be able to
 explain the outcome to a person:
 
