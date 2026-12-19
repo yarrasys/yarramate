@@ -330,6 +330,7 @@ const baseState: VisualAppState = {
   commitStatus: 'idle',
   commitDiagnostics: null,
   commitNotice: null,
+  landedViews: [],
   layoutNotice: null,
 }
 

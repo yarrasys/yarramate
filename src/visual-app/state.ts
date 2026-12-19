@@ -204,6 +204,14 @@ export interface VisualAppState {
   /** The document list the server reported for the last successful commit -
    * never an optimistic local guess. Cleared when a fresh edit is staged. */
   readonly commitNotice: readonly string[] | null;
+  /**
+   * The files the last commit wrote, kept until the next model frame (#701).
+   * A new view staged in the gap between a commit landing and the model frame
+   * that lists its file has no pin; when that frame lists a file this session
+   * just wrote, the file is ours and the view is pinned to it, rather than
+   * flagged as created by someone else.
+   */
+  readonly landedViews: readonly string[];
   /** Transient notice from layout.save success/failure, cleared on next save. */
   readonly layoutNotice: string | null;
 }
@@ -383,6 +391,7 @@ export const initialVisualAppState: VisualAppState = {
   commitStatus: "idle",
   commitDiagnostics: null,
   commitNotice: null,
+  landedViews: [],
   layoutNotice: null,
 };
 
@@ -492,6 +501,7 @@ const pinnedDigests = (
   viewOperations: readonly VisualViewOperation[],
   previous: Readonly<Record<string, string>>,
   model: VisualRenderedModel | null,
+  stagedViews: ReadonlySet<string> = new Set(),
 ): Readonly<Record<string, string>> => {
   const pins: Record<string, string> = {};
   const pin = (path: string, held: string | undefined): void => {
@@ -508,11 +518,74 @@ const pinnedDigests = (
   // A view pins against the projection digests, which are published as their
   // own map: `sourceDigests` means what the graph was compiled from, and a
   // projection is not part of that (ADR 0103).
+  //
+  // A view that was already staged with no pin was staged as NEW, and stays
+  // that way (#701): a later restage that read the model again would pin it to
+  // a file another writer created since, and the editor would then carry that
+  // file's digest as if the reviewer had seen it.
   for (const operation of viewOperations) {
+    if (stagedViews.has(operation.path) && previous[operation.path] === undefined) continue;
     pin(operation.path, model?.projectionDigests[operation.path]);
   }
   return pins;
 };
+
+/**
+ * The staged new views that have met a file (#701): a `write-view` with no pin
+ * (it was staged as NEW, because the model did not list the path) whose path
+ * the model lists now. Someone else created that file after the view was
+ * staged, and a commit would write over it with nothing to compare against.
+ * The editor holds the whole batch back while any is staged; the host's own
+ * refusal (`YMVS312`) stays as the backstop for a batch another client built.
+ */
+export const viewsCreatedElsewhere = (
+  changeset: VisualChangesetCommitPayload,
+  model: VisualRenderedModel | null,
+): readonly string[] =>
+  model === null
+    ? []
+    : changeset.viewOperations.flatMap((operation) =>
+        operation.op === "write-view" &&
+        changeset.sourceDigests[operation.path] === undefined &&
+        model.projectionDigests[operation.path] !== undefined
+          ? [operation.path]
+          : [],
+      );
+
+/**
+ * What pressing Commit does (#701): nothing for an empty changeset, a refusal
+ * with a local diagnostic while a new view has met a file another writer
+ * created, and otherwise the commit is sent.
+ */
+export type CommitDecision =
+  | { readonly kind: "empty" }
+  | { readonly kind: "held"; readonly diagnostics: readonly VisualDiagnostic[] }
+  | { readonly kind: "send" };
+
+export const commitDecision = (state: VisualAppState): CommitDecision => {
+  // Empty means BOTH lists: guarding on the model's alone made a changeset
+  // holding only a staged view silently do nothing.
+  if (changesetIsEmpty(state.pendingChangeset)) return { kind: "empty" };
+  const elsewhere = viewsCreatedElsewhere(state.pendingChangeset, state.model);
+  return elsewhere.length > 0
+    ? { kind: "held", diagnostics: createdElsewhereDiagnostics(elsewhere) }
+    : { kind: "send" };
+};
+
+/** What the editor says when it holds a commit back for a view created
+ * elsewhere (#701): the host's own code and wording, but nothing was sent. */
+export const createdElsewhereDiagnostics = (
+  paths: readonly string[],
+): readonly VisualDiagnostic[] =>
+  paths.map((path) => ({
+    severity: "error",
+    code: "YMVS312",
+    message: `View "${path}" was created elsewhere after this view was staged. Nothing was sent. Discard the staged change, then make it again if you still want it.`,
+    path: "",
+    pointer: "",
+    line: 0,
+    column: 0,
+  }));
 
 /**
  * A changeset with one of its lists replaced and its pins recomputed.
@@ -540,6 +613,7 @@ const restage = (
       viewOperations,
       changeset.sourceDigests,
       model,
+      new Set(changeset.viewOperations.map(({ path }) => path)),
     ),
   };
 };
@@ -601,11 +675,39 @@ const transition = (
         left.some((id) => state.layoutNotice!.includes(`"${id}"`));
       const returnGone =
         state.focusReturn !== null && !listed(state.focusReturn.activeView);
+      // A new view staged between our own commit landing and the frame that
+      // lists its file is pinned to that file (#701): it is the file we wrote.
+      // Anything else a frame lists that a staged new view has no pin for is
+      // a file another writer created, and stays unpinned to be flagged.
+      const ours = state.pendingChangeset.viewOperations.filter(
+        (operation) =>
+          operation.op === "write-view" &&
+          state.pendingChangeset.sourceDigests[operation.path] === undefined &&
+          state.landedViews.includes(operation.path) &&
+          action.model.projectionDigests[operation.path] !== undefined,
+      );
       return {
         ...state,
         model: action.model,
         views: action.views,
         diagnostics: [],
+        landedViews: [],
+        ...(ours.length === 0
+          ? {}
+          : {
+              pendingChangeset: {
+                ...state.pendingChangeset,
+                sourceDigests: {
+                  ...state.pendingChangeset.sourceDigests,
+                  ...Object.fromEntries(
+                    ours.map(({ path }) => [
+                      path,
+                      action.model.projectionDigests[path]!,
+                    ]),
+                  ),
+                },
+              },
+            }),
         ...(noticeGone ? { layoutNotice: null } : {}),
         ...(viewGone
           ? {
@@ -959,6 +1061,7 @@ const transition = (
         commitStatus: "idle",
         commitDiagnostics: null,
         commitNotice: action.documents,
+        landedViews: action.documents,
       };
     case "apply.failed":
       return {
