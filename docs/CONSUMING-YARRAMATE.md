@@ -897,9 +897,12 @@ editor.view() // { viewId: 'current-state', title: 'Current state' }, or null be
   in. An answer for a view that is no longer the open one is not drawn (#670):
   not over the view opened since, and not over "All subjects" when the view it
   was asked for has been removed. The canvas and the tree keep naming the same
-  view, and the answer for the open view is drawn when it comes. The editor
-  remembers the last 8 asks it passed over when a newer one was answered first,
-  so a late answer is recognised as theirs; a result your host pushes that
+  view, and the answer for the open view is drawn when it comes. Within one
+  view nothing changed: two answers for the same view that arrive out of order
+  are both drawn, the later one last. The editor
+  remembers the last 8 asks it passed over when a newer one was answered first
+  (8 asks, not 8 view switches: a repeated ask of the same query is matched by
+  its query), so a late answer is recognised as theirs; a result your host pushes that
   matches no ask is drawn whatever views ask its query. One push identical to an
   ask just passed over reads as that ask's late answer, once.
 - `view()` answers what the callback last said, so the two never disagree, and

@@ -19,7 +19,7 @@ the open one is not drawn, with no view open included.
   the last 8, each with its query, Responsibility setting and view. A late
   answer that matches no waiting ask but a remembered one is that ask's: it is
   drawn only while the view it was asked for is the open one, and the ask is
-  used up by it, so it counts once. A late answer to a remembered panel, chat or
+  used up by it, so it counts once. A late answer to a remembered panel or
   focus ask is drawn, under the Responsibility setting that ask carried.
 - Not changed: a panel, chat or focus filter is drawn as before, and so is a
   result a host pushes that nobody asked for: an answer that matches no waiting
