@@ -1146,6 +1146,26 @@ describe('a drop is written when its save lands (#660)', () => {
       expect(arrangements.pins('v')?.positions.b).toEqual(at(2, 2))
     })
 
+    it('a save the host echoed is not handed back when the connection drops: the other writer\'s move of its box stands', () => {
+      const arrangements = createArrangements()
+      arrangements.declared()
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.hosted('v', copy(laid), () => false)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      const sent = arrangements.save('v', ORDER, FOLDS)!
+      // The host hands back exactly what was sent: the save landed, its answer is still to come.
+      arrangements.hosted('v', { positions: sent.positions, routes: sent.routes, folds: sent.folds ?? undefined }, () => false)
+      expect(arrangements.flying()).toEqual([])
+      arrangements.unanswered()
+      // On the new connection another writer has moved the box.
+      arrangements.declared()
+      arrangements.hosted('v', copy(other), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+      // And nothing of the old drop goes out with the next save.
+      arrangements.dropped('v', { c: at(7, 7) }, none, PLAIN)
+      expect(arrangements.save('v', ORDER, FOLDS)!.positions.a).toEqual(at(500, 500))
+    })
+
     it('does not survive the connection: the next one is unproven until its ready declares again', () => {
       const arrangements = createArrangements()
       arrangements.declared()

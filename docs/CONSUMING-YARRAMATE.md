@@ -577,12 +577,23 @@ editor then keeps the drops of every save, the first of the connection
 included, until its answer comes, so a first save that is refused (someone else
 changed the layout file after the editor read it) loses nothing. The field is
 read from each connection's `ready`: a connection that drops starts over, and
-the next `ready` has to declare it again. If the promise is untrue (a host that
-declares it and then never answers), the editor behaves as if every save were
-unanswered: the boxes of the last 64 saves are held over the host's copies and
-another writer's change to them is not shown, until 64 later saves push them
-out, and the next save writes the reviewer's position over theirs. That is the
-cost of declaring it falsely.
+the next `ready` has to declare it again, and **answers to saves sent before the
+drop must not be delivered on the new connection**: the editor takes the first
+answer it hears for the oldest save it still has, so a stale one would settle
+the wrong save. If the promise is untrue (a host that declares it and then never
+answers), the editor behaves as if every save were unanswered: the boxes of the
+last 64 saves are held over the host's copies and another writer's change to
+them is not shown, until 64 later saves push them out, and the next save writes
+the reviewer's position over theirs. The bound is 64 saves, not 64 boxes and not
+a time: a box moved in every save is held for as long as the host stays silent.
+That is the cost of declaring it falsely.
+
+**Answering once is the same promise as declaring.** The editor trusts a host
+from the first `layout-save-result` it hears on a connection, declared or not. A
+host that answers some saves and not others (say, only the refusals) is trusted
+after its first answer, and the saves it leaves unanswered then hold their boxes
+off other writers' copies, and each later answer settles the oldest save and not
+necessarily the one it is about.
 
 **A host that says nothing gets what it had before this release, until it
 answers.** A save counts as landed when it is sent, and a copy of the layout you

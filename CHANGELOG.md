@@ -39,10 +39,17 @@ layout file (#665), lost their drops the same way. Now:
   it, so a first save that is refused (another writer changed the layout file
   after the editor read it) keeps its drops, and the next save writes them. The
   declaration is read from each connection's `ready`; a dropped connection
-  starts over. A host that declares it and never answers costs what an
-  unanswering host cost before this change: the boxes of the last 64 saves are
-  held over the host's copies until 64 later saves push them out, and the next
-  save writes the reviewer's position over another writer's change to them.
+  starts over, and answers to saves sent before the drop must not be delivered
+  on the new connection. Answering once is the same promise as declaring: a host
+  that answers some saves and not others is trusted after its first answer, and
+  its unanswered saves then hold boxes off other writers' copies. A host that
+  declares it and never answers costs what an unanswering host cost before this
+  change: the boxes of the last 64 saves are held over the host's copies until
+  64 later saves push them out, and the next save writes the reviewer's position
+  over another writer's change to them. The bound is 64 saves, not 64 boxes and
+  not a time: a box moved in every save is held for as long as the host stays
+  silent. The field is typed on `VisualSnapshotCapabilities`; the started
+  descriptor and the status keep the closed `VisualCapabilities`.
 - **A host that says nothing gets what it had before, until it answers:** a save
   counts as landed when it is sent, and the next copy it delivers is drawn as it
   is, whatever another writer did to a box the reviewer moved. The editor keeps

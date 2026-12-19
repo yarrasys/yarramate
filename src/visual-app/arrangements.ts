@@ -493,7 +493,9 @@ export function createArrangements() {
      * every view's are counted as not written, and the host is not known to
      * answer until it declares it in the next connection's `ready` or has
      * answered on it (#660). One that did
-     * land is written again by the next save, which is the same file.
+     * land is written again by the next save, which is the same file. A flight
+     * an echo already landed hands nothing back: its drops are in the file, and
+     * the box is the other writer's now.
      */
     unanswered(): void {
       for (const flight of queue.splice(0)) {

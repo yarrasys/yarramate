@@ -3,6 +3,10 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import { createFileSystemStore } from '../src/source-store.js'
+import type {
+  VisualCapabilities,
+  VisualSnapshotCapabilities,
+} from '../src/adapters/visual/protocol-contract.js'
 import {
   digestOf,
   parseVisualBrowserInput,
@@ -75,6 +79,15 @@ const capabilities = {
   navigation: true,
   transcript: true,
 } as const
+
+// The placement of `layoutSaveResults` is a compile-time fact (#660): the
+// snapshot's capabilities may carry it, the closed ones of the started
+// descriptor and the status may not, as their schemas refuse it.
+const snapshotCapabilities: VisualSnapshotCapabilities = { ...capabilities, layoutSaveResults: true }
+// @ts-expect-error a started descriptor's capabilities are closed
+const closedCapabilities: VisualCapabilities = { ...capabilities, layoutSaveResults: true }
+void snapshotCapabilities
+void closedCapabilities
 
 const sessionStarted = {
   format: 'yarramate/visual-session-started/v2',
