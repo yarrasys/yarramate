@@ -80,7 +80,7 @@ import {
   openViewOf,
   viewReporter,
 } from "./state.js";
-import type { OpenView } from "./state.js";
+import type { ListEditScope, OpenView } from "./state.js";
 import type { VisualAppRecord, VisualAppState } from "./state.js";
 import {
   conversationWidthBounds,
@@ -941,6 +941,7 @@ const SelectedSubjectInspector = ({
   onConnect,
   onDelete,
   onStageChange,
+  onStageList,
   readOnly,
 }: {
   readonly subject: SelectedDiagramSubject;
@@ -952,6 +953,10 @@ const SelectedSubjectInspector = ({
   readonly onConnect: (from: string) => void;
   readonly onDelete: (id: string) => void;
   readonly onStageChange: (operation: YarramateOperation) => void;
+  readonly onStageList: (
+    scope: ListEditScope,
+    operations: readonly YarramateOperation[],
+  ) => void;
   /**
    * A viewer, not an author (#298): Connect and Delete are absent and the
    * facts render as values rather than as the editable forms. Clear stays -
@@ -1015,6 +1020,7 @@ const SelectedSubjectInspector = ({
             model={model}
             operations={operations}
             onStageChange={onStageChange}
+            onStageList={onStageList}
           />
         )
       ) : null}
@@ -1027,6 +1033,7 @@ const SelectedSubjectInspector = ({
             model={model}
             operations={operations}
             onStageChange={onStageChange}
+            onStageList={onStageList}
           />
         )
       ) : null}
@@ -1591,6 +1598,7 @@ export const App = ({
     saveLayout,
     discardChange,
     stageChange,
+    stageList,
     clearChangeset,
     undoChangeset,
     redoChangeset,
@@ -2962,6 +2970,7 @@ export const App = ({
                             dispatchWorkspace({ type: "deletion.asked", id })
                           }
                           onStageChange={stageChange}
+                          onStageList={stageList}
                           readOnly={readOnly}
                         />
                       )}

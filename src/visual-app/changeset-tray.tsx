@@ -9,7 +9,11 @@ import { summarise } from './faults.js'
 import type { CanvasGraph } from '../graph-projection.js'
 import type { YarramateOperation } from '../operations.js'
 import type { VisualRenderedModel } from '../adapters/visual/wire.js'
-import { viewsCreatedElsewhere, type VisualAppState } from './state.js'
+import {
+  operationGroups,
+  viewsCreatedElsewhere,
+  type VisualAppState,
+} from './state.js'
 
 /**
  * The pending changeset, made legible one operation at a time, and the single
@@ -48,6 +52,11 @@ export interface ChangesetRowDescription {
   readonly fields: readonly string[]
   readonly removedFields: readonly string[]
   /**
+   * A list edit that rewrote a field (#697): its retraction and the list written
+   * again are one row, and the row says the list was replaced.
+   */
+  readonly replaced?: boolean
+  /**
    * Which half of the split this row edits. The tray states it because the two
    * have different blast radius: a view row rewrites one projection, a model
    * row changes every view that drew the subject. A reviewer reading a mixed
@@ -68,9 +77,16 @@ export const changesetRows = (
   graph: CanvasGraph | null,
   views: readonly VisualViewSummary[],
 ): readonly ChangesetRowDescription[] => [
-  ...changeset.operations.map((operation) =>
-    describeChangesetRow(operation, graph),
-  ),
+  ...operationGroups(changeset.operations).map((group) => {
+    const row = describeChangesetRow(changeset.operations[group[0]!]!, graph)
+    // A rewritten list is one edit: the field it names, not a retraction and a write.
+    return group.length === 1
+      ? row
+      : {
+          ...describeChangesetRow(changeset.operations[group[1]!]!, graph),
+          replaced: true,
+        }
+  }),
   ...changeset.viewOperations.map((operation) =>
     describeViewRow(operation, views),
   ),
@@ -160,9 +176,10 @@ export const changesetRowLabel = (row: ChangesetRowDescription): string => {
     ...row.fields,
     ...row.removedFields.map((field) => `remove: ${field}`),
   ]
+  const replaced = row.replaced === true ? ' (list replaced)' : ''
   return parts.length === 0
     ? `${row.verb} · ${row.subjectName}`
-    : `${row.verb} · ${row.subjectName} · ${parts.join(', ')}`
+    : `${row.verb} · ${row.subjectName} · ${parts.join(', ')}${replaced}`
 }
 
 /** Diagnostics whose pointer names a staged operation, keyed by that
@@ -345,6 +362,8 @@ export const ChangesetTray = ({
   }
 
   const { byRow, batch } = partitionDiagnostics(state.commitDiagnostics ?? [])
+  // Diagnostics point at operations; a row that is two of them carries both.
+  const groups = operationGroups(state.pendingChangeset.operations)
   // A new view that has met a file another writer created holds the commit
   // back until it is discarded (#701).
   const elsewhere = viewsCreatedElsewhere(
@@ -424,26 +443,31 @@ export const ChangesetTray = ({
               // list. A view row's index is past the end of it and never
               // matches, which is right: a refused projection is reported
               // against its document rather than against a row.
-              diagnostics={byRow.get(index) ?? []}
+              diagnostics={
+                index < groups.length
+                  ? groups[index]!.flatMap((at) => byRow.get(at) ?? [])
+                  : []
+              }
               conflict={rowConflict(
-                index < state.pendingChangeset.operations.length
-                  ? state.pendingChangeset.operations[index]!.document
+                index < groups.length
+                  ? state.pendingChangeset.operations[groups[index]![0]!]!.document
                   : state.pendingChangeset.viewOperations[
-                      index - state.pendingChangeset.operations.length
+                      index - groups.length
                     ]!.path,
                 state.pendingChangeset.sourceDigests,
                 state.model,
               )}
+              // A view row is indexed past the model rows, which are the
+              // groups and not the operations (a rewritten list is two
+              // operations and one row).
               elsewhere={
-                index >= state.pendingChangeset.operations.length &&
+                index >= groups.length &&
                 elsewhere.includes(
-                  state.pendingChangeset.viewOperations[
-                    index - state.pendingChangeset.operations.length
-                  ]!.path,
+                  state.pendingChangeset.viewOperations[index - groups.length]!
+                    .path,
                 )
-                  ? state.pendingChangeset.viewOperations[
-                      index - state.pendingChangeset.operations.length
-                    ]!.path
+                  ? state.pendingChangeset.viewOperations[index - groups.length]!
+                      .path
                   : null
               }
               onDiscard={() => onDiscardChange(index)}

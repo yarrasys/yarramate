@@ -2,6 +2,68 @@
 
 ## Unreleased
 
+### A list edited more than once before a commit keeps what it should, and Undo and Discard take a whole list edit (#697, #698)
+
+**fix:** on the canvas, an edit to a list field (Aka, Distinct from, Present
+in, References, Supersedes, Constraints, Attestations, and a relationship's
+References and Present in) is a retraction of the whole field followed by the
+list written again. Two things went wrong because the two halves were
+separate rows.
+
+- **#697.** The form worked out each edit against the list as already staged,
+  so removing a row and then adding one before a single commit staged an
+  addition on top of a retraction and the commit left only the added row:
+  every other entry of the list was gone, and a Supersedes list lost its
+  recorded respects with them. A removal in one list and then a removal in
+  another replaced the first, because both retractions were keyed alike, and
+  a Description cleared before an Aka edit was put back the same way (the
+  Aka removal replaced the clear). Now a list edit is stated once, whole, against the list the model
+  holds, and replaces whatever was staged for that field.
+- **#698.** Undo and Discard took one half of the pair. Undoing or discarding
+  the last row left the retraction staged, so a commit emptied the field;
+  discarding the retraction left a list write that the commit refused
+  (YM201). A list edit is now one
+  tray row, labelled `(list replaced)`, and one Undo step.
+
+**What a host sees.** `stagedCount()` and `onStagedChange(count)` count a list
+edit **once**, as they now count the rows the Changes heading shows: a
+rewritten list that used to read as 2 reads as 1. Nothing else about them
+moves, and the commit payload is unchanged: the same ordinary
+`update-concept` and `update-relationship` operations, in the same shapes, so
+a session that edits no list sends the bytes it sent before. A diagnostic
+still points at `/operations/N`, and the row carries the diagnostics of both
+halves.
+
+**An agent's proposal that also sets a list stays whole and is its own row.** A
+proposal that sets a list beside other fields (or retracts it beside another
+retraction) is not touched by the reviewer's list edit of that field. The
+edit is stated against the list as it stands with the proposal applied, so
+adding to the list after the proposal is one append of the reviewer's entries
+only, and Discard takes one row or the other as on 1.48.0: the proposal's
+entries go with the proposal's row, and the reviewer's addition with the
+reviewer's. Removing or retyping an entry is the retraction plus the whole list
+after the proposal, which applies in order.
+
+Known, and the same shape as #702: when the reviewer REWRITES (removes or
+retypes, not only adds to) a list that a kept proposal also sets, the rewritten
+list states the proposal's entries again, so discarding the proposal's row
+afterwards takes its other fields but not those entries. The same happens to a
+reviewer who only adds, when the proposal arrives between two of their
+additions: the second addition is then a rewrite (#710).
+
+**fix (#704):** editing a Constraints row in the inspector no longer crashes
+the editor. A constraint staged without an expectation was shown as a row whose
+`expects` was missing rather than `null`, and the form read `expects.provider`
+of it; removing a constraint, or adding one and moving on, took the tray and
+the canvas down with it, on 1.48.0 too. It is shown as a row with no
+expectation, as the model's own are.
+
+Not fixed here (#702): an agent that proposes an append onto a list the
+reviewer has already edited still replaces the reviewer's edit. The field then
+commits as exactly what the agent appended, so the reviewer's other entries, and any
+an earlier proposal added, go with their addition; it does the same after a reviewer's plain append, and is
+the same on 1.48.0.
+
 ### `saveLayout()` answers `true` once a quick filter that was on when a view opened is cleared (#662)
 
 **fix:** a view first opened with a quick filter on answered `false` to
@@ -152,9 +214,7 @@ write back. A pure append was never affected.
   list edit keeps the respects too, so a second edit before the commit does not
   drop what the first kept, and a predecessor named again (retyped away and
   back, or removed and added again) gets the respect the model recorded for it
-  back. A predecessor that was never scoped stays bare. Removing a row and then
-  adding one before a single commit still loses the other entries of the list
-  (#697, on main too, not fixed here).
+  back. A predecessor that was never scoped stays bare.
 
 **This is a wire change to `yarramate/visual-graph/v1`.** `supersedesRespect`
 is optional: reading a graph is unaffected and a `CanvasNode` object literal

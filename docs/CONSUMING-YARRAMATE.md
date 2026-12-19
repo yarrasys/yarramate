@@ -1186,7 +1186,9 @@ const viewer = mountEditor(dialogBody, {
 `stagedCount()` is the number the Changes heading shows, read from state, so it
 answers with the session panel hidden. `onStagedChange(count)` is called when
 it changes (stage, unstage, discard, undo, redo, commit), never with the same
-number twice in a row and not at mount. `refresh()` never moves it: a clean
+number twice in a row and not at mount. A list edit that rewrote a list field
+(a retraction and the list written again) is one row and counts once, however
+many operations it commits as. `refresh()` never moves it: a clean
 refresh keeps the staged rows and one over moved content refuses. A viewer
 never stages, so its count is 0. A host that warns before discarding staged
 work:

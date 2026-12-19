@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { VisualViewOperation } from '../src/adapters/visual/protocol-contract.js'
 import type { VisualRenderedModel } from '../src/adapters/visual/wire.js'
 import { ChangesetTray } from '../src/visual-app/changeset-tray.js'
+import { stageConceptListChange } from '../src/visual-app/subject-form.js'
 import {
   commitDecision,
   createdElsewhereDiagnostics,
@@ -320,5 +321,75 @@ describe('the editor says so in the host\'s words, and sends nothing', () => {
     expect([decided, empty, held, refused, returned, sent].every((at) => at > -1)).toBe(true)
     expect(sent).toBeGreaterThan(returned)
     expect(source.slice(returned, sent)).toContain('}')
+  })
+})
+
+describe('a list edit beside a view that met a file (#697, #698 with #701)', () => {
+  // A rewritten list is two operations and ONE tray row, so the flagged view is
+  // row 1 while it is operation index 2: the tray, Discard and the hold all have
+  // to count rows, not operations.
+  const LIST = stageConceptListChange(MODEL_FILE, 'checkout', 'aka', ['a', 'b', 'c'], ['b', 'd'])
+  const flagged = (): VisualAppState =>
+    run(
+      withModel({}),
+      {
+        type: 'changeset.listStaged',
+        scope: { document: MODEL_FILE, kind: 'concept', id: 'checkout', field: 'aka' },
+        operations: LIST,
+      },
+      { type: 'changeset.viewStaged', operation: write() },
+      listed({ [PATH]: 'theirs' }),
+    )
+  const rows = (html: string): string[] => html.match(/<li class="changeset-row[^"]*">/g) ?? []
+
+  it('the list edit is two operations and one row, and the view row is the one flagged', () => {
+    const state = flagged()
+    expect(state.pendingChangeset.operations).toEqual(LIST)
+    expect(LIST).toHaveLength(2)
+    const html = render(state)
+    expect(rows(html)).toEqual(['<li class="changeset-row">', '<li class="changeset-row conflicted">'])
+    expect(html).toContain(`${PATH} was created elsewhere after this view was staged`)
+    expect(commitTag(html)).toContain('disabled=""')
+    expect(commitDecision(state).kind).toBe('held')
+  })
+
+  it('discarding the view row (index 1) frees the commit and the list edit goes out whole', () => {
+    const freed = run(flagged(), { type: 'changeset.discarded', index: 1 })
+    expect(freed.pendingChangeset.operations).toEqual(LIST)
+    expect(freed.pendingChangeset.viewOperations).toEqual([])
+    expect(rows(render(freed))).toEqual(['<li class="changeset-row">'])
+    expect(commitTag(render(freed))).not.toContain('disabled')
+    expect(commitDecision(freed).kind).toBe('send')
+  })
+
+  it('discarding the list row (index 0) takes both halves and leaves the view still holding the commit', () => {
+    const left = run(flagged(), { type: 'changeset.discarded', index: 0 })
+    expect(left.pendingChangeset.operations).toEqual([])
+    expect(left.pendingChangeset.viewOperations).toHaveLength(1)
+    expect(rows(render(left))).toEqual(['<li class="changeset-row conflicted">'])
+    expect(commitTag(render(left))).toContain('disabled=""')
+  })
+
+  it('undoing the discard of the view brings the held state back with the list edit whole', () => {
+    const back = run(flagged(), { type: 'changeset.discarded', index: 1 }, { type: 'changeset.undone' } as never)
+    expect(back.pendingChangeset.operations).toEqual(LIST)
+    expect(viewsCreatedElsewhere(back.pendingChangeset, back.model)).toEqual([PATH])
+  })
+
+  it('staging another list edit beside the flagged view does not lift the hold or pin the view', () => {
+    const more = run(flagged(), {
+      type: 'changeset.listStaged',
+      scope: { document: MODEL_FILE, kind: 'concept', id: 'checkout', field: 'references' },
+      operations: stageConceptListChange(MODEL_FILE, 'checkout', 'references', [{ id: 'r1', ref: 'x' }], []),
+    })
+    expect(more.pendingChangeset.sourceDigests[PATH]).toBeUndefined()
+    expect(viewsCreatedElsewhere(more.pendingChangeset, more.model)).toEqual([PATH])
+    expect(commitTag(render(more))).toContain('disabled=""')
+  })
+
+  it('the tray indexes the view row by rows, not by operations (source pin)', () => {
+    const source = readFileSync(new URL('../src/visual-app/changeset-tray.tsx', import.meta.url), 'utf8')
+    expect(source).not.toMatch(/index\s*-\s*state\.pendingChangeset\.operations\.length/)
+    expect(source).not.toMatch(/index\s*>=\s*state\.pendingChangeset\.operations\.length/)
   })
 })
