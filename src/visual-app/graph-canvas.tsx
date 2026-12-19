@@ -1076,13 +1076,96 @@ const LAYOUT_GENERATION = '_layoutGeneration'
 // call site being handed it. Zero means no band.
 const RESERVED_TOP = '_reservedTop'
 
+// The band at the bottom of the canvas the "Saved layout in force" notice
+// overlays while it shows (#666), kept the same way and read by the same fits.
+// A box fitted under the notice cannot be grabbed: the press lands on the
+// notice. Zero means no notice.
+const RESERVED_BOTTOM = '_reservedBottom'
+
+/** Records the band the saved-layout notice holds, for every fit from here on (#666). */
+export function reserveBottom(cy: Core, band: number): void {
+  cy.scratch(RESERVED_BOTTOM, band)
+}
+
+/**
+ * The band the saved-layout notice holds at the bottom of the canvas (#666),
+ * measured as the toolbar's is (#533): from the canvas's lower edge up to the
+ * notice's upper edge, plus the same 8 px of air. Zero where no notice shows.
+ */
+export function noticeBand(canvasBottom: number, noticeTop: number | null): number {
+  if (noticeTop === null) return 0
+  return Math.max(0, Math.round(canvasBottom - noticeTop + 8))
+}
+
+/** A rectangle in the canvas's own pixels, as `renderedBoundingBox` gives. */
+export interface CanvasRect {
+  readonly x1: number
+  readonly y1: number
+  readonly x2: number
+  readonly y2: number
+}
+
+/** The air kept round the notice, the toolbar's own (#533), for the band and for what counts as under it. */
+const NOTICE_AIR = 8
+
+/**
+ * Whether some box on screen is under the saved-layout notice (#666): a visible
+ * box, not a group around other boxes (a group's frame encloses its members, so
+ * it would be "under" any notice in the drawing), whose rendered bounding box
+ * meets the notice's rectangle widened by the same 8 px of air the band has.
+ * `notice` is in the canvas's own pixels.
+ */
+export function noticeHoldsABox(cy: Core, notice: CanvasRect): boolean {
+  const x1 = notice.x1 - NOTICE_AIR
+  const y1 = notice.y1 - NOTICE_AIR
+  const x2 = notice.x2 + NOTICE_AIR
+  const y2 = notice.y2 + NOTICE_AIR
+  return cy
+    .nodes(':visible')
+    .toArray()
+    .some((node) => {
+      if (node.isParent()) return false
+      const box = node.renderedBoundingBox({ includeLabels: false, includeOverlays: false })
+      return box.x1 < x2 && box.x2 > x1 && box.y1 < y2 && box.y2 > y1
+    })
+}
+
+/**
+ * The saved-layout notice came or went (#666). Its band is recorded either way,
+ * so every later fit (Fit, `fit()`, a layout's own fit, a resize refit) keeps
+ * clear of it. The viewport itself is moved only when the notice APPEARS over a
+ * box, and only where the framing on screen is still the canvas's own: the first
+ * drag in a view shows the notice, and a drawing that is nowhere near it must
+ * not jump for that. When the notice goes nothing is refitted; the box it was
+ * clear of stays where it is, and the next fit uses the whole canvas.
+ * `container` and `notice` are client rectangles, as `getBoundingClientRect` gives.
+ */
+export function holdNoticeBand(
+  cy: Core,
+  framing: FramingTracker | null,
+  container: { readonly left: number; readonly top: number; readonly bottom: number },
+  notice: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } | null,
+): void {
+  reserveBottom(cy, noticeBand(container.bottom, notice === null ? null : notice.top))
+  if (notice === null || framing === null) return
+  const held = noticeHoldsABox(cy, {
+    x1: notice.left - container.left,
+    y1: notice.top - container.top,
+    x2: notice.right - container.left,
+    y2: notice.bottom - container.top,
+  })
+  if (held) framing.refitIfOurs()
+}
+
 /**
  * The viewport that fits `box` into a canvas of `width` x `height` below a
  * reserved band at the top (#533): cytoscape's own fit arithmetic, with the
  * band subtracted from the height and the result pushed down by it, so the
  * top row of a fitted graph lands under the toolbar's lower edge rather than
- * under the toolbar. Null when the box has no area; the caller falls back to
- * cytoscape's fit, which handles a single node the way it always has.
+ * under the toolbar. A band reserved at the bottom (#666, the saved-layout
+ * notice) is taken off the height as well, so the bottom row lands above it.
+ * Null when the box has no area; the caller falls back to cytoscape's fit,
+ * which handles a single node the way it always has.
  */
 export function fitViewport(
   box: { readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number },
@@ -1091,12 +1174,13 @@ export function fitViewport(
   padding: number,
   reservedTop: number,
   limits: { readonly minZoom: number; readonly maxZoom: number },
+  reservedBottom = 0,
 ): { readonly zoom: number; readonly pan: { readonly x: number; readonly y: number } } | null {
   const w = box.x2 - box.x1
   const h = box.y2 - box.y1
   if (!(w > 0) || !(h > 0)) return null
   const band = Math.max(0, Math.min(reservedTop, height))
-  const usableHeight = height - band
+  const usableHeight = height - band - Math.max(0, Math.min(reservedBottom, height - band))
   const zoomRaw = Math.min((width - 2 * padding) / w, (usableHeight - 2 * padding) / h)
   const zoom = Math.max(limits.minZoom, Math.min(limits.maxZoom, zoomRaw))
   return {
@@ -1206,10 +1290,16 @@ export function trackFraming(cy: Core): FramingTracker {
 /** Fits `eles` below the toolbar band the canvas has recorded (#533). */
 function fitReserved(cy: Core, eles: CollectionReturnValue, padding: number): void {
   const reservedTop = (cy.scratch(RESERVED_TOP) as number | undefined) ?? 0
-  const viewport = fitViewport(eles.boundingBox(), cy.width(), cy.height(), padding, reservedTop, {
-    minZoom: cy.minZoom(),
-    maxZoom: cy.maxZoom(),
-  })
+  const reservedBottom = (cy.scratch(RESERVED_BOTTOM) as number | undefined) ?? 0
+  const viewport = fitViewport(
+    eles.boundingBox(),
+    cy.width(),
+    cy.height(),
+    padding,
+    reservedTop,
+    { minZoom: cy.minZoom(), maxZoom: cy.maxZoom() },
+    reservedBottom,
+  )
   if (viewport === null) {
     cy.fit(eles, padding)
     return
@@ -2778,6 +2868,25 @@ function GraphCanvasDrawing({
     matchedIds,
   )
 
+  // The notice's band, kept current on the instance as the toolbar's is (#666):
+  // measured, not assumed, when the notice comes or goes. The next fit reads it.
+  // A framing that is still ours is refitted now only when the notice has come
+  // over a box (`holdNoticeBand`); a drawing that is clear of it stays where it
+  // is. A reviewer's own viewport is left where it is.
+  const savedLayoutPillRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const cy = cyRef.current
+    const container = containerRef.current
+    if (cy === null || container === null) return
+    const pill = savedLayoutPillRef.current
+    holdNoticeBand(
+      cy,
+      framingRef.current,
+      container.getBoundingClientRect(),
+      pill === null ? null : pill.getBoundingClientRect(),
+    )
+  }, [savedLayoutShown])
+
   // The browser's own menu is suppressed here rather than on `window`: every
   // other surface in this application should keep the one the platform gives
   // it, and only the canvas has a menu of its own to put in its place.
@@ -2833,7 +2942,7 @@ function GraphCanvasDrawing({
         }}
       />
       {savedLayoutShown ? (
-        <div className="saved-layout-pill" role="status">
+        <div className="saved-layout-pill" role="status" ref={savedLayoutPillRef}>
           <span>Saved layout in force</span>
           <button type="button" onClick={discardSavedLayout}>
             Discard

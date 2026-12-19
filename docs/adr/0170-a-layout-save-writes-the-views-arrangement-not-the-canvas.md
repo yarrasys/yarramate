@@ -208,6 +208,23 @@ nothing. The return value is whether a frame went to a connected host; a
 dropped socket answers `false` because the session client keeps no queue for it.
 All four slices are built.
 
+**Amended after slice 4 (#662).** "Own picture" is decided by what the answer
+says, not by what asked for it: an answer from the query panel whose query
+equals the open view's, asked with the view's Responsibility setting, is the
+view's own picture, and a layout over it places boxes in the record. Before
+this, a panel answer was never the view's own, so a view whose query was edited
+before its first layout landed had no layout that counted until it was opened
+again, and `saveLayout()` answered `false` for as long. A panel answer with any
+other query, another setting, or an ask that cannot be told apart is still not
+the view's own. The quick filter is unchanged.
+
+**Amended after #670.** Older asks are no longer forgotten outright when a newer
+one is answered first: the last 8 passed over are remembered, with their query,
+Responsibility setting and view. A late answer that matches no waiting ask but a
+remembered one is that ask's (its setting, its view, used up once), so it is no
+longer read as an answer nobody asked for; an answer matching neither is a push,
+as before. A remembered ask is forgotten when the connection goes.
+
 ## Rules for slice 2
 
 These are rules the build must follow that the design left unstated. They are the

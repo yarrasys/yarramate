@@ -21,6 +21,8 @@ import {
 } from '../src/visual-app/arrangements.js'
 import type { VisualLayoutSavePayload } from '../src/adapters/visual/protocol-contract.js'
 import { installLayoutEngine } from '../src/visual-app/elk-layout.js'
+import { initialVisualAppState, visualAppReducer, type VisualAppState } from '../src/visual-app/state.js'
+import type { ProjectionQuery } from '../src/projection.js'
 import type { LayoutDirection } from '../src/layout-direction.js'
 import type { CanvasEdge, CanvasGraph, CanvasNode } from '../src/graph-projection.js'
 
@@ -944,6 +946,94 @@ describe('saveLayout through the record (#642)', () => {
     expect(s.calls[0]!.positions).toEqual(laid)
     expect(Object.keys(s.calls[0]!.positions).sort()).toEqual(IDS)
     w.handle.dispose()
+  })
+
+  // #662: the query was edited before the view's first layout landed, so no
+  // layout over the view's own picture had finished. Putting the query back
+  // draws the view's own picture again, and the layout over it counts, without
+  // the view being opened again. The picture is the reducer's, from the answer
+  // the query panel got (`editor`), so the test fails where `pictureOf` does
+  // not call that answer the view's own.
+  describe('a query edited before the first layout, then put back (#662)', () => {
+    const OWN: ProjectionQuery = { layers: ['application'] }
+    const NARROWED: ProjectionQuery = { layers: ['application'], kinds: ['node'] }
+    const open: VisualAppState = {
+      ...initialVisualAppState,
+      activeView: 'A',
+      views: [
+        {
+          id: 'A',
+          title: 'A',
+          description: '',
+          query: OWN,
+          presentation: { title: 'A', description: '' },
+          path: '.yarramate/projections/A.yaml',
+          subjectCount: 5,
+        },
+      ],
+    }
+    /** The picture the canvas is handed when the query panel's answer lands. */
+    const pictureAfter = (query: ProjectionQuery, showResponsibility = false): Picture =>
+      visualAppReducer(open, {
+        type: 'filter.applied',
+        query,
+        matchedIds: [],
+        excluded: [],
+        source: 'editor',
+        showResponsibility,
+        askedFor: 'A',
+      }).activeFilter!.picture
+
+    it('saves once the layout over the query put back has landed, with every box', async () => {
+      gridEngine()
+      const cy = canvas()
+      const w = world(cy, pictureAfter(NARROWED))
+      const s = asking(w)
+      // The edit landed first: the only layout so far is over the narrowed query.
+      applyFilter(cy, ['a', 'b'], '')
+      await w.lay()
+      expect(s.ask()).toBe(false)
+      // Direction changes nothing: the picture is still not the view's own.
+      w.state.direction = 'left-right'
+      await w.lay()
+      expect(s.ask()).toBe(false)
+      // What was added is removed: the query equals the view's own.
+      w.state.picture = pictureAfter(OWN)
+      applyFilter(cy, null, '')
+      await w.lay()
+      expect(s.ask()).toBe(true)
+      expect(Object.keys(s.calls[0]!.positions).sort()).toEqual(IDS)
+      expect(s.calls[0]!.positions).toEqual(positionsOf(cy.nodes()))
+      w.handle.dispose()
+    })
+
+    it('and after Discard, the layout Discard asks for counts too', async () => {
+      gridEngine()
+      const cy = canvas()
+      const w = world(cy, pictureAfter(OWN))
+      const s = asking(w)
+      await w.lay()
+      expect(s.ask()).toBe(true)
+      w.arrangements.discard('A')
+      expect(s.ask()).toBe(false)
+      await w.lay()
+      expect(s.ask()).toBe(true)
+      w.handle.dispose()
+    })
+
+    it('a query still edited, or put back under another Responsibility setting, is not the view\'s own', async () => {
+      gridEngine()
+      const cy = canvas()
+      const w = world(cy, pictureAfter(NARROWED))
+      const s = asking(w)
+      await w.lay()
+      expect(s.ask()).toBe(false)
+      w.state.picture = pictureAfter(OWN, true)
+      await w.lay()
+      expect(s.ask()).toBe(false)
+      expect(w.arrangements.pins('A')).toBeNull()
+      w.handle.dispose()
+    })
   })
 
   it('a quick filter on saves every box where it was', async () => {
