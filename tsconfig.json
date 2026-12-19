@@ -53,6 +53,7 @@
     "test/faults.test.ts",
     "test/open-questions.test.ts",
     "test/changeset-tray.test.ts",
+    "test/created-elsewhere-guard.test.ts",
     "test/subject-form.test.ts",
     "test/supersedes-respect.test.ts",
     "test/list-edit-staging.test.ts",

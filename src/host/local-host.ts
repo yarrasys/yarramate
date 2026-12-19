@@ -512,6 +512,7 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
           : [
               {
                 path: operation.path,
+                created: false,
                 diagnostic: serverDiagnostic(
                   'YMVS312',
                   `View "${operation.path}" was removed elsewhere after this change to it was staged. Nothing was written. Discard the staged change, then make it again if you still want it.`,
@@ -519,12 +520,37 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
               },
             ]
       }
-      // No pin is a batch that vouches for nothing about this file: a view
-      // the model never listed. That is left as it was.
-      if (pinned === undefined || pinned === held.revision) return []
+      // No pin is a batch that vouches for nothing about this file. For a
+      // view the model lists, that is left as it was. For one it never listed,
+      // a write has no pin because the view was staged as NEW, and the file it
+      // would replace was created by someone else after that (#692): the
+      // store's compare-and-swap cannot see it, as it is asked against the
+      // revision read a moment ago, so it is refused here, as the session
+      // server refuses it. A delete is left to its own rule.
+      if (pinned === undefined) {
+        if (operation.op !== 'write-view' || views.some(({ path }) => path === operation.path)) return [];
+        // What sits there either loads as a view, and is listed after this
+        // refusal so there is a version to look at, or does not, and nothing
+        // can be shown: the reviewer is told to name the view differently.
+        const loads = readViewSummary(operation.path) !== undefined;
+        return [
+          {
+            path: operation.path,
+            created: loads,
+            diagnostic: serverDiagnostic(
+              'YMVS312',
+              loads
+                ? `View "${operation.path}" was created elsewhere after this view was staged. Nothing was written, and the other version is shown. Discard the staged change, then make it again if you still want it.`
+                : `A file that is not a view is in the way of "${operation.path}". Nothing was written. Discard the staged change and stage the view under another name.`,
+            ),
+          },
+        ];
+      }
+      if (pinned === held.revision) return []
       return [
         {
           path: operation.path,
+          created: false,
           diagnostic: serverDiagnostic(
             'YMVS312',
             `View "${operation.path}" was changed elsewhere after this change to it was staged. Nothing was written, and the other version is shown. Discard the staged change, then make it again if you still want it.`,
@@ -545,11 +571,23 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       // A view whose file is gone (or no longer loads) is no longer listed,
       // as the first list skips it: the tree must not name a file that is not
       // there.
-      views = views.flatMap((view) => {
+      const listed = views.flatMap((view) => {
         if (!moved.has(view.path)) return [view]
         const read = readViewSummary(view.path)
         return read === undefined ? [] : [read]
       })
+      // A file created elsewhere is not listed yet. It is listed now, so the
+      // model names it and a view staged next pins what it holds; a file that
+      // does not load as a view stays unlisted, as it would at start (#692).
+      const knownPaths = new Set(views.map(({ path }) => path))
+      views = [
+        ...listed,
+        ...[...new Set(movedViews.filter(({ created }) => created).map(({ path }) => path))].flatMap((path) => {
+          if (knownPaths.has(path)) return []
+          const read = readViewSummary(path)
+          return read === undefined ? [] : [read]
+        }),
+      ]
       if (recompile().ok) deliver?.frame({ kind: 'model', model, views })
       else views = before
       return

@@ -11,7 +11,7 @@ import type { YarramateOperation } from '../operations.js'
 import type { EditorHost } from './editor-host.js'
 import type { VisualServerFrame } from '../adapters/visual/wire.js'
 import {
-  changesetIsEmpty,
+  commitDecision,
   initialVisualAppState,
   filterToReresolve,
   settleAsk,
@@ -422,7 +422,16 @@ export const useVisualSession = (
     // so the button never spends a round trip proving that. Empty means BOTH
     // lists - guarding on the model's alone made a changeset holding only a
     // staged view silently do nothing when the reviewer pressed Commit.
-    if (changesetIsEmpty(stateRef.current.pendingChangeset)) return
+    const decision = commitDecision(stateRef.current)
+    if (decision.kind === 'empty') return
+    // A new view that has met a file another writer created holds the whole
+    // batch back (#701): nothing else in it is written while it is staged, and
+    // discarding that row frees the commit. The button is disabled for the same
+    // reason; this is the same answer for any other way to ask.
+    if (decision.kind === 'held') {
+      dispatch({ type: 'apply.failed', diagnostics: decision.diagnostics })
+      return
+    }
     dispatch({ type: 'changeset.commit.sent' })
     send({ kind: 'commit-changeset' })
   }, [send])

@@ -630,6 +630,138 @@ describe('a staged view is not committed over a file another writer changed sinc
   })
 })
 
+// #692: a view staged as NEW has no pin, and the file at its path was created by
+// someone else after that. The store's compare-and-swap cannot see it (it is
+// asked against the revision read a moment ago), so the host refuses it, as the
+// session server does, and lists the file it found.
+describe('a staged new view is not committed over a file another writer created since (#692)', () => {
+  const PATH = 'projections/people.yaml'
+  const THEIRS = proj('people', 'Theirs', 'yarramate/core@0.1#businessActor')
+  const MINE = (title = 'Mine') => parse(proj('people', title, 'yarramate/core@0.1#businessActor'))
+  const commit = (viewOperations: readonly unknown[], sourceDigests: Record<string, string> = {}) =>
+    input('changeset.commit', { operations: [], viewOperations, sourceDigests })
+  const applied = (frames: readonly VisualServerFrame[]) => {
+    const frame = frames.find((f) => f.kind === 'apply-result')
+    if (frame?.kind !== 'apply-result') throw new Error('no apply-result')
+    return frame.result
+  }
+  const send = (w: ReturnType<typeof start>, frame: VisualBrowserInput) => {
+    const before = w.frames.length
+    w.host.send(frame)
+    return w.frames.slice(before)
+  }
+  const CREATED = `View "${PATH}" was created elsewhere after this view was staged. Nothing was written, and the other version is shown. Discard the staged change, then make it again if you still want it.`
+
+  it('refused, nothing written, the other writer\'s file is kept and is listed in the model that follows', () => {
+    const w = start()
+    w.elsewhere(PATH, THEIRS)
+    const answered = send(w, commit([{ op: 'write-view', path: PATH, projection: MINE() }]))
+    const outcome = applied(answered)
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.diagnostics).toHaveLength(1)
+    expect(outcome.diagnostics[0]).toMatchObject({ code: 'YMVS312', message: CREATED })
+    expect(w.batches).toEqual([])
+    expect(w.held.get(PATH)).toBe(THEIRS)
+    expect(answered.map((f) => f.kind)).toEqual(['apply-result', 'model'])
+    const model = answered[1]
+    if (model?.kind !== 'model') return
+    expect(model.views.find((view) => view.path === PATH)?.title).toBe('Theirs')
+    expect(model.model.projectionDigests[PATH]).toBe('1')
+  })
+
+  it('with nobody else writing, it lands as it always did', () => {
+    const w = start()
+    const outcome = applied(send(w, commit([{ op: 'write-view', path: PATH, projection: MINE() }])))
+    expect(outcome.ok).toBe(true)
+    expect(w.held.get(PATH)).toContain('Mine')
+    expect(w.batches).toHaveLength(1)
+  })
+
+  it('after the refusal the same view staged again pins the file it was shown, and lands; one at another path lands too', () => {
+    const w = start()
+    w.elsewhere(PATH, THEIRS)
+    send(w, commit([{ op: 'write-view', path: PATH, projection: MINE() }]))
+    const model = w.lastModel()
+    expect(model.projectionDigests[PATH]).toBe('1')
+    const again = applied(
+      send(w, commit([{ op: 'write-view', path: PATH, projection: MINE('Mine again') }], { [PATH]: model.projectionDigests[PATH] ?? '' })),
+    )
+    expect(again.ok).toBe(true)
+    expect(w.held.get(PATH)).toContain('Mine again')
+    const elsewhereAgain = 'projections/others.yaml'
+    const fresh = applied(
+      send(w, commit([{ op: 'write-view', path: elsewhereAgain, projection: parse(proj('others', 'Others', 'yarramate/core@0.1#businessActor')) }])),
+    )
+    expect(fresh.ok).toBe(true)
+    expect(w.held.has(elsewhereAgain)).toBe(true)
+  })
+
+  it('a file created elsewhere that does not load as a view is refused and stays unlisted', () => {
+    const w = start()
+    w.elsewhere(PATH, 'not: a view\n')
+    const answered = send(w, commit([{ op: 'write-view', path: PATH, projection: MINE() }]))
+    const outcome = applied(answered)
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    // Nothing can be shown, so it does not say so: it says what to do.
+    expect(outcome.diagnostics[0]).toMatchObject({
+      code: 'YMVS312',
+      message: `A file that is not a view is in the way of "${PATH}". Nothing was written. Discard the staged change and stage the view under another name.`,
+    })
+    expect(outcome.diagnostics[0]?.message).not.toContain('is shown')
+    expect(w.held.get(PATH)).toBe('not: a view\n')
+    const model = answered.find((f) => f.kind === 'model')
+    if (model?.kind !== 'model') return
+    expect(model.views.map((view) => view.path)).not.toContain(PATH)
+  })
+
+  it('a refresh lists a file created since, which is the premise the editor guard rests on (#701)', () => {
+    let listed = WORKSPACE
+    const w = start(FILES, () => listed)
+    expect(w.host.refresh({})).toEqual({ applied: true })
+    expect(w.lastModel().projectionDigests[PATH]).toBeUndefined()
+    // Another writer adds the file and the manifest that names it.
+    w.elsewhere(PATH, THEIRS)
+    listed = { ...WORKSPACE, projections: [...WORKSPACE.projections, PATH] }
+    expect(w.host.refresh({})).toEqual({ applied: true })
+    expect(w.lastModel().projectionDigests[PATH]).toBe('1')
+  })
+
+  it('a delete with no pin of a file that exists is left to its own rule and lands', () => {
+    const w = start()
+    w.elsewhere(PATH, THEIRS)
+    expect(applied(send(w, commit([{ op: 'delete-view', path: PATH }]))).ok).toBe(true)
+    expect(w.held.has(PATH)).toBe(false)
+  })
+
+  it('a delete of a file already gone is still YMVS314', () => {
+    const w = start()
+    const outcome = applied(send(w, commit([{ op: 'delete-view', path: PATH }])))
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.diagnostics[0]).toMatchObject({ code: 'YMVS314' })
+  })
+
+  it('a write to a view the model lists, with no pin, is left as it was', () => {
+    const w = start()
+    const write = { op: 'write-view', path: 'projections/actors.yaml', projection: MINE('Unpinned') }
+    expect(applied(send(w, commit([write]))).ok).toBe(true)
+    expect(w.held.get('projections/actors.yaml')).toContain('Unpinned')
+  })
+
+  it('a view the model lists, staged against a stale pin, is still refused as changed elsewhere', () => {
+    const w = start()
+    w.elsewhere('projections/actors.yaml', proj('actors', 'Everyone', 'yarramate/core@0.1#businessActor'))
+    const write = { op: 'write-view', path: 'projections/actors.yaml', projection: MINE() }
+    const outcome = applied(send(w, commit([write], { 'projections/actors.yaml': '1' })))
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.diagnostics[0]).toMatchObject({ code: 'YMVS312' })
+    expect(outcome.diagnostics[0]?.message).toContain('was changed elsewhere')
+  })
+})
+
 // #674, the host's half: the file left for a view that was removed is read
 // again when the view comes back, and the save after it names that file.
 describe('a view that comes back under a removed view\'s id is served the layout file left for it (#674)', () => {

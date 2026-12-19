@@ -9,7 +9,11 @@ import { summarise } from './faults.js'
 import type { CanvasGraph } from '../graph-projection.js'
 import type { YarramateOperation } from '../operations.js'
 import type { VisualRenderedModel } from '../adapters/visual/wire.js'
-import { operationGroups, type VisualAppState } from './state.js'
+import {
+  operationGroups,
+  viewsCreatedElsewhere,
+  type VisualAppState,
+} from './state.js'
 
 /**
  * The pending changeset, made legible one operation at a time, and the single
@@ -264,15 +268,24 @@ const ChangesetRow = ({
   row,
   diagnostics,
   conflict,
+  elsewhere,
   onDiscard,
 }: {
   readonly index: number
   readonly row: ChangesetRowDescription
   readonly diagnostics: readonly VisualDiagnostic[]
   readonly conflict: string | null
+  /** A new view whose file someone else created since it was staged (#701). */
+  readonly elsewhere: string | null
   readonly onDiscard: () => void
 }) => (
-  <li className={conflict === null ? 'changeset-row' : 'changeset-row conflicted'}>
+  <li
+    className={
+      conflict === null && elsewhere === null
+        ? 'changeset-row'
+        : 'changeset-row conflicted'
+    }
+  >
     <div className="changeset-row-line">
       <span className="changeset-row-label">{changesetRowLabel(row)}</span>
       {/* Which half of the split this row edits, stated rather than inferred
@@ -288,6 +301,12 @@ const ChangesetRow = ({
     {conflict === null ? null : (
       <p className="changeset-row-conflict" role="status">
         {conflict} changed after this edit was staged
+      </p>
+    )}
+    {elsewhere === null ? null : (
+      <p className="changeset-row-conflict" role="status">
+        {elsewhere} was created elsewhere after this view was staged. Discard
+        this change to commit the rest.
       </p>
     )}
     {diagnostics.length === 0 ? null : (
@@ -345,6 +364,12 @@ export const ChangesetTray = ({
   const { byRow, batch } = partitionDiagnostics(state.commitDiagnostics ?? [])
   // Diagnostics point at operations; a row that is two of them carries both.
   const groups = operationGroups(state.pendingChangeset.operations)
+  // A new view that has met a file another writer created holds the commit
+  // back until it is discarded (#701).
+  const elsewhere = viewsCreatedElsewhere(
+    state.pendingChangeset,
+    state.model,
+  )
   const committing = state.commitStatus === 'committing'
 
   return (
@@ -432,6 +457,19 @@ export const ChangesetTray = ({
                 state.pendingChangeset.sourceDigests,
                 state.model,
               )}
+              // A view row is indexed past the model rows, which are the
+              // groups and not the operations (a rewritten list is two
+              // operations and one row).
+              elsewhere={
+                index >= groups.length &&
+                elsewhere.includes(
+                  state.pendingChangeset.viewOperations[index - groups.length]!
+                    .path,
+                )
+                  ? state.pendingChangeset.viewOperations[index - groups.length]!
+                      .path
+                  : null
+              }
               onDiscard={() => onDiscardChange(index)}
             />
           ))}
@@ -442,7 +480,7 @@ export const ChangesetTray = ({
         <button
           type="button"
           className="changeset-commit"
-          disabled={rows.length === 0 || committing}
+          disabled={rows.length === 0 || committing || elsewhere.length > 0}
           aria-busy={committing}
           onClick={onCommitChangeset}
         >
