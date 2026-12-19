@@ -545,6 +545,12 @@ const DiagramWorkspace = ({
   // An edge names its endpoints by node id; the reviewer reads titles. The
   // rendering model the renderer itself draws answers that, so nothing here
   // reaches into the compiled document.
+  // The ids of the views the model lists, for the canvas to know which left
+  // (#668). One array per list, so the canvas's effect runs once per list.
+  const listedViewIds = useMemo(
+    () => state.views.map(({ id }) => id),
+    [state.views],
+  );
   const nodeTitles = useMemo(
     () =>
       new Map(
@@ -768,6 +774,7 @@ const DiagramWorkspace = ({
             showKindLabels={showKindLabels}
             stylePreset={stylePreset}
             arrangements={arrangements}
+            listedViewIds={listedViewIds}
             hostedLayouts={state.model.layouts}
             hostedRoutes={state.model.routes ?? NO_ROUTES}
             hostedFolds={state.model.folds ?? NO_FOLDS}

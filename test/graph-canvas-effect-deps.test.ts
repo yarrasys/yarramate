@@ -447,3 +447,19 @@ describe('the host is told which view is open from one effect, after the opening
     expect(APP).toContain('() => viewReport.current(),')
   })
 })
+
+// #668: the record and the queued save of a view that left the list are
+// forgotten by an effect that must commit BEFORE the flush on a view switch,
+// because the frame that removes the open view also moves `activeViewId`. The
+// behaviour is tested in graph-canvas-record.test.ts; only the order is pinned.
+describe('a view that left the list is forgotten before the flush on a view switch (#668)', () => {
+  const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+
+  it('forgets in an effect declared before the view-switch flush, and the shell hands the canvas the list', () => {
+    const forgets = SOURCE.indexOf('knownViewsRef.current = forgetViewsThatLeft(')
+    const flush = SOURCE.indexOf('dragSaveHandleRef.current?.flush()\n  }, [activeViewId])')
+    expect(forgets).toBeGreaterThan(-1)
+    expect(flush).toBeGreaterThan(forgets)
+    expect(APP).toContain('listedViewIds={listedViewIds}')
+  })
+})

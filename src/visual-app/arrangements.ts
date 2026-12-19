@@ -457,6 +457,23 @@ export function createArrangements() {
 }
 export type Arrangements = ReturnType<typeof createArrangements>
 
+/**
+ * Which views left the list between two model frames (#668). A view that left
+ * is gone: its record, and a save still waiting for it, are forgotten so a
+ * later view with the same id starts clean. A view that is listed again in the
+ * very next frame (removed and re-added in one refresh), one that was renamed,
+ * and every one still listed have not left, so what the reviewer dropped stays.
+ * `known` is the list the previous frame carried, empty before the first, so
+ * the first frame forgets nothing.
+ */
+export const viewsThatLeft = (
+  known: ReadonlySet<string>,
+  listed: readonly string[],
+): { readonly left: readonly string[]; readonly known: ReadonlySet<string> } => {
+  const now = new Set(listed)
+  return { left: [...known].filter((id) => !now.has(id)), known: now }
+}
+
 /** A view's record at one moment (see `snapshot`). Opaque to everyone else. */
 export interface RecordSnapshot {
   readonly held: Entry['held']

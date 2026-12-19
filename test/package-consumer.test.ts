@@ -588,6 +588,17 @@ const mounted: MountedEditor = mountEditor(
 )
 
 void host
+const refreshing: LocalHostOptions = {
+  ...options,
+  resolveWorkspace: () => options.workspace,
+}
+const refreshingHost: EditorHost = createLocalHost(refreshing)
+void refreshingHost
+const refreshingMount: MountedEditor = mountEditor(document.createElement('main'), {
+  ...refreshing,
+  sections,
+})
+refreshingMount.unmount()
 const saved: boolean = mounted.saveLayout()
 void saved
 const open: OpenView | null = mounted.view()

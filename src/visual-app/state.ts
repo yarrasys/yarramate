@@ -20,7 +20,12 @@ import {
   sameDocument,
   withMembership,
 } from "../adapters/visual/view-identity.js";
-import { NO_PICTURE, stableText, type Picture } from "./arrangements.js";
+import {
+  NO_PICTURE,
+  stableText,
+  viewsThatLeft,
+  type Picture,
+} from "./arrangements.js";
 import type { YarramateOperation } from "../operations.js";
 import type { NestingKind } from "../nesting.js";
 import type {
@@ -555,17 +560,52 @@ const transition = (
           action.snapshot.lastSequence,
         ),
       };
-    case "model.received":
+    case "model.received": {
       // Mid-session model frames replace the compilation; preserve the
       // reviewer's current view, filter, and search state across edits. The
       // view list is replaced rather than preserved: it is the same list,
       // recounted against the graph arriving with it.
+      //
+      // One thing is not preserved: a view that is no longer in the list
+      // (#668). Its file was deleted, or a refresh found it gone, or the
+      // reviewer's own commit removed it. Keeping it open would leave its
+      // picture on screen with no view behind it and no row highlighted, so
+      // the editor falls back to "All subjects" and drops that picture. A
+      // focus that came from it comes back to "All subjects" too. Staged
+      // work, the changeset and every other view's state are not touched.
+      const listed = (id: string): boolean =>
+        id === "" || action.views.some((view) => view.id === id);
+      const viewGone = !listed(state.activeView);
+      // A notice that names a view which has just left is about something
+      // that no longer exists (a refused save for it, say), so it goes.
+      const left = viewsThatLeft(
+        new Set(state.views.map(({ id }) => id)),
+        action.views.map(({ id }) => id),
+      ).left;
+      const noticeGone =
+        state.layoutNotice !== null &&
+        left.some((id) => state.layoutNotice!.includes(`"${id}"`));
+      const returnGone =
+        state.focusReturn !== null && !listed(state.focusReturn.activeView);
       return {
         ...state,
         model: action.model,
         views: action.views,
         diagnostics: [],
+        ...(noticeGone ? { layoutNotice: null } : {}),
+        ...(viewGone
+          ? {
+              activeView: "",
+              activeFilter: ownsPicture(state.activeFilter)
+                ? null
+                : state.activeFilter,
+            }
+          : {}),
+        ...(returnGone
+          ? { focusReturn: { activeView: "", activeFilter: null } }
+          : {}),
       };
+    }
     case "diagnostic.received":
       // The candidate that failed is gone; what is on screen still compiled.
       // One failure has as many reasons as it has, and the reviewer reads all
@@ -1146,8 +1186,9 @@ const openView = (
 ): OpenView => {
   if (viewId === "") return { ...noSavedView };
   const view = views.find(({ id }) => id === viewId);
-  // A view the model no longer lists is not open, whatever the canvas still
-  // draws (the editor does not yet leave it on its own).
+  // A view the model no longer lists is not open. The reducer has already
+  // fallen back to "All subjects" for it (#668); this holds for a state read
+  // before it did.
   if (view === undefined) return { ...noSavedView };
   return { viewId: view.id, title: view.title === "" ? view.id : view.title };
 };
@@ -1224,6 +1265,13 @@ export const activeViewMembership = (
     : { kind: "faceted", excluded: query.exclude ?? [] };
 };
 
+/**
+ * Whether a standing filter is a view's own picture, which goes with the view
+ * (#668), as opposed to a focus or another filter that outlives it.
+ */
+const ownsPicture = (filter: VisualAppState["activeFilter"]): boolean =>
+  filter !== null && (filter.source === "view" || filter.source === "editor");
+
 export const filterToReresolve = (
   frame: VisualServerFrame,
   state: VisualAppState,
@@ -1252,6 +1300,11 @@ export const filterToReresolve = (
     state.activeFilter.source === "view" ||
     state.activeFilter.source === "editor";
   const landed = frame.views.find(({ id }) => id === state.activeView);
+  // The view it was drawing is gone from the frame, and `model.received` is
+  // about to drop it (#668): its query is not a question worth asking again.
+  if (fromTheView && landed === undefined && state.activeView !== "") {
+    return null;
+  }
   return {
     query:
       fromTheView && landed !== undefined

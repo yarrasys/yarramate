@@ -4,6 +4,7 @@ import {
   createArrangements,
   layoutPayload,
   unpiled,
+  viewsThatLeft,
   type BoxInfo,
 } from '../src/visual-app/arrangements.js'
 
@@ -861,5 +862,23 @@ describe('pinning the whole view on request (#642)', () => {
     // A view with no record is left alone.
     expect(arrangements.snapshot('nobody')).toBeNull()
     expect(() => arrangements.restore('nobody', null)).not.toThrow()
+  })
+})
+
+describe('which views left the list (#668)', () => {
+  it('names the ones that were listed and are not, and hands back the list now in force', () => {
+    const next = viewsThatLeft(new Set(['a', 'b', 'c']), ['b', 'c', 'd'])
+    expect(next.left).toEqual(['a'])
+    expect([...next.known].sort()).toEqual(['b', 'c', 'd'])
+  })
+
+  it('names nothing for the first list, for the same list, a renamed view (same id) or a view removed and re-added in one frame', () => {
+    expect(viewsThatLeft(new Set(), ['a']).left).toEqual([])
+    expect(viewsThatLeft(new Set(['a', 'b']), ['b', 'a']).left).toEqual([])
+    expect(viewsThatLeft(new Set(['a']), ['a']).left).toEqual([])
+  })
+
+  it('names every view when the list empties', () => {
+    expect(viewsThatLeft(new Set(['a', 'b']), []).left).toEqual(['a', 'b'])
   })
 })
