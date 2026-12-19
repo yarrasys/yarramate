@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.47.0
 
 ### `compareWorkspaces` compares two compiled graphs claim by claim (#677)
 
