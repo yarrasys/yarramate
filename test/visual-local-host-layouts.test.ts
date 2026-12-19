@@ -158,7 +158,7 @@ const A = { checkout: { x: 10, y: 20 }, ledger: { x: 30, y: 40 } }
 const B = { checkout: { x: 111, y: 222 }, ledger: { x: 333, y: 444 } }
 const C = { checkout: { x: 5, y: 6 }, ledger: { x: 7, y: 8 } }
 const CHANGED = (id: string) =>
-  `The layout of "${id}" was changed elsewhere. Your last changes were not saved, and the other arrangement is shown.`
+  `The layout of "${id}" was changed elsewhere. The other arrangement is shown, with its folds. The boxes you moved stay where you put them and are not saved yet; the next change saves them.`
 const REMOVED = (id: string) =>
   `The saved layout of "${id}" was removed elsewhere. Your last changes are not saved yet; the next change saves them.`
 const UNREADABLE = (id: string) =>
@@ -191,7 +191,7 @@ describe('a save names the revision it last read (#665)', () => {
     const { save, held, elsewhere, batches } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
     elsewhere(SIDECAR('apps'), sidecar('apps', B))
     const answered = save('apps', C)
-    expect(result(answered)).toEqual({ ok: false, message: CHANGED('apps') })
+    expect(result(answered)).toEqual({ ok: false, message: CHANGED('apps'), projectionId: 'apps' })
     expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: B })
     // The refused save is not tried again.
     expect(batches.filter((batch) => batch[0]?.path === SIDECAR('apps'))).toHaveLength(1)
@@ -232,7 +232,7 @@ describe('a save names the revision it last read (#665)', () => {
       [SIDECAR('apps')]: sidecar('apps', A),
     })
     elsewhere(SIDECAR('apps'), null)
-    expect(result(save('apps', B))).toEqual({ ok: false, message: REMOVED('apps') })
+    expect(result(save('apps', B))).toEqual({ ok: false, message: REMOVED('apps'), projectionId: 'apps' })
     expect(lastModel().layouts.apps).toBeUndefined()
     expect(held.has(SIDECAR('apps'))).toBe(false)
     expect(result(save('apps', B)).ok).toBe(true)
@@ -242,7 +242,7 @@ describe('a save names the revision it last read (#665)', () => {
   it('a file another writer created where the host saw none: refused once, then lands', () => {
     const { save, elsewhere, lastModel, held } = start()
     elsewhere(SIDECAR('apps'), sidecar('apps', B))
-    expect(result(save('apps', A))).toEqual({ ok: false, message: CHANGED('apps') })
+    expect(result(save('apps', A))).toEqual({ ok: false, message: CHANGED('apps'), projectionId: 'apps' })
     expect(lastModel().layouts.apps).toEqual(B)
     expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: B })
     expect(result(save('apps', A)).ok).toBe(true)
@@ -259,28 +259,28 @@ describe('a save names the revision it last read (#665)', () => {
 
   it('a save for an unknown view is still refused as before, and reads nothing', () => {
     const { save, frames } = start()
-    expect(result(save('nope', A))).toEqual({ ok: false, message: '"nope" is not a known view id' })
+    expect(result(save('nope', A))).toEqual({ ok: false, message: '"nope" is not a known view id', projectionId: 'nope' })
     expect(frames.filter((f) => f.kind === 'model')).toHaveLength(0)
   })
 })
 
 describe('the notice says what happened on screen (#665)', () => {
-  it('a file changed elsewhere: the other arrangement is shown, the last changes are lost', () => {
+  it('a file changed elsewhere: the other arrangement is shown, and the boxes moved are kept as not saved yet (#660)', () => {
     const { save, elsewhere } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
     elsewhere(SIDECAR('apps'), sidecar('apps', B))
-    expect(result(save('apps', C))).toEqual({ ok: false, message: CHANGED('apps') })
+    expect(result(save('apps', C))).toEqual({ ok: false, message: CHANGED('apps'), projectionId: 'apps' })
   })
 
   it('a file created elsewhere reads the same way', () => {
     const { save, elsewhere } = start()
     elsewhere(SIDECAR('apps'), sidecar('apps', B))
-    expect(result(save('apps', C))).toEqual({ ok: false, message: CHANGED('apps') })
+    expect(result(save('apps', C))).toEqual({ ok: false, message: CHANGED('apps'), projectionId: 'apps' })
   })
 
   it('a file removed elsewhere says the reviewer\'s changes are not saved yet, and the next save writes them', () => {
     const { save, elsewhere, held } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
     elsewhere(SIDECAR('apps'), null)
-    expect(result(save('apps', C))).toEqual({ ok: false, message: REMOVED('apps') })
+    expect(result(save('apps', C))).toEqual({ ok: false, message: REMOVED('apps'), projectionId: 'apps' })
     expect(held.has(SIDECAR('apps'))).toBe(false)
     expect(result(save('apps', C)).ok).toBe(true)
     expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: C })
@@ -289,7 +289,7 @@ describe('the notice says what happened on screen (#665)', () => {
   it('a file replaced elsewhere by one with no arrangement in it is not called an arrangement', () => {
     const { save, elsewhere } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
     elsewhere(SIDECAR('apps'), 'not: [valid')
-    expect(result(save('apps', C))).toEqual({ ok: false, message: UNREADABLE('apps') })
+    expect(result(save('apps', C))).toEqual({ ok: false, message: UNREADABLE('apps'), projectionId: 'apps' })
   })
 })
 
@@ -513,5 +513,144 @@ describe('a store whose writeAll answers ok with no revisions (#665)', () => {
     expect(save(B).ok).toBe(true)
     expect(save(C).ok).toBe(true)
     expect(save(A).ok).toBe(true)
+  })
+})
+
+// #673: a staged view names the revision its file had when it was staged. The
+// commit used to name the revision the file has at commit time, which always
+// matches, so a view another writer changed since was deleted or replaced.
+describe('a staged view is not committed over a file another writer changed since (#673)', () => {
+  const PATH = 'projections/actors.yaml'
+  const OTHER = proj('actors', 'Everyone', 'yarramate/core@0.1#businessActor')
+  const commit = (viewOperations: readonly unknown[], sourceDigests: Record<string, string>) =>
+    input('changeset.commit', { operations: [], viewOperations, sourceDigests })
+  const applied = (frames: readonly VisualServerFrame[]) => {
+    const frame = frames.find((f) => f.kind === 'apply-result')
+    if (frame?.kind !== 'apply-result') throw new Error('no apply-result')
+    return frame.result
+  }
+  const send = (w: ReturnType<typeof start>, frame: VisualBrowserInput) => {
+    const before = w.frames.length
+    w.host.send(frame)
+    return w.frames.slice(before)
+  }
+
+  it('the model publishes the revision a staged view pins', () => {
+    const w = start()
+    const ready = w.frames.find((f) => f.kind === 'ready')
+    if (ready?.kind !== 'ready') throw new Error('no ready frame')
+    expect(ready.snapshot.model.projectionDigests[PATH]).toBe('1')
+  })
+
+  it('a staged delete: refused, nothing written, the other writer\'s file stays and is shown', () => {
+    const w = start({ ...FILES, [SIDECAR('actors')]: sidecar('actors', { teller: { x: 1, y: 1 } }) })
+    w.elsewhere(PATH, OTHER)
+    const answered = send(w, commit([{ op: 'delete-view', path: PATH }], { [PATH]: '1' }))
+    const result = applied(answered)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.diagnostics).toHaveLength(1)
+    expect(result.diagnostics[0]).toMatchObject({
+      code: 'YMVS312',
+      message: `View "${PATH}" was changed elsewhere after this change to it was staged. Nothing was written, and the other version is shown. Discard the staged change, then make it again if you still want it.`,
+    })
+    expect(w.batches).toEqual([])
+    expect(w.held.get(PATH)).toBe(OTHER)
+    expect(w.held.has(SIDECAR('actors'))).toBe(true)
+    // The refusal, then the model with the file read again: the title the
+    // other writer gave it and the revision a new change would pin.
+    expect(answered.map((f) => f.kind)).toEqual(['apply-result', 'model'])
+    const model = answered[1]
+    if (model?.kind !== 'model') return
+    expect(model.views.find((view) => view.path === PATH)?.title).toBe('Everyone')
+    expect(model.model.projectionDigests[PATH]).toBe('2')
+    // Staged again against what is there now, it lands.
+    expect(applied(send(w, commit([{ op: 'delete-view', path: PATH }], { [PATH]: '2' }))).ok).toBe(true)
+    expect(w.held.has(PATH)).toBe(false)
+    expect(w.held.has(SIDECAR('actors'))).toBe(false)
+  })
+
+  it('a staged write: refused the same way, and the other writer\'s file is not replaced', () => {
+    const w = start()
+    w.elsewhere(PATH, OTHER)
+    const write = { op: 'write-view', path: PATH, projection: parse(proj('actors', 'Mine', 'yarramate/core@0.1#businessActor')) }
+    const result = applied(send(w, commit([write], { [PATH]: '1' })))
+    expect(result.ok).toBe(false)
+    expect(w.batches).toEqual([])
+    expect(w.held.get(PATH)).toBe(OTHER)
+  })
+
+  it('a staged write to a view another writer removed is refused, not written back', () => {
+    const w = start()
+    w.elsewhere(PATH, null)
+    const write = { op: 'write-view', path: PATH, projection: parse(proj('actors', 'Mine', 'yarramate/core@0.1#businessActor')) }
+    const result = applied(send(w, commit([write], { [PATH]: '1' })))
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.diagnostics[0]).toMatchObject({
+      code: 'YMVS312',
+      message: `View "${PATH}" was removed elsewhere after this change to it was staged. Nothing was written. Discard the staged change, then make it again if you still want it.`,
+    })
+    expect(w.batches).toEqual([])
+    expect(w.held.has(PATH)).toBe(false)
+  })
+
+  it('a view whose file was removed elsewhere is no longer listed once the refusal is answered (N4 of the review of #684)', () => {
+    const w = start()
+    w.elsewhere(PATH, null)
+    const write = { op: 'write-view', path: PATH, projection: parse(proj('actors', 'Mine', 'yarramate/core@0.1#businessActor')) }
+    const answered = send(w, commit([write], { [PATH]: '1' }))
+    expect(answered.map((f) => f.kind)).toEqual(['apply-result', 'model'])
+    const model = answered[1]
+    if (model?.kind !== 'model') return
+    expect(model.views.map((view) => view.path)).not.toContain(PATH)
+    expect(model.views.map((view) => view.path)).toContain('projections/apps.yaml')
+  })
+
+  it('one changed view refuses the whole batch, the model half included', () => {
+    const w = start()
+    w.elsewhere(PATH, OTHER)
+    const frame = input('changeset.commit', {
+      operations: [{ op: 'update-concept', document: 'architecture/main.yaml', concept: { id: 'teller', name: 'Renamed' } }],
+      viewOperations: [{ op: 'delete-view', path: PATH }],
+      sourceDigests: { [PATH]: '1', 'architecture/main.yaml': '1' },
+    })
+    expect(applied(send(w, frame)).ok).toBe(false)
+    expect(w.batches).toEqual([])
+    expect(w.held.get('architecture/main.yaml')).toBe(MAIN)
+  })
+
+  it('a file exactly as it was staged against lands, delete and write alike', () => {
+    const w = start()
+    const write = { op: 'write-view', path: 'projections/apps.yaml', projection: parse(proj('apps', 'Mine', 'yarramate/core@0.1#applicationComponent')) }
+    expect(applied(send(w, commit([write], { 'projections/apps.yaml': '1' }))).ok).toBe(true)
+    expect(applied(send(w, commit([{ op: 'delete-view', path: PATH }], { [PATH]: '1' }))).ok).toBe(true)
+    expect(w.held.has(PATH)).toBe(false)
+    expect(w.held.get('projections/apps.yaml')).toContain('Mine')
+  })
+})
+
+// #674, the host's half: the file left for a view that was removed is read
+// again when the view comes back, and the save after it names that file.
+describe('a view that comes back under a removed view\'s id is served the layout file left for it (#674)', () => {
+  it('delivers the file, and the next save replaces it knowingly', () => {
+    let listed = WORKSPACE
+    const w = start(
+      { ...FILES, [SIDECAR('actors')]: sidecar('actors', { teller: { x: 402, y: 116 } }) },
+      () => listed,
+    )
+    // Another writer removes the view and leaves its layout file.
+    w.elsewhere('projections/actors.yaml', null)
+    listed = { ...WORKSPACE, projections: ['projections/apps.yaml'] }
+    expect(w.host.refresh({})).toEqual({ applied: true })
+    expect(w.lastModel().layouts.actors).toBeUndefined()
+    expect(w.held.has(SIDECAR('actors'))).toBe(true)
+    // It comes back.
+    w.elsewhere('projections/actors.yaml', ACTORS)
+    listed = WORKSPACE
+    expect(w.host.refresh({})).toEqual({ applied: true })
+    expect(w.lastModel().layouts.actors).toEqual({ teller: { x: 402, y: 116 } })
+    expect(result(w.save('actors', { teller: { x: 5, y: 6 } })).ok).toBe(true)
+    expect(w.batches.at(-1)?.[0]).toMatchObject({ path: SIDECAR('actors'), expected: '1' })
   })
 })

@@ -1036,9 +1036,12 @@ describe('the visual recovery matrix', () => {
   it('rejects chat in a diagram-only session while navigation still journals', async () => {
     const visual = await startVisualFixture({ chatEnabled: false })
     const browser = await connectFixtureBrowser(visual)
-    expect((await nextFrame(browser, 'ready')).snapshot.capabilities).toMatchObject(
+    const ready = await nextFrame(browser, 'ready')
+    expect(ready.snapshot.capabilities).toMatchObject(
       { chat: false, choices: false, navigation: true },
     )
+    // It answers every layout save, and says so before the first (#660).
+    expect(ready.snapshot.capabilities.layoutSaveResults).toBe(true)
 
     send(browser, chatMessage('let me talk'))
     expect(await nextFrame(browser, 'rejected')).toMatchObject({

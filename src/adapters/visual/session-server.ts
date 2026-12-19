@@ -1275,7 +1275,10 @@ export const startVisualServer = async (
     title: request.title,
     description: request.description,
     chatEnabled: request.chatEnabled,
-    capabilities,
+    // The snapshot is what a browser reads in `ready`; the descriptor and the
+    // status schemas do not list this field, so it is added here and not to
+    // `capabilities` (#660).
+    capabilities: { ...capabilities, layoutSaveResults: true },
     webSocketUrl,
     model: rendered,
     transcript: [...transcript],
@@ -1914,6 +1917,7 @@ export const startVisualServer = async (
             result: {
               ok: false,
               message: `"${projectionId}" is not a known view id`,
+              projectionId,
             },
           });
           return;
@@ -1941,7 +1945,7 @@ export const startVisualServer = async (
         rendered = withSavedSidecar(rendered, event.payload);
         sendFrame(socket, {
           kind: "layout-save-result",
-          result: { ok: true, path },
+          result: { ok: true, path, projectionId },
         });
         return;
       }

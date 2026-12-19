@@ -4,6 +4,7 @@ import type { ProjectionQuery } from '../projection.js'
 import type { NestingKind } from '../nesting.js'
 import type {
   VisualLayoutSavePayload,
+  VisualLayoutSaveResultPayload,
   VisualViewOperation,
 } from '../adapters/visual/protocol-contract.js'
 import type { YarramateOperation } from '../operations.js'
@@ -159,6 +160,21 @@ export const handleServerFrame = (frame: VisualServerFrame, env: FrameEnv): void
 }
 
 /**
+ * What the arrangement record hears of the host's connection and of its answers
+ * to layout saves (#660). The record is not reducer state, and it has to hear
+ * each of these once, in order, as they happen, which a notice in the state
+ * cannot promise.
+ */
+export interface LayoutSaveListener {
+  /** An answer to a layout save, before it is reduced. */
+  readonly result: (result: VisualLayoutSaveResultPayload) => void
+  /** A `ready` frame declared that this host answers every layout save. */
+  readonly declared: () => void
+  /** The connection went: no answer is coming for a save still unanswered. */
+  readonly gone: () => void
+}
+
+/**
  * One filter asked of the host: why it was asked, what it carried beside its
  * query, and the ask its answer will be tied to, which names the view open now
  * where the filter is a view's query or an edit of it (#670).
@@ -183,7 +199,10 @@ export const askFilter = (
   env.send({ kind: 'filter', query, ...env.extras.current })
 }
 
-export const useVisualSession = (host: EditorHost): VisualSession => {
+export const useVisualSession = (
+  host: EditorHost,
+  layoutSaves?: LayoutSaveListener,
+): VisualSession => {
   const [state, dispatch] = useReducer(visualAppReducer, initialVisualAppState)
   const [connected, setConnected] = useState(false)
   // Senders read the settled state rather than a render's copy of it, so every
@@ -225,9 +244,17 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
   // answers, purely, for every kind the wire defines.
   const hostRef = useRef(host)
   hostRef.current = host
+  const layoutSavesRef = useRef(layoutSaves)
+  layoutSavesRef.current = layoutSaves
   useEffect(() => {
     const stop = hostRef.current.open({
-      frame: (frame) =>
+      frame: (frame) => {
+        if (frame.kind === 'layout-save-result') {
+          layoutSavesRef.current?.result(frame.result)
+        }
+        if (frame.kind === 'ready' && frame.snapshot.capabilities.layoutSaveResults === true) {
+          layoutSavesRef.current?.declared()
+        }
         handleServerFrame(frame, {
           latest: latestRef,
           origin: filterOriginRef,
@@ -239,19 +266,22 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
           // other input.
           send: (intent) =>
             hostRef.current.send(visualBrowserInputFor(intent, stateRef.current)),
-        }),
+        })
+      },
       connected: (up) => {
         // Nothing asked before the socket dropped is waiting any more: an
         // answer that comes after a reconnect was not asked for on this one.
         if (!up) {
           asksRef.current = []
           rememberedRef.current = []
+          layoutSavesRef.current?.gone()
         }
         setConnected(up)
       },
       lost: () => {
         asksRef.current = []
         rememberedRef.current = []
+        layoutSavesRef.current?.gone()
         dispatch({ type: 'connection.lost' })
       },
       session: () => ({

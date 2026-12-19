@@ -554,7 +554,63 @@ editor.
 A host you build for `mountEditorWith` must call `events.connected(true)` once
 it can take frames, and `connected(false)` when it cannot. Until it does, no view
 applies and `saveLayout()` answers `false`; the local host and the socket host
-do it for you.
+do it for you. While it is `false` a drag's save is not sent either (#660): the
+editor keeps the drop as not yet written and sends it once your host is
+connected again and has delivered a `ready` or `model` frame, so what goes out
+is drawn over the host's copy you came back with and never replaces one the
+editor has not read. "The host's copy" is whatever your host delivers: the
+session server delivers its memory, not the disk, so a disk edit made while the
+editor was away is not in it and is replaced by the save that follows, and no
+notice is raised on that path.
+
+Answer every `layout.save` with one `layout-save-result`, in the order you were
+asked, and name the view in it (`result.projectionId`, optional and new in this
+release): that answer is what makes a drop written. Until it arrives, and after
+an `ok: false`, a copy of the view's layout you deliver is drawn under the boxes
+that save carried, and they go out again with the next save. Answers are taken
+in the order the saves were sent, across views: one that names no view is for
+the oldest save still unanswered. At most 64 saves wait at once; past that the
+oldest is taken as landed and its answer, when it comes, is let by.
+
+**Say that you answer.** Put `layoutSaveResults: true` in the `capabilities` of
+the snapshot your `ready` frame carries (optional and new in this release; the
+local host and the session server both do). It is a promise: **every
+`layout.save` gets exactly one `layout-save-result`, in the order the saves were
+sent**, and the answer names the view (`result.projectionId`, recommended). The
+editor then keeps the drops of every save, the first of the connection
+included, until its answer comes, so a first save that is refused (someone else
+changed the layout file after the editor read it) loses nothing. The field is
+read from each connection's `ready`: a connection that drops starts over, and
+the next `ready` has to declare it again, and **answers to saves sent before the
+drop must not be delivered on the new connection**: the editor takes the first
+answer it hears for the oldest save it still has, so a stale one would settle
+the wrong save. If the promise is untrue (a host that declares it and then never
+answers), the editor behaves as if every save were unanswered: the boxes of the
+last 64 saves are held over the host's copies and another writer's change to
+them is not shown, until 64 later saves push them out, and the next save writes
+the reviewer's position over theirs. The bound is 64 saves, not 64 boxes and not
+a time: a box moved in every save is held for as long as the host stays silent.
+That is the cost of declaring it falsely.
+
+**Answering once is the same promise as declaring.** The editor trusts a host
+from the first `layout-save-result` it hears on a connection, declared or not. A
+host that answers some saves and not others (say, only the refusals) is trusted
+after its first answer, and the saves it leaves unanswered then hold their boxes
+off other writers' copies, and each later answer settles the oldest save and not
+necessarily the one it is about.
+
+**A host that says nothing gets what it had before this release, until it
+answers.** A save counts as landed when it is sent, and a copy of the layout you
+deliver next is drawn as it is, over the boxes the reviewer moved. The editor
+keeps saves for an answer only from a host that has answered one on this
+connection. That has a cost, stated plainly: **for a host that does not declare
+it, the first save of a connection has the old behaviour even if the host
+answers**, so if that save is refused its drops are not kept. A connection that
+drops starts over: such a host is trusted to answer again only after it has
+answered since it came back. A copy that hands back exactly what a save sent
+also says that save landed (and every earlier save of that view); it stays in
+line for its own answer, so a refusal that follows never takes a later save's
+drops with it.
 
 `mountEditorWith` takes the same options `mountEditor` does, minus the
 store's (ADR 0157): `mountEditorWith(element, host, { sections, readOnly,
@@ -716,12 +772,18 @@ save), and a file that did not exist is create-only; two saves from this editor
 in a row never conflict. If the file moved since, the store refuses and nothing
 is written: the host answers `layout-save-result` with `ok: false` and a
 message (the editor shows it as its layout notice), reads that one file again
-and sends a `model` frame carrying it. **A refused save costs what it carried:**
-every drop since the last landed save, and a fold made with them (a box folded
-before the drag unfolds again). If the other writer changed or created the
-file, the message is `The layout of "<id>" was changed elsewhere. Your last
-changes were not saved, and the other arrangement is shown.` and the reviewer
-sees that arrangement. If they removed the file, it is `The saved layout of
+and sends a `model` frame carrying it. **A refused save writes nothing and
+loses no box (#660):** the boxes moved since the last landed save stay where
+the reviewer put them, drawn over the other writer's arrangement, and go out
+with the next save. A fold made with them is not kept (a box folded before the
+drag follows the other writer's folds). If the other writer changed or created
+the file, the message is `The layout of "<id>" was changed elsewhere. The other
+arrangement is shown, with its folds. The boxes you moved stay where you put
+them and are not saved yet; the next change saves them.` and the reviewer sees
+that arrangement under their own boxes. ("Stay" is true of the record: if the
+other writer folded a container that holds one of the boxes the reviewer moved,
+the fold hides it on screen, and it is still kept and written with the next
+save.) If they removed the file, it is `The saved layout of
 "<id>" was removed elsewhere. Your last changes are not saved yet; the next
 change saves them.` and the reviewer's boxes stay on screen, since there is no
 other copy to show; the next save recreates the file. Either way the next drag
@@ -749,10 +811,11 @@ that finished over the view's whole own picture places the boxes nobody has
 pinned, and a drop moves the boxes dropped. So a save no longer depends on what
 the canvas was doing when it was sent: a layout still running, a rebuild, a
 quick filter or another view's picture on screen make no difference to what is
-written. A drag that a host refused stays on screen and goes out again with the
-next save, except where the refusal is a layout conflict on the local host (see
-above): there it is lost when the other writer's arrangement replaces it, and
-the notice says so. The frames and the sidecar are unchanged, and a save of a view that
+written. A drag that a host refused, or that never reached a host (the
+connection was down, the send threw), stays on screen and goes out again with
+the next save (#660). That holds for a layout conflict on the local host too
+(see above): the other writer's arrangement is drawn under the boxes the
+reviewer moved, and the notice says so. The frames and the sidecar are unchanged, and a save of a view that
 drew no routes carries none, as before. A host may notice:
 
 - A save can name a view the person has just left. It is the view that was
@@ -1029,8 +1092,8 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
     file was written. On a store other writers share, the local host can refuse
     a save whose file moved since it last read it (see above): the answer was
     still `true`, and the refusal arrives after it as the editor's layout notice
-    and a `model` frame with the other writer's arrangement; what the refused
-    save carried is lost. A host that needs
+    and a `model` frame with the other writer's arrangement; the boxes the
+    refused save carried stay on screen, not yet saved (#660). A host that needs
     to know the save landed has no frame to wait on beyond that; read the store.
   - The folds in force go out with it. So it is also a way to save a fold made
     without a drag, which a drag alone does not (#658).
@@ -1163,6 +1226,21 @@ silently would be worse still, since those pins are the precondition that stops
 one author overwriting another. Refusing at the moment of divergence is the
 earliest honest answer.
 
+A commit asks the same question of a staged view, with or without a refresh
+before it (#673). A staged view change, a delete or a rewrite, carries the
+revision the view's file had when it was staged. If the file moved since (another
+writer changed it, or removed a view the change rewrites), the local host
+refuses the whole batch with `YMVS312`, writes nothing, and says so in the
+editor's commit diagnostics: `View "<path>" was changed elsewhere after this
+change to it was staged. Nothing was written, and the other version is shown.
+Discard the staged change, then make it again if you still want it.` It then
+reads the changed view files again (a view whose file is gone is no longer
+listed) and sends a `model` frame, so the reviewer
+sees the other version and a change staged after that pins the file as it is
+now; a host that never calls `refresh()` is not left refusing. The staged rows
+stay where they are. Model documents are unchanged: their operations are
+applied over what the store holds at commit.
+
 After `{ applied: true }` the canvas follows the store: documents, profiles, the
 list of views and each view's saved layout (#665). A layout file another writer
 changed is shown, under the boxes the reviewer has dropped and not yet saved,
@@ -1194,8 +1272,8 @@ something that is not a workspace, refuses the refresh (`refused`, diagnostic
 pins is refused as `staged-against-changed-documents`, naming it. A view that
 leaves takes its held layout with it for that refresh; its layout file, if
 another writer left one, stays in the store. A view that comes back under that
-id in the same session opens on a fresh layout, and its next save replaces that
-file; an editor mounted later reads the file and shows it. A view you delete through the editor takes its layout file
+id in the same session opens on that file, as an editor mounted later does
+(#674), and its next save replaces it knowingly. A view you delete through the editor takes its layout file
 with it. A view the
 editor created itself stays even where the manifest's patterns do not reach it, and a view file that exists but does not load (a writer caught
 mid-save) keeps its last good summary. If the view that is open is gone, the

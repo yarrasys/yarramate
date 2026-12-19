@@ -2,6 +2,96 @@
 
 ## Unreleased
 
+### A save never replaces what it should not: drops kept until they land, staged views checked at commit, a returning view reads its layout file (#660, #673, #674)
+
+**fix:** a drop is now written when its save lands, not when it is sent (#660).
+A drag's save that fired while the host connection was down went nowhere, but
+the editor counted the drop as saved; a host that came back with a different
+copy then moved the box back, and no file ever held the drop. A save whose send
+threw, and a save the local host refused because another writer had changed the
+layout file (#665), lost their drops the same way. Now:
+
+- While the connection is down nothing is sent and the drop stays as not yet
+  written. Once the host is back and has delivered its copies, the save goes
+  out: over the same copy it is simply saved; over a different one, the other
+  arrangement is drawn under the boxes the reviewer moved, and that is what is
+  saved, so nothing the editor has not read is replaced.
+- A send that throws leaves the drop unwritten and the save queued for the next
+  flush (the next drop, a view switch, `unmount()`).
+- A refused save on the local host no longer costs the boxes it carried. They
+  stay where the reviewer put them, over the other writer's arrangement, and
+  the next change saves them. The notice now reads `The layout of "<id>" was
+  changed elsewhere. The other arrangement is shown, with its folds. The boxes
+  you moved stay where you put them and are not saved yet; the next change
+  saves them.` A fold made with the refused save is still not kept. The refused
+  save is still not tried again.
+- `layout-save-result` names the view it answers (`result.projectionId`,
+  optional). The local host and the session server send it. A host of your own
+  should answer every `layout.save` once, in order, and name the view; an answer
+  that names none is for the oldest save still unanswered, across views. Until a
+  save is answered, a layout copy the host delivers is drawn under the boxes
+  that save carried. At most 64 saves wait at once; past that the oldest is
+  taken as landed and its answer is let by.
+- **A host can say it answers:** `capabilities.layoutSaveResults` (optional,
+  additive) on the snapshot a `ready` frame carries. Declaring it promises one
+  `layout-save-result` per `layout.save`, in the order sent, naming the view
+  (`projectionId`, recommended). The local host and the session server declare
+  it, so a first save that is refused (another writer changed the layout file
+  after the editor read it) keeps its drops, and the next save writes them. The
+  declaration is read from each connection's `ready`; a dropped connection
+  starts over, and answers to saves sent before the drop must not be delivered
+  on the new connection. Answering once is the same promise as declaring: a host
+  that answers some saves and not others is trusted after its first answer, and
+  its unanswered saves then hold boxes off other writers' copies. A host that
+  declares it and never answers costs what an unanswering host cost before this
+  change: the boxes of the last 64 saves are held over the host's copies until
+  64 later saves push them out, and the next save writes the reviewer's position
+  over another writer's change to them. The bound is 64 saves, not 64 boxes and
+  not a time: a box moved in every save is held for as long as the host stays
+  silent. The field is typed on `VisualSnapshotCapabilities`; the started
+  descriptor and the status keep the closed `VisualCapabilities`.
+- **A host that says nothing gets what it had before, until it answers:** a save
+  counts as landed when it is sent, and the next copy it delivers is drawn as it
+  is, whatever another writer did to a box the reviewer moved. The editor keeps
+  saves for an answer only once the host has answered one on this connection.
+  So **for a host that does not declare it, the first save of a connection has
+  the old behaviour even if the host answers**: if that save is refused, its
+  drops are not kept. A dropped connection starts over. A copy that hands back
+  exactly what a save sent says that save, and every earlier save of the view,
+  landed; it stays in line for its own answer, so a refusal after it does not
+  take a later save's drops with it.
+- "The host's copy" is whatever the host delivers. The session server delivers
+  its memory, not the disk, so a disk edit made while the editor was away is not
+  in it and is replaced by the save that follows a reconnect; no notice is
+  raised on that path.
+- "The boxes you moved stay where you put them" is true of the record. If the
+  other writer folded a container that holds one of those boxes, the fold hides
+  it on screen; it is still kept and written with the next save.
+- On the local host, a view whose file another writer removed is no longer
+  listed once the commit that named it is refused with `YMVS312` (the tree used
+  to keep naming a file that was gone until the next refresh).
+
+**fix:** on the local host, a staged view change (a delete or a rewrite) is no
+longer committed over a view file another writer changed after it was staged
+(#673). The commit named the revision the file had at commit time, which always
+matched, so the other writer's change was deleted or replaced without a word.
+The commit now checks the revision the change was staged against. If the file
+moved, the whole batch is refused with `YMVS312`, nothing is written, the
+commit diagnostics say `View "<path>" was changed elsewhere after this change
+to it was staged. Nothing was written, and the other version is shown. Discard
+the staged change, then make it again if you still want it.`, and the host
+reads the changed view files again and sends a `model` frame, so a host that
+never calls `refresh()` is not left refusing. A staged rewrite of a view another
+writer removed is refused the same way. The session server already refused
+these; model documents are unchanged.
+
+**fix:** a view that comes back under a removed view's id, while the same editor
+is mounted, now opens on the layout file left for it, as an editor mounted later
+does (#674). The editor forgot a view that left through the reset Discard uses,
+which keeps what was last shown and sent, so the unchanged file was "not news":
+the view opened on a fresh layout and the next drag replaced the file unseen. A
+view that leaves is now forgotten whole. Discard is unchanged.
+
 ### A late filter answer for a view already left is no longer drawn (#670)
 
 **fix:** a host may answer a view's query late, or out of the order it was asked

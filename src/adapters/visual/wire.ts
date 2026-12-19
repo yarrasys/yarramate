@@ -6,7 +6,7 @@ import type {
   VisualApplyResultPayload,
   VisualAuthority,
   VisualBrowserInput,
-  VisualCapabilities,
+  VisualSnapshotCapabilities,
   VisualChoicePresentPayload,
   VisualDiagnostic,
   VisualFilterResultPayload,
@@ -208,7 +208,7 @@ export interface VisualSessionSnapshot {
   readonly title: string
   readonly description: string
   readonly chatEnabled: boolean
-  readonly capabilities: VisualCapabilities
+  readonly capabilities: VisualSnapshotCapabilities
   readonly webSocketUrl: string
   readonly model: VisualRenderedModel
   readonly transcript: readonly VisualTranscriptRecord[]

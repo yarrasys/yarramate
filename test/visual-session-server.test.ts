@@ -3107,7 +3107,8 @@ presentation:
           payload: { projectionId: "seeded", positions, ...extra },
         }),
       );
-      expect((await answer).result).toMatchObject({ ok: true });
+      // The answer names the view it is for (#660).
+      expect((await answer).result).toMatchObject({ ok: true, projectionId: "seeded" });
     };
     let committed = 0;
     const refresh = async () => {

@@ -1710,10 +1710,12 @@ export const reportHostFailure = (error: unknown): void => {
 // whole life and still acts on the current picture and the current prop.
 //
 // A burst of drops is one save per view, sent half a second after the last.
+// A send that answers `false` or throws did not go (#660): the view stays
+// queued, and the next flush sends it.
 export function registerDragSave(
   cy: Core,
   drop: (node: NodeSingular) => string,
-  send: (viewId: string) => void,
+  send: (viewId: string) => boolean | void,
 ): DragSaveHandle {
   let timer: NodeJS.Timeout | null = null
   const queued = new Set<string>()
@@ -1723,11 +1725,9 @@ export function registerDragSave(
   }
   const flush = () => {
     stop()
-    const views = [...queued]
-    queued.clear()
-    for (const view of views) {
+    for (const view of [...queued]) {
       try {
-        send(view)
+        if (send(view) !== false) queued.delete(view)
       } catch (error) {
         reportHostFailure(error)
       }
@@ -1772,7 +1772,8 @@ export const forgetViewsThatLeft = (
 ): { readonly left: readonly string[]; readonly known: ReadonlySet<string> } => {
   const next = viewsThatLeft(known, listed)
   for (const id of next.left) {
-    arrangements.discard(id)
+    // Forgotten whole, what was shown and sent included (#674).
+    arrangements.forget(id)
     handle?.forget(id)
   }
   return next
@@ -1901,6 +1902,29 @@ export function saveRecordNow(
   }
   handle.forget(view)
   return true
+}
+
+/**
+ * A drop's save, sent (#660). `send` answers `false` where nothing went to a
+ * host (the connection is down, or the view has no record), and may throw.
+ * Either way the record is put back exactly as it was, as `saveRecordNow` puts
+ * it back: sending marks the record as sent and takes its drops for sent, so a
+ * save that went nowhere would let a later host copy replace a drop no file
+ * ever held. Answers whether the save went; a throw is the caller's to report.
+ */
+export function sendDragSave(
+  arrangements: Arrangements,
+  view: string,
+  send: (viewId: string) => boolean | void,
+): boolean {
+  const before = arrangements.snapshot(view)
+  let sent = false
+  try {
+    sent = send(view) !== false
+  } finally {
+    if (!sent) arrangements.restore(view, before)
+  }
+  return sent
 }
 
 /** Where `watchHold` listens for a release the canvas itself never hears. */
@@ -2206,6 +2230,10 @@ function GraphCanvasDrawing({
   const hostedRef = useRef<{ layouts: unknown; routes: unknown; folds: unknown } | null>(null)
   // The views whose host copy the record took in a render, not yet reported.
   const tookCopyRef = useRef<string[]>([])
+  // A drop's save went nowhere (the connection was down), and the host has
+  // shown its copies since (#660).
+  const unsentRef = useRef(false)
+  const hostSpokeRef = useRef(false)
   // The host's copies go into the record where they say something new. Done
   // while rendering, so the note is right on the first paint, and idempotent:
   // the record compares by content, so a frame that adds nothing changes nothing.
@@ -2216,6 +2244,7 @@ function GraphCanvasDrawing({
     hostedRef.current.folds !== hostedFolds
   ) {
     hostedRef.current = { layouts: hostedLayouts, routes: hostedRoutes, folds: hostedFolds }
+    hostSpokeRef.current = true
     let boxes: ReadonlySet<string> | null = null
     const isBox = (id: string): boolean => {
       boxes ??= containersUnderAnyNesting(graph, openQuestionCounts, {
@@ -2323,6 +2352,20 @@ function GraphCanvasDrawing({
       dragSaveHandleRef.current,
     ).known
   }, [listedViewIds, arrangements])
+
+  // A drop's save that went nowhere goes out once the host is back and has
+  // shown its copies (#660), never before: the record has then taken what
+  // another writer left, under the boxes this person dropped, so the save
+  // replaces nothing the editor has not read. Declared after the two effects
+  // above: a copy that was news has reached the shell, and a view that left
+  // has taken its queued save with it.
+  useEffect(() => {
+    if (!hostSpokeRef.current) return
+    hostSpokeRef.current = false
+    if (!unsentRef.current) return
+    unsentRef.current = false
+    dragSaveHandleRef.current?.flush()
+  })
 
   // Send a pending drag-save when the active view changes, instead of
   // dropping the reviewer's last drag (#641). What is sent is the record of the
@@ -2503,8 +2546,14 @@ function GraphCanvasDrawing({
         return view
       },
       (view) => {
-        onSaveLayoutRef.current(view)
+        let sent = false
+        try {
+          sent = sendDragSave(arrangements, view, (id) => onSaveLayoutRef.current(id))
+        } finally {
+          if (!sent) unsentRef.current = true
+        }
         redraw((n) => n + 1)
+        return sent
       },
     )
 

@@ -193,8 +193,14 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(declaration).not.toContain('useLayoutEffect')
   })
 
-  it('flushes in exactly those two places, and a discard empties the record and forgets the save', () => {
-    expect(SOURCE.split('dragSaveHandleRef.current?.flush()').length - 1).toBe(2)
+  it('flushes in exactly those two places and once the host is back (#660), and a discard empties the record and forgets the save', () => {
+    expect(SOURCE.split('dragSaveHandleRef.current?.flush()').length - 1).toBe(3)
+    // The third: a save that went nowhere goes out only after the host has
+    // shown its copies, and after a view that left has taken its save with it.
+    const back = SOURCE.slice(at('if (!hostSpokeRef.current) return'), at('// Send a pending drag-save when the active view changes'))
+    expect(back).toContain('if (!unsentRef.current) return')
+    expect(back).toContain('dragSaveHandleRef.current?.flush()')
+    expect(at('knownViewsRef.current = forgetViewsThatLeft(')).toBeLessThan(at('if (!hostSpokeRef.current) return'))
     const discard = SOURCE.slice(
       at('const discardSavedLayout = (): void => {'),
       at('const zoomStep = '),
@@ -357,8 +363,12 @@ describe('a filter answer is settled against the ask that carried its Responsibi
 
   it('forgets every waiting and every remembered ask when the connection goes, so a late answer is unasked', () => {
     const connected = SESSION.slice(SESSION.indexOf('connected: (up) => {'), SESSION.indexOf('session: () => ({'))
-    expect(connected).toContain('if (!up) {\n          asksRef.current = []\n          rememberedRef.current = []\n        }')
-    expect(connected).toContain('lost: () => {\n        asksRef.current = []\n        rememberedRef.current = []')
+    expect(connected).toContain(
+      'if (!up) {\n          asksRef.current = []\n          rememberedRef.current = []\n          layoutSavesRef.current?.gone()\n        }',
+    )
+    expect(connected).toContain(
+      'lost: () => {\n        asksRef.current = []\n        rememberedRef.current = []\n        layoutSavesRef.current?.gone()',
+    )
   })
 
   it('hands the canvas the picture the answer drew, and nothing before there is one', () => {
@@ -511,6 +521,45 @@ describe('a view that left the list is forgotten before the flush on a view swit
     expect(APP).toContain('listedViewIds={listedViewIds}')
     // One array per list, so the effect runs once per list and not per render.
     expect(APP).toContain('state.views.map(({ id }) => id)')
+  })
+})
+
+// #660: the shell sends nothing while the host is away, and says so, BEFORE the
+// record is read: reading it for a save marks it sent. And every answer to a
+// layout save reaches the record, which is what makes a drop written.
+describe('a save that cannot reach the host leaves the record alone (#660)', () => {
+  const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+  const CLIENT = readFileSync(new URL('../src/visual-app/session-client.tsx', import.meta.url), 'utf8')
+
+  it('the shell answers false while the connection is down, before it builds the payload', () => {
+    const save = APP.slice(APP.indexOf('onSaveLayout={(viewId) => {'), APP.indexOf('onHostFolds={(viewId, folds) => {'))
+    const refuses = save.indexOf('if (!connectedRef.current) return false;')
+    expect(refuses).toBeGreaterThan(-1)
+    expect(refuses).toBeLessThan(save.indexOf('layoutPayload('))
+  })
+
+  it('the drag send goes through sendDragSave, and a save that did not go is remembered', () => {
+    const wired = SOURCE.slice(
+      SOURCE.indexOf('dragSaveHandleRef.current = registerDragSave('),
+      SOURCE.indexOf('const disposeRoutes = registerRouteInvalidation(cy)'),
+    )
+    expect(wired).toContain('sendDragSave(arrangements, view, (id) => onSaveLayoutRef.current(id))')
+    expect(wired).toContain('if (!sent) unsentRef.current = true')
+    expect(wired).toContain('return sent')
+  })
+
+  it('every answer to a layout save reaches the record, and a lost connection counts them unwritten', () => {
+    expect(APP).toContain('result: (result) => settleLayoutSave(arrangements, result),')
+    expect(APP).toContain('declared: () => arrangements.declared(),')
+    expect(APP).toContain('gone: () => arrangements.unanswered(),')
+    expect(CLIENT).toContain("if (frame.kind === 'layout-save-result') {\n          layoutSavesRef.current?.result(frame.result)")
+    // A host that declares it answers is trusted from its `ready`, and the
+    // connection going is told where it happens, not on the next render, which
+    // would clear a declaration made in the same tick as a mount.
+    expect(CLIENT).toContain("frame.snapshot.capabilities.layoutSaveResults === true")
+    expect(CLIENT).toContain('layoutSavesRef.current?.declared()')
+    expect(CLIENT).toContain('layoutSavesRef.current?.gone()')
+    expect(APP).not.toContain('arrangements.unanswered();')
   })
 })
 

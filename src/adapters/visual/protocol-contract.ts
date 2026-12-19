@@ -78,6 +78,22 @@ export interface VisualCapabilities {
   readonly transcript: boolean;
 }
 
+/**
+ * The capabilities a browser reads in the snapshot of a `ready` frame. The
+ * started descriptor and the status keep the closed `VisualCapabilities`: their
+ * schemas refuse a key they do not list, and this type is how that is a fact at
+ * compile time (#660).
+ */
+export interface VisualSnapshotCapabilities extends VisualCapabilities {
+  /**
+   * The host answers every `layout.save` with one `layout-save-result`, in the
+   * order the saves were sent (#660). Optional and additive: a host that says
+   * nothing is one the editor has not learned to expect an answer from until it
+   * sends its first. Read from the `ready` frame of each connection.
+   */
+  readonly layoutSaveResults?: boolean;
+}
+
 export interface VisualModel {
   readonly format: "yarramate/visual-model/v1";
   readonly authority: VisualAuthority;
@@ -588,9 +604,15 @@ export type VisualApplyResultPayload =
   | { readonly ok: true; readonly result: YarramateApplyResult }
   | { readonly ok: false; readonly diagnostics: readonly VisualDiagnostic[] };
 
+/**
+ * `projectionId` names the view the save was for, so an editor with several
+ * saves unanswered knows which one this answers (#660). Optional: a host
+ * built before it leaves it out, and the editor then matches the answer only
+ * where one view has a save unanswered.
+ */
 export type VisualLayoutSaveResultPayload =
-  | { readonly ok: true; readonly path: string }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: true; readonly path: string; readonly projectionId?: string }
+  | { readonly ok: false; readonly message: string; readonly projectionId?: string };
 
 interface VisualResponseEnvelope<Type extends string, Payload> {
   readonly format: "yarramate/visual-response/v1";
