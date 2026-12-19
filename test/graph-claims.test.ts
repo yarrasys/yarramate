@@ -23,6 +23,15 @@ describe('graph-claims', () => {
     ).toEqual({ by: 'a', on: '2026-08-01', recordedBy: 'bot' })
   })
 
+  it('reads a recorder that spans a line break (#677)', () => {
+    const value = attestationClaimValue({ by: 'a', on: '2026-08-01', recordedBy: 'bot\nsecond line' })
+    expect(parseAttestationClaimValue(value)).toEqual({
+      by: 'a',
+      on: '2026-08-01',
+      recordedBy: 'bot\nsecond line',
+    })
+  })
+
   it('rejects malformed attestation values', () => {
     expect(parseAttestationClaimValue('only-one-token')).toBeUndefined()
     expect(parseAttestationClaimValue('a not-a-date')).toBeUndefined()

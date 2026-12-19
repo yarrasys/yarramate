@@ -152,26 +152,40 @@ It returns `yarramate/workspace-comparison/v1` (schema `yarramate/schema/
 workspace-comparison`). It reads no file, runs no git and has no notion of which
 graph is newer; `export graph` writes a graph you can read back.
 
-- **A fact is a claim, matched by claim id.** `changed` is the same id with
-  another subject, predicate or object. Where a claim was written (`source`) is
+- **A fact is a claim, matched by claim id.** In a graph whose claim ids are
+  unique, `changed` is the same id with another subject, predicate or object.
+  A graph that holds one claim id more than once is refused with `YMW108`, naming
+  the id and the graph: the compiler accepts two attestations on one topic and
+  gives both one id (#679, the owner's decision), and matching them by id would
+  invent a change. Where a claim was written (`source`) is
   never compared, so a subject moved to another document reports nothing.
 - **Every claim is compared, pattern-minted ones included.** The graph cannot
   tell a claim a pattern minted from an authored one, so neither can the
-  comparison.
+  comparison. What the graph does not carry is not compared: `forbids` rules,
+  profiles and pattern definitions are not claims, so a change to one is not
+  seen.
 - **Both graphs must be compiled by the same engine version.** The graph carries
   no engine version, so this is a rule, not a check.
 - `subjects` lists `added` and `removed` (with `type` and `kind`) and `moved`;
   `facts` is one flat list sorted by subject, predicate and claim id, so two runs
   are byte-identical. An attestation is given as `topic`, `by`, `on` and
   `recordedBy`; a relationship's own claim says its `kind`, `source` and
-  `target`; a description carries both texts.
+  `target`; a description carries both texts. Order is by UTF-16 code unit, not
+  by locale.
 - **Renames are yours to say.** Without `moves`, a renamed subject is removed
   plus added. With them, it is reported once in `subjects.moved` and costs no
   fact, and so does everything that named it. The list is read as one mapping,
   applied once (`a` to `b` with `b` to `c` is two renames), and what cannot be a
-  rename comes back as `{ ok: false, issues }` with a code `YMW101` to `YMW107`.
+  rename comes back as `{ ok: false, issues }` with a code `YMW101` to `YMW109` (`YMW108` is a repeated claim id, `YMW109` a
+  `moves` that is not a list of objects). A move listed twice is one move.
   A relationship a pattern mints has an id made from its instance's: list it as
-  a move too, or it is reported removed plus added.
+  a move too, or it is reported removed plus added. "Delete `x`, rename `y` into
+  `x`" cannot be passed as a move (`YMW105`): pass none. Under a move the `from`
+  side shows the first graph as written, so a renamed authority shows its old id
+  there; the comparison counts that as nothing.
+- **Pass graphs the compiler wrote.** For anything else (a claim whose subject is
+  not listed, a hand-edited object) the result is undefined, apart from the
+  refusals above.
 
 ## Optional Graphify evidence
 

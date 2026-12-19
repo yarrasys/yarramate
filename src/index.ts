@@ -44,8 +44,12 @@ export {
   type WorkspaceFactChange,
   type WorkspaceFactObject,
   type WorkspaceFactSide,
+  type WorkspaceMalformedMovesIssue,
   type WorkspaceMove,
+  type WorkspaceMoveIssue,
+  type WorkspaceMoveIssueCode,
   type WorkspaceMovedSubject,
+  type WorkspaceRepeatedClaimIssue,
   type WorkspaceSubjectRef,
 } from './workspace-comparison.js'
 export {

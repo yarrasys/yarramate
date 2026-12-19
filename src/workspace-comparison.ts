@@ -92,7 +92,7 @@ export interface WorkspaceComparison {
   readonly facts: readonly WorkspaceFactChange[]
 }
 
-export type WorkspaceComparisonIssueCode =
+export type WorkspaceMoveIssueCode =
   | 'YMW101'
   | 'YMW102'
   | 'YMW103'
@@ -101,13 +101,47 @@ export type WorkspaceComparisonIssueCode =
   | 'YMW106'
   | 'YMW107'
 
-export interface WorkspaceComparisonIssue {
-  readonly code: WorkspaceComparisonIssueCode
+export type WorkspaceComparisonIssueCode =
+  | WorkspaceMoveIssueCode
+  | 'YMW108'
+  | 'YMW109'
+
+/** A move that cannot be a rename (`YMW101` to `YMW107`). */
+export interface WorkspaceMoveIssue {
+  readonly code: WorkspaceMoveIssueCode
   readonly message: string
   /** Position of the move in `options.moves`. */
   readonly index: number
   readonly move: WorkspaceMove
 }
+
+/**
+ * `YMW108`: a graph holds one claim id more than once, so a claim id is not a
+ * key in it and nothing can be matched by it (#679). Never guessed.
+ */
+export interface WorkspaceRepeatedClaimIssue {
+  readonly code: 'YMW108'
+  readonly message: string
+  readonly graph: 'from' | 'to'
+  readonly claim: string
+  /** How many claims in that graph carry the id. */
+  readonly count: number
+}
+
+/**
+ * `YMW109`: `moves` is not an array (`index` is `null`), or an entry of it is
+ * not an object (`index` is its position).
+ */
+export interface WorkspaceMalformedMovesIssue {
+  readonly code: 'YMW109'
+  readonly message: string
+  readonly index: number | null
+}
+
+export type WorkspaceComparisonIssue =
+  | WorkspaceMoveIssue
+  | WorkspaceRepeatedClaimIssue
+  | WorkspaceMalformedMovesIssue
 
 export type WorkspaceComparisonResult =
   | { readonly ok: true; readonly comparison: WorkspaceComparison }
@@ -119,8 +153,9 @@ const SUPERSEDES_PREDICATE = 'yarramate/lineage/supersedes'
 const SUPERSEDES_RESPECT_PREDICATE = 'yarramate/lineage/supersedes-respect'
 const PRESENT_IN_PREDICATE = 'yarramate/state/present-in'
 
-// Code point order, never `localeCompare`: that follows the machine's ICU data,
-// and two runs over one pair must be byte-identical wherever they run.
+// UTF-16 code unit order (what `<` on strings is), never `localeCompare`: that
+// follows the machine's ICU data, and two runs over one pair must be
+// byte-identical wherever they run.
 const order = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0
 
@@ -131,19 +166,63 @@ const ownerOf = (claimId: string): string => {
   return at === -1 ? claimId : claimId.slice(0, at)
 }
 
+const repeatedClaims = (
+  graph: SemanticGraph,
+  which: 'from' | 'to',
+): readonly WorkspaceRepeatedClaimIssue[] => {
+  const counts = new Map<string, number>()
+  for (const { id } of graph.claims) counts.set(id, (counts.get(id) ?? 0) + 1)
+  return [...counts]
+    .filter(([, count]) => count > 1)
+    .sort(([left], [right]) => order(left, right))
+    .map(([claim, count]) => ({
+      code: 'YMW108' as const,
+      message: `The ${which} graph holds claim id "${claim}" ${count} times, so it cannot be matched by id`,
+      graph: which,
+      claim,
+      count,
+    }))
+}
+
+const malformedMoves = (
+  moves: unknown,
+): readonly WorkspaceMalformedMovesIssue[] => {
+  if (!Array.isArray(moves)) {
+    return [{ code: 'YMW109', message: '"moves" is not an array', index: null }]
+  }
+  return moves.flatMap((entry: unknown, index) =>
+    typeof entry === 'object' && entry !== null && !Array.isArray(entry)
+      ? []
+      : [
+          {
+            code: 'YMW109' as const,
+            message: `Move ${index} is not an object`,
+            index,
+          },
+        ],
+  )
+}
+
+interface PositionedMove {
+  readonly move: WorkspaceMove
+  /** Position in the list the caller passed. */
+  readonly index: number
+}
+
 const checkMoves = (
   from: SemanticGraph,
   to: SemanticGraph,
-  moves: readonly WorkspaceMove[],
-): readonly WorkspaceComparisonIssue[] => {
+  listed: readonly PositionedMove[],
+): readonly WorkspaceMoveIssue[] => {
+  const moves = listed.map(({ move }) => move)
   const before = new Map(from.subjects.map(({ id, type }) => [id, type]))
   const after = new Map(to.subjects.map(({ id, type }) => [id, type]))
   const movedAway = new Set(moves.map((move) => move.from))
   const seenFrom = new Set<string>()
   const seenTo = new Set<string>()
-  const issues: WorkspaceComparisonIssue[] = []
-  moves.forEach((move, index) => {
-    const report = (code: WorkspaceComparisonIssueCode, message: string) =>
+  const issues: WorkspaceMoveIssue[] = []
+  listed.forEach(({ move, index }) => {
+    const report = (code: WorkspaceMoveIssueCode, message: string) =>
       issues.push({ code, message, index, move })
     const fromType = before.get(move.from)
     const toType = after.get(move.to)
@@ -311,8 +390,29 @@ export function compareWorkspaces(
   to: SemanticGraph,
   options: WorkspaceComparisonOptions = {},
 ): WorkspaceComparisonResult {
-  const moves = options.moves ?? []
-  const issues = checkMoves(from, to, moves)
+  // `options` and `moves` are typed, but they are also read from stored JSON.
+  const given: unknown = options?.moves
+  const malformed = given === undefined || given === null ? [] : malformedMoves(given)
+  const listed: readonly PositionedMove[] =
+    malformed.length > 0 || !Array.isArray(given)
+      ? []
+      : // A move listed twice, identically, is one move.
+        (given as readonly WorkspaceMove[])
+          .map((move, index) => ({ move, index }))
+          .filter(
+            ({ move }, at, all) =>
+              all.findIndex(
+                (other) =>
+                  other.move.from === move.from && other.move.to === move.to,
+              ) === at,
+          )
+  const moves = listed.map(({ move }) => move)
+  const issues: readonly WorkspaceComparisonIssue[] = [
+    ...repeatedClaims(from, 'from'),
+    ...repeatedClaims(to, 'to'),
+    ...malformed,
+    ...checkMoves(from, to, listed),
+  ]
   if (issues.length > 0) return { ok: false, issues }
 
   const rename = new Map(moves.map((move) => [move.from, move.to]))
@@ -322,8 +422,16 @@ export function compareWorkspaces(
 
   const fromKinds = kindsOf(from)
   const toKinds = kindsOf(to)
-  const toIds = new Set(to.subjects.map(({ id }) => id))
-  const movedIds = new Set(from.subjects.map(({ id }) => through(id)))
+  // A subject is its id and its type: a concept replaced by a relationship of
+  // the same id is one removed and one added.
+  const subjectKey = ({ id, type }: SemanticGraph['subjects'][number]) =>
+    `${type} ${id}`
+  const toKeys = new Set(to.subjects.map(subjectKey))
+  const movedKeys = new Set(
+    from.subjects.map((subject) =>
+      subjectKey({ ...subject, id: through(subject.id) }),
+    ),
+  )
   const ref = (
     { id, type }: SemanticGraph['subjects'][number],
     kinds: ReadonlyMap<string, string>,
@@ -379,11 +487,14 @@ export function compareWorkspaces(
       format: 'yarramate/workspace-comparison/v1',
       subjects: {
         added: to.subjects
-          .filter(({ id }) => !movedIds.has(id))
+          .filter((subject) => !movedKeys.has(subjectKey(subject)))
           .map((subject) => ref(subject, toKinds))
           .sort(byId),
         removed: from.subjects
-          .filter(({ id }) => !toIds.has(through(id)))
+          .filter(
+            (subject) =>
+              !toKeys.has(subjectKey({ ...subject, id: through(subject.id) })),
+          )
           .map((subject) => ref(subject, fromKinds))
           .sort(byId),
         moved: moves

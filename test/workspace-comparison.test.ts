@@ -44,6 +44,35 @@ const after = graphOf(sourcesOf('to'))
 const multi = graphOf(sourcesOf('multi'))
 const rename: WorkspaceMove = { from: 'booking-api', to: 'reservation-api' }
 
+type Sources = ReadonlyArray<{ readonly path: string; readonly source: string }>
+
+// The same workspace with some text replaced, compiled again.
+const edited = (sources: Sources, replacements: ReadonlyArray<readonly [string, string]>) =>
+  graphOf(
+    sources.map(({ path, source }) => ({
+      path,
+      source: replacements.reduce((text, [old, next]) => {
+        if (!text.includes(old) && path.endsWith('operations.yaml')) {
+          throw new Error(`"${old}" is not in ${path}`)
+        }
+        return text.split(old).join(next)
+      }, source),
+    })),
+  )
+
+// An id renamed everywhere it is written as a whole word.
+const renamedIn = (sources: Sources, pairs: ReadonlyArray<readonly [string, string]>) =>
+  graphOf(
+    sources.map(({ path, source }) => ({
+      path,
+      source: pairs.reduce(
+        (text, [oldId, newId]) =>
+          text.replace(new RegExp(`(?<![a-z0-9-])${oldId}(?![a-z0-9-])`, 'g'), newId),
+        source,
+      ),
+    })),
+  )
+
 const compare = (
   from: SemanticGraph,
   to: SemanticGraph,
@@ -387,7 +416,7 @@ describe('compareWorkspaces: the shape of the document', () => {
     expect(run(reversed(before), reversed(after))).toBe(run(before, after))
   })
 
-  it('orders by subject, then predicate, then claim id, by code point and not by locale', () => {
+  it('orders by subject, then predicate, then claim id, by UTF-16 code unit and not by locale', () => {
     const comparison = compare(
       named('s'),
       handBuilt(
@@ -432,7 +461,9 @@ describe('compareWorkspaces: moves', () => {
   ) => {
     const result = compareWorkspaces(from, to, { moves })
     expect(result.ok).toBe(false)
-    return result.ok ? [] : result.issues.map(({ code, index }) => `${code}@${index}`)
+    return result.ok
+      ? []
+      : result.issues.map((issue) => `${issue.code}@${'index' in issue ? issue.index : issue.claim}`)
   }
 
   it('refuses, with a typed result and never a throw, each input that cannot be a rename', () => {
@@ -548,23 +579,8 @@ describe('compareWorkspaces: moves', () => {
 })
 
 describe('compareWorkspaces: a renamed subject carries its claims, whatever their ids are made of', () => {
-  const renameEverywhere = (
-    sources: ReadonlyArray<{ readonly path: string; readonly source: string }>,
-    pairs: ReadonlyArray<readonly [string, string]>,
-  ) =>
-    graphOf(
-      sources.map(({ path, source }) => ({
-        path,
-        source: pairs.reduce(
-          (text, [oldId, newId]) =>
-            text.replace(new RegExp(`(?<![a-z0-9-])${oldId}(?![a-z0-9-])`, 'g'), newId),
-          source,
-        ),
-      })),
-    )
-
   it('re-derives the ids of presence, distinct-from and succession claims, and the succession scope with them', () => {
-    const renamed = renameEverywhere(sourcesOf('multi'), [
+    const renamed = renamedIn(sourcesOf('multi'), [
       ['old-svc', 'legacy-svc'],
       ['goal', 'target'],
     ])
@@ -635,7 +651,7 @@ describe('compareWorkspaces: a renamed subject carries its claims, whatever thei
 
   it('a pattern-minted relationship is renamed with its instance only if the caller lists it', () => {
     // `quality-chair` becomes `review-chair`; the pattern mints the relationship's id from the instance's.
-    const renamed = renameEverywhere(sourcesOf('to'), [['quality-chair', 'review-chair']])
+    const renamed = renamedIn(sourcesOf('to'), [['quality-chair', 'review-chair']])
     const mintedBefore = 'quality-chair-association-review-record'
     const mintedAfter = 'review-chair-association-review-record'
     expect(renamed.subjects.some(({ id }) => id === mintedAfter)).toBe(true)
@@ -666,3 +682,278 @@ describe('compareWorkspaces: a renamed subject carries its claims, whatever thei
     expect(listed.subjects.moved.map(({ type }) => type)).toEqual(['concept', 'relationship'])
   })
 })
+
+describe('compareWorkspaces: a graph whose claim ids repeat (#679)', () => {
+  // The compiler accepts two attestations on one topic and gives both one claim id.
+  const doubled = edited(sourcesOf('to'), [
+    [
+      '"on": "2026-11-20"\n',
+      '"on": "2026-11-20"\n      - topic: release-readiness\n        by: platform-team\n        "on": "2026-12-01"\n',
+    ],
+  ])
+  const repeated = 'report-publisher~attestation-release-readiness'
+  const issuesOf = (result: ReturnType<typeof compareWorkspaces>) =>
+    result.ok ? null : result.issues
+
+  it('the compiler really writes one id twice', () => {
+    expect(doubled.claims.filter((claim) => claim.id === repeated)).toHaveLength(2)
+    expect(after.claims.filter((claim) => claim.id === repeated)).toHaveLength(1)
+  })
+
+  it('refuses, naming the id and the graph it is in, in either position', () => {
+    expect(issuesOf(compareWorkspaces(after, doubled))).toEqual([
+      expect.objectContaining({ code: 'YMW108', graph: 'to', claim: repeated, count: 2 }),
+    ])
+    expect(issuesOf(compareWorkspaces(doubled, after))).toEqual([
+      expect.objectContaining({ code: 'YMW108', graph: 'from', claim: repeated, count: 2 }),
+    ])
+    expect(issuesOf(compareWorkspaces(doubled, doubled))!.map((issue) => 'graph' in issue && issue.graph)).toEqual([
+      'from',
+      'to',
+    ])
+  })
+
+  it('answers the same whatever order the claims are listed in', () => {
+    const shuffled = (graph: SemanticGraph): SemanticGraph => ({
+      ...graph,
+      claims: [...graph.claims].reverse(),
+    })
+    expect(JSON.stringify(compareWorkspaces(shuffled(doubled), after))).toBe(
+      JSON.stringify(compareWorkspaces(doubled, after)),
+    )
+    expect(JSON.stringify(compareWorkspaces(after, shuffled(doubled)))).toBe(
+      JSON.stringify(compareWorkspaces(after, doubled)),
+    )
+  })
+
+  it('lists every repeated id, by code unit, and still checks the moves', () => {
+    const twice = handBuilt(
+      [['b', 'concept'], ['a', 'concept']],
+      [
+        ['b~name', 'b', 'yarramate/concept/name', { value: '1' }],
+        ['b~name', 'b', 'yarramate/concept/name', { value: '2' }],
+        ['a~name', 'a', 'yarramate/concept/name', { value: '1' }],
+        ['a~name', 'a', 'yarramate/concept/name', { value: '2' }],
+        ['a~name', 'a', 'yarramate/concept/name', { value: '3' }],
+      ],
+    )
+    const result = compareWorkspaces(twice, named('a'), { moves: [{ from: 'zz', to: 'a' }] })
+    expect(result.ok ? [] : result.issues.map((issue) => `${issue.code} ${'claim' in issue ? `${issue.claim} x${issue.count}` : ''}`.trim())).toEqual([
+      'YMW108 a~name x3',
+      'YMW108 b~name x2',
+      'YMW101',
+      'YMW105',
+    ])
+  })
+})
+
+describe('compareWorkspaces: a subject is its id and its type', () => {
+  it('a concept replaced by a relationship of the same id is one removed and one added', () => {
+    const concept = handBuilt(
+      [['r2', 'concept']],
+      [
+        ['r2~kind', 'r2', 'yarramate/concept/kind', { value: 'yarramate/core@0.1#constraint' }],
+        ['r2~name', 'r2', 'yarramate/concept/name', { value: 'Rule' }],
+      ],
+    )
+    const relationship = handBuilt(
+      [['r2', 'relationship']],
+      [['r2', 'a', 'yarramate/core@0.1#association', { ref: 'b' }]],
+    )
+    const comparison = compare(concept, relationship)
+    expect(comparison.subjects).toEqual({
+      added: [{ id: 'r2', type: 'relationship', kind: 'yarramate/core@0.1#association' }],
+      removed: [{ id: 'r2', type: 'concept', kind: 'yarramate/core@0.1#constraint' }],
+      moved: [],
+    })
+    expect(comparison.facts.map((fact) => `${fact.change} ${fact.claim}`)).toEqual([
+      'removed r2~kind',
+      'removed r2~name',
+      'added r2',
+    ])
+  })
+})
+
+describe('compareWorkspaces: an attestation is taken apart whatever the recorder wrote', () => {
+  const lineBreak = 'bot\nsecond line'
+  const withBreak = [['recordedBy: cedar-release-recorder', 'recordedBy: "bot\\nsecond line"']] as const
+
+  it('the shared reader crosses a line break in the recorder, and packs it back', () => {
+    const value = attestationClaimValue({ by: 'a', on: '2026-08-01', recordedBy: lineBreak })
+    expect(parseAttestationClaimValue(value)).toEqual({ by: 'a', on: '2026-08-01', recordedBy: lineBreak })
+  })
+
+  it('a recorder with a line break comes apart, and a renamed authority is still no change', () => {
+    const base = sourcesOf('to')
+    const left = edited(base, withBreak)
+    const right = renamedIn(
+      base.map(({ path, source }) => ({
+        path,
+        source: source.split(withBreak[0][0]).join(withBreak[0][1]),
+      })),
+      [['quality-chair', 'review-chair']],
+    )
+    const chair: WorkspaceMove = { from: 'quality-chair', to: 'review-chair' }
+    const attestations = (comparison: WorkspaceComparison) =>
+      comparison.facts.filter((fact) => fact.claim.includes('~attestation-'))
+    expect(attestations(compare(left, right, [chair]))).toEqual([])
+    // Without the move the authority reads as a change, and the parts are separate.
+    const unmoved = attestations(compare(left, right))
+    expect(unmoved.length).toBeGreaterThan(0)
+    expect(unmoved.find((fact) => fact.claim.startsWith('report-publisher'))!.to!.object).toEqual({
+      attestation: {
+        topic: 'release-readiness',
+        by: 'review-chair',
+        on: '2026-11-20',
+        recordedBy: lineBreak,
+      },
+    })
+  })
+
+  it('a change to the recorder alone is one fact, and says both recorders', () => {
+    const changed = edited(sourcesOf('to'), [['recordedBy: cedar-release-recorder', 'recordedBy: someone-else']])
+    const facts = compare(after, changed).facts
+    expect(facts).toHaveLength(1)
+    expect(facts[0]).toMatchObject({
+      change: 'changed',
+      claim: 'report-publisher~attestation-release-readiness',
+      from: { object: { attestation: { by: 'quality-chair', recordedBy: 'cedar-release-recorder' } } },
+      to: { object: { attestation: { by: 'quality-chair', recordedBy: 'someone-else' } } },
+    })
+  })
+})
+
+describe('compareWorkspaces: what each side and subject of a fact says', () => {
+  it('a supersession respect is filed under the subject that owns it', () => {
+    const respected = edited(sourcesOf('multi'), [['inRespectOf: billing', 'inRespectOf: payments']])
+    const facts = compare(multi, respected).facts
+    expect(facts).toHaveLength(1)
+    expect(facts[0]).toMatchObject({
+      subject: 'svc',
+      predicate: 'yarramate/lineage/supersedes-respect',
+      change: 'changed',
+      from: { object: { value: 'billing' } },
+      to: { object: { value: 'payments' } },
+    })
+    expect(facts[0]!.claim).toMatch(/^svc~supersedes-[0-9a-f]+~respect$/)
+  })
+
+  it('names the old claim id on the from side only when a move renamed it', () => {
+    const everySide = (comparison: WorkspaceComparison) =>
+      comparison.facts.flatMap((fact) => [fact.from, fact.to]).filter((side) => side !== null)
+    expect(everySide(compare(before, after)).some((side) => 'claim' in side!)).toBe(false)
+    // The fixture's rename costs no fact, so nothing a move did shows in any side.
+    expect(everySide(compare(before, after, [rename])).some((side) => 'claim' in side!)).toBe(false)
+    const left = handBuilt([['a', 'concept']], [['a~name', 'a', 'yarramate/concept/name', { value: 'A' }]])
+    const right = handBuilt([['b', 'concept']], [['b~name', 'b', 'yarramate/concept/name', { value: 'B' }]])
+    const [fact] = compare(left, right, [{ from: 'a', to: 'b' }]).facts
+    expect(fact!.from).toHaveProperty('claim', 'a~name')
+    expect(fact!.to).not.toHaveProperty('claim')
+  })
+
+  it('the from side is the first graph as written: a moved relationship source is not mapped', () => {
+    const left = handBuilt(
+      [['r', 'relationship'], ['a', 'concept'], ['b', 'concept']],
+      [['r', 'a', 'yarramate/core@0.1#access', { ref: 'b' }]],
+    )
+    const right = handBuilt(
+      [['r', 'relationship'], ['a2', 'concept'], ['c', 'concept']],
+      [['r', 'a2', 'yarramate/core@0.1#access', { ref: 'c' }]],
+    )
+    const [fact] = compare(left, right, [{ from: 'a', to: 'a2' }, { from: 'b', to: 'c' }]).facts
+    expect(fact).toBeUndefined()
+    const other = handBuilt(
+      [['r', 'relationship'], ['a2', 'concept'], ['c', 'concept'], ['d', 'concept']],
+      [['r', 'a2', 'yarramate/core@0.1#access', { ref: 'd' }]],
+    )
+    const [changed] = compare(left, other, [{ from: 'a', to: 'a2' }]).facts
+    expect(changed!.from!.relationship).toEqual({
+      kind: 'yarramate/core@0.1#access',
+      source: 'a',
+      target: 'b',
+    })
+    expect(changed!.to!.relationship).toEqual({
+      kind: 'yarramate/core@0.1#access',
+      source: 'a2',
+      target: 'd',
+    })
+  })
+
+  it('a removed fact on a moved subject is filed under the second graph id', () => {
+    const left = handBuilt(
+      [['a', 'concept']],
+      [
+        ['a~name', 'a', 'yarramate/concept/name', { value: 'A' }],
+        ['a~description', 'a', 'yarramate/concept/description', { value: 'gone' }],
+      ],
+    )
+    const right = handBuilt([['b', 'concept']], [['b~name', 'b', 'yarramate/concept/name', { value: 'A' }]])
+    expect(compare(left, right, [{ from: 'a', to: 'b' }]).facts).toEqual([
+      {
+        subject: 'b',
+        predicate: 'yarramate/concept/description',
+        change: 'removed',
+        claim: 'b~description',
+        from: {
+          predicate: 'yarramate/concept/description',
+          object: { value: 'gone' },
+          claim: 'a~description',
+        },
+        to: null,
+      },
+    ])
+  })
+})
+
+describe('compareWorkspaces: input that is not what the types say', () => {
+  it('null options mean none', () => {
+    expect(compareWorkspaces(after, after, null as never)).toEqual(compareWorkspaces(after, after))
+    expect(compareWorkspaces(after, after, { moves: undefined })).toEqual(compareWorkspaces(after, after))
+  })
+
+  it('moves that is not an array is a typed issue, not a TypeError', () => {
+    for (const moves of ['svc', { from: 'a', to: 'b' }, 7]) {
+      const result = compareWorkspaces(named('a'), named('b'), { moves: moves as never })
+      expect(result).toEqual({
+        ok: false,
+        issues: [expect.objectContaining({ code: 'YMW109', index: null })],
+      })
+    }
+  })
+
+  it('an entry that is not an object is a typed issue naming its index', () => {
+    const result = compareWorkspaces(named('a'), named('b'), {
+      moves: [{ from: 'a', to: 'b' }, null, 'x', ['a', 'b']] as never,
+    })
+    expect(result).toEqual({
+      ok: false,
+      issues: [
+        expect.objectContaining({ code: 'YMW109', index: 1 }),
+        expect.objectContaining({ code: 'YMW109', index: 2 }),
+        expect.objectContaining({ code: 'YMW109', index: 3 }),
+      ],
+    })
+  })
+
+  it('a move listed twice, identically, is one move', () => {
+    const move = { from: 'a', to: 'b' }
+    const result = compareWorkspaces(named('a'), named('b'), { moves: [move, { ...move }] })
+    expect(result).toMatchObject({ ok: true })
+    expect(result.ok && result.comparison.subjects.moved).toEqual([{ from: 'a', to: 'b', type: 'concept' }])
+    // Not identical is still a split.
+    expect(
+      issuesOfMoves(named('a'), named('b', 'c'), [move, { from: 'a', to: 'c' }]),
+    ).toEqual(['YMW103@1'])
+  })
+})
+
+const issuesOfMoves = (
+  from: SemanticGraph,
+  to: SemanticGraph,
+  moves: readonly WorkspaceMove[],
+) => {
+  const result = compareWorkspaces(from, to, { moves })
+  return result.ok
+    ? []
+    : result.issues.map((issue) => `${issue.code}@${'index' in issue ? issue.index : ''}`)
+}

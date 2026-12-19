@@ -62,7 +62,7 @@ export interface AttestationClaimParts {
 export const parseAttestationClaimValue = (
   value: string,
 ): AttestationClaimParts | undefined => {
-  const match = /^(\S+) ([0-9]{4}-[0-9]{2}-[0-9]{2})(?: (.+))?$/.exec(value)
+  const match = /^(\S+) ([0-9]{4}-[0-9]{2}-[0-9]{2})(?: ([\s\S]+))?$/.exec(value)
   if (match === null) return undefined
   const recordedBy = match[3]
   return {

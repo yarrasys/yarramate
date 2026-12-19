@@ -665,8 +665,10 @@ if (result.ok) {
   void [format, change, recorder, moved]
 } else {
   const issue: WorkspaceComparisonIssue | undefined = result.issues[0]
-  const code: 'YMW101' | 'YMW102' | 'YMW103' | 'YMW104' | 'YMW105' | 'YMW106' | 'YMW107' | undefined = issue?.code
-  void code
+  const code: 'YMW101' | 'YMW102' | 'YMW103' | 'YMW104' | 'YMW105' | 'YMW106' | 'YMW107' | 'YMW108' | 'YMW109' | undefined = issue?.code
+  const repeated: string | undefined = issue?.code === 'YMW108' ? issue.claim : undefined
+  const position: number | null | undefined = issue?.code === 'YMW109' ? issue.index : undefined
+  void [code, repeated, position]
 }
 void bare
 `,

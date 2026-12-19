@@ -15,10 +15,15 @@ byte-identical across runs.
 
 - A fact is a claim, matched by claim id; `changed` is the same id with another
   subject, predicate or object. Where a claim was written is never compared, so
-  a subject moved to another document reports nothing.
+  a subject moved to another document reports nothing. A graph that holds one
+  claim id more than once is refused (`YMW108`, with the id and the graph): the
+  compiler accepts two attestations on one topic and gives both one id, which is
+  the owner's decision (#679) and not changed here.
 - Every claim in the graph is compared, pattern-minted ones included: graph v2
-  cannot tell them from authored ones. Both graphs must be compiled by the same
-  engine version; the graph carries none, so this is a rule and not a check.
+  cannot tell them from authored ones. What the graph does not carry is not
+  seen: a change to a `forbids` rule, a profile or a pattern definition reports
+  nothing. Both graphs must be compiled by the same engine version; the graph
+  carries none, so this is a rule and not a check.
 - An attestation comes apart into `topic`, `by`, `on` and `recordedBy`; a
   relationship says what it is (`kind`, `source`, `target`); a changed
   description carries both texts.
@@ -26,7 +31,8 @@ byte-identical across runs.
   costs no fact, including the claims whose ids are made from the renamed id and
   the authority of an attestation. A relationship a pattern mints is renamed
   with its instance only if it is listed too. Inputs that cannot be a rename
-  (`YMW101` to `YMW107`) come back as a typed result, not a throw.
+  (`YMW101` to `YMW109`, among them a `moves` that is not a list) come back as a
+  typed result, not a throw. A move listed twice is one move.
 - It reads no file and runs no git, so it is not `ask --compare` (states in one
   workspace) or `ask --changed` (a git range of one workspace); the library
   function only, no command.

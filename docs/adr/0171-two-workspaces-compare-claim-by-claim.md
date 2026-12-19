@@ -25,9 +25,20 @@ reads no clock, and has no idea which of the two graphs is newer: `from` and
 
 ## What is compared
 
-- **A fact is a claim.** Two claims are the same fact when their ids are equal.
-  `changed` is the same id with a different subject, predicate or object.
-  `added` and `removed` are an id on one side only.
+- **A fact is a claim.** In a graph whose claim ids are unique, two claims are
+  the same fact when their ids are equal. `changed` is the same id with a
+  different subject, predicate or object. `added` and `removed` are an id on one
+  side only. A graph that holds one claim id more than once is refused
+  (`YMW108`, below), because there an id is not a key.
+- **A claim id can repeat in a graph the compiler wrote.** Two attestations on
+  one topic compile, and both get `<subject>~attestation-<topic>`. Matching them
+  by id would keep one and drop the other, report a sign-off change that never
+  happened, and answer differently for another claim order. The comparison
+  refuses such a graph with a typed issue that carries the id, the graph (`from`
+  or `to`) and how many times it repeats, for every repeated id. Whether the
+  compiler should refuse the second attestation, or give it an id that includes
+  its authority, is the owner's decision and is filed as #679; nothing here
+  decides it.
 - **Provenance is never compared.** `source` (document, path, pointer, line,
   column) says where a claim was written, not what it says. A subject moved to
   another document, or a workspace compiled from another folder, reports
@@ -37,6 +48,11 @@ reads no clock, and has no idea which of the two graphs is newer: `from` and
   minted, so the graph cannot tell authored claims from derived ones and neither
   can the comparison. A change in a pattern's instance binding appears as a
   change in the relationship it mints.
+- **What the graph does not carry is not compared.** `forbids` rules, profiles
+  and pattern definitions are not claims in graph v2, so a change to one of them
+  is not seen: retargeting a `forbids` rule, changing a profile kind's parent or
+  flipping a pattern slot's `required` reports nothing. Projections and evidence
+  documents are not in the graph either.
 - **Both graphs must be compiled by the same engine version.** The graph carries
   no engine version, so this is a rule stated here and not a check. Across
   versions a claim may be written in another shape and read as a change.
@@ -50,7 +66,7 @@ reads no clock, and has no idea which of the two graphs is newer: `from` and
 Each fact has the owning `subject` (the subject whose id the claim id starts
 with), the `predicate`, the `change`, the `claim` id, and `from` and `to` sides
 (`null` where the claim does not exist). Facts are one flat list, sorted by
-subject, then predicate, then claim id, by code point and not by locale, so two
+subject, then predicate, then claim id, by UTF-16 code unit (what `<` on strings does) and not by locale, so two
 runs over one pair are byte-identical wherever they run.
 
 - **Attestations** come apart. The graph packs the authority, the day and the
@@ -97,6 +113,12 @@ and no partial document, never thrown:
 | `YMW105` | `to` is a first-graph subject that is not moved away: the two would become one |
 | `YMW106` | a concept moved to a relationship, or the reverse |
 | `YMW107` | `from` and `to` are the same id |
+| `YMW108` | a graph holds one claim id more than once (not a move: it names the graph and the id) |
+| `YMW109` | `moves` is not an array, or an entry is not an object (`index` is `null` or the position) |
+
+A move listed twice, identically, is one move. `options` of `null` means no
+options. Subjects are compared by id and type, so a concept replaced by a
+relationship of the same id is one removed concept and one added relationship.
 
 Without `moves`, a renamed subject is removed plus added, with each of its claims.
 
@@ -105,6 +127,18 @@ gets an id made from its instance's id. Renaming the instance renames the
 relationship, and the comparison does not know that: unless the caller lists the
 relationship as a move too, it is reported removed plus added. That is the
 behaviour, pinned by a test, rather than a guess at what the pattern would do.
+
+**What a move cannot say.** "Delete `x`, and rename `y` into `x`" is refused as
+`YMW105`, since `x` is a first-graph subject that is not moved away; pass no move
+and read it as removed plus added. Under a move the `from` side of a fact shows
+the first graph as it was written, so an authority renamed through a move still
+shows its old id on that side. A host that diffs the two sides sees an id change
+the comparison counts as nothing.
+
+**The input.** Both arguments must be graphs the compiler wrote. For anything
+else (a claim whose subject is not listed, an object that is neither a `ref` nor
+a `value`, a missing `claims`, a graph hand-edited into another shape) the result
+is undefined beyond the refusal above.
 
 ## Architecture states
 
