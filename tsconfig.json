@@ -36,6 +36,7 @@
     "test/save-view.test.ts",
     "test/graph-canvas-layout.test.ts",
     "test/graph-canvas-record.test.ts",
+    "test/visual-session-frames.test.ts",
     "test/elk-layout.test.ts",
     "test/edge-routes.test.ts",
     "test/layout-controls.test.ts",

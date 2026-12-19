@@ -70,6 +70,34 @@ export interface LocalHostOptions {
    * here - so the embedder resolves and hands over the result.
    */
   readonly workspace: ResolvedWorkspace
+  /**
+   * The manifest resolved again, called at the start of every `refresh()`
+   * (#656). `workspace` is a snapshot, so a view or document another writer
+   * added to the store since is unknown to this host; this is how it learns.
+   * The usual one resolves the manifest over the store's own listing and
+   * hands back its workspace:
+   *
+   * ```ts
+   * resolveWorkspace: () => {
+   *   const resolved = resolveWorkspaceFrom(manifest, store.list())
+   *   if (!resolved.ok) throw new Error('workspace did not resolve')
+   *   return resolved.workspace
+   * }
+   * ```
+   *
+   * It must return a fresh object each call, never the one it was given
+   * mutated: a refresh that is refused leaves the host holding what it held,
+   * and a shared object changed in place would stand anyway. An answer that is
+   * not a workspace refuses the refresh like a throw does.
+   *
+   * What it returns replaces `workspace` for the rest of the session: added,
+   * and dropped, documents, profiles and views all follow. Without it a
+   * refresh still re-reads every view file it knows, so a changed or removed
+   * view is taken in, and only an ADDED view or document goes unseen. A view
+   * this editor created itself is kept even where the patterns do not match
+   * it. A throw refuses the refresh and changes nothing.
+   */
+  readonly resolveWorkspace?: () => ResolvedWorkspace
   /** What the editor calls this model. Cosmetic; nothing is derived from it. */
   readonly title?: string
   readonly description?: string
@@ -180,8 +208,23 @@ export type LocalEditorHost = EditorHost & {
   ) => RefreshOutcome
 }
 
+/** A resolver's answer that is a workspace, so a bad one is refused, not thrown (#656). */
+const isResolvedWorkspace = (value: unknown): value is ResolvedWorkspace => {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Partial<Record<keyof ResolvedWorkspace, unknown>>
+  return (
+    Array.isArray(candidate.documents) &&
+    Array.isArray(candidate.profiles) &&
+    Array.isArray(candidate.patterns) &&
+    Array.isArray(candidate.projections)
+  )
+}
+
 export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
-  const { store, workspace } = options
+  const { store } = options
+  // The snapshot the host was given, or what `resolveWorkspace` last answered
+  // and a refresh took in (#656).
+  let workspace = options.workspace
   let compiled:
     | {
         readonly graph: SemanticGraph
@@ -190,6 +233,13 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
         readonly patternVacancies?: readonly PatternVacancy[]
       }
     | undefined
+  /**
+   * Paths of views this editor wrote itself. A refresh keeps them whether or
+   * not the resolver's patterns reach them: the editor made them, so the next
+   * refresh forgetting them would be the host losing its own work. Only the
+   * store's say removes one (#656).
+   */
+  const adopted = new Set<string>()
   const readViewSummary = (path: string): VisualViewSummary | undefined => {
     const held = store.read(path)
     if (held === undefined) return undefined
@@ -248,11 +298,13 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
    * (ADR 0100) and compiles from `[...profiles, ...documents]`, so a compile
    * shown no profile is shown an empty string where one should be.
    */
-  const sourcesOf = (): readonly WorkspaceSource[] =>
+  const sourcesOf = (
+    resolved: ResolvedWorkspace = workspace,
+  ): readonly WorkspaceSource[] =>
     [
-      ...workspace.profiles,
-      ...workspace.patterns,
-      ...workspace.documents,
+      ...resolved.profiles,
+      ...resolved.patterns,
+      ...resolved.documents,
     ].flatMap((path) => {
       const held = store.read(path)
       return held === undefined ? [] : [{ path, source: held.source }]
@@ -275,13 +327,26 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
    * `false` is what lets the caller SAY what broke: a bare failure told the
    * reviewer nothing, and the commit path below did not even do that (#349).
    */
-  const recompile = ():
+  const recompile = (
+    // A workspace and view list a refresh wants to take in (#656). They are
+    // compiled against and adopted together, and only on success: a refusal
+    // leaves the host holding exactly what it held.
+    candidate?: {
+      readonly workspace: ResolvedWorkspace
+      readonly views: readonly VisualViewSummary[]
+    },
+  ):
     | { readonly ok: true }
     | { readonly ok: false; readonly diagnostics: readonly VisualDiagnostic[] } => {
-    const sources = sourcesOf()
+    const next = candidate ?? { workspace, views }
+    const sources = sourcesOf(next.workspace)
     const result = compileWorkspaceWithProfileContext(sources)
     if (!result.ok) {
-      compiled = undefined
+      // A refused CANDIDATE (a refresh that did not apply) leaves the last good
+      // compile standing, which is what answers filters: views must still
+      // open. Only a recompile of what the host already holds clears it, as
+      // before (#656).
+      if (candidate === undefined) compiled = undefined
       return { ok: false, diagnostics: published(result.diagnostics, sources) }
     }
     const refreshed = {
@@ -292,10 +357,10 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
     }
     compiled = refreshed
     standingDiagnostics = []
-    const workspaceModel = renderedWorkspaceOf(refreshed, views, {
+    const workspaceModel = renderedWorkspaceOf(refreshed, next.views, {
       authority: 'canonical',
-      initialView: views[0]?.id ?? '',
-      documents: workspace.documents,
+      initialView: next.views[0]?.id ?? '',
+      documents: next.workspace.documents,
       ...(options.defaultDocument === undefined
         ? {}
         : { defaultDocument: options.defaultDocument }),
@@ -310,15 +375,16 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       // browser carries what the store said rather than a hash this host
       // would have to invent a crypto library to compute.
       sourceDigests: revisionsOf([
-        ...workspace.profiles,
-        ...workspace.patterns,
-        ...workspace.documents,
+        ...next.workspace.profiles,
+        ...next.workspace.patterns,
+        ...next.workspace.documents,
       ]),
       // The manifest's resolved projections are static. Pins belong to the
       // live list so a view created or removed during this editor session is
       // represented exactly as it is in the rail.
-      projectionDigests: revisionsOf(views.map(({ path }) => path)),
+      projectionDigests: revisionsOf(next.views.map(({ path }) => path)),
     }, options.catalogue ?? SHIPPED_CATALOGUE, options.dismissed)
+    workspace = next.workspace
     views = workspaceModel.views
     model = workspaceModel.model
     return { ok: true }
@@ -427,6 +493,10 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       return
     }
     views = adoptLandedViews(views, viewOperations, readViewSummary)
+    for (const operation of viewOperations) {
+      if (operation.op === 'delete-view') adopted.delete(operation.path)
+      else adopted.add(operation.path)
+    }
     const documents = writes.map(({ path }) => path)
     const result = planned?.outcome.ok === true ? planned.outcome.result : undefined
     deliver?.frame({
@@ -503,8 +573,47 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
      * the pins exist to prevent.
      */
     refresh: (stagedPins: Readonly<Record<string, string>>): RefreshOutcome => {
+      // The manifest again, first (#656): what follows reads the workspace
+      // this answers. Nothing is adopted until the recompile below succeeds,
+      // so a throw, a staged pin that moved and a compile that refuses all
+      // leave the host, and what the editor was sent, exactly as they were.
+      let resolved = workspace
+      if (options.resolveWorkspace !== undefined) {
+        try {
+          resolved = options.resolveWorkspace()
+          if (!isResolvedWorkspace(resolved)) {
+            throw new Error('the resolver did not return a workspace')
+          }
+        } catch (error) {
+          return {
+            applied: false,
+            reason: 'refused',
+            diagnostics: [
+              serverDiagnostic(
+                'YMVS320',
+                `The workspace could not be resolved again, so nothing was refreshed: ${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+              ),
+            ],
+          }
+        }
+      }
+      // What the workspace in force would be made of: a staged pin on a path
+      // it no longer names is a pin on content the refresh would drop, which a
+      // resolver that left a document or view out would otherwise strand
+      // (#656).
+      const named = new Set([
+        ...resolved.documents,
+        ...resolved.profiles,
+        ...resolved.patterns,
+        ...resolved.projections,
+        ...adopted,
+      ])
       const conflicting = Object.keys(stagedPins)
         .filter((path) => {
+          // Dropped from the workspace counts as changed, as gone does.
+          if (!named.has(path)) return true
           const held = store.read(path)
           // Gone counts as changed: the edit was staged against something that
           // is no longer there, which is what `YMVS312` says at commit.
@@ -519,12 +628,28 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
           documents: conflicting,
         }
       }
-      const recompiled = recompile()
+      // Every view file the store holds for the paths this host knows: a file
+      // that is gone drops its view, one that changed is read again, one that
+      // exists but does not load keeps what was last good (a writer caught
+      // mid-save must not make a view vanish), and a NEW one that does not
+      // load is skipped, as at mount (#656).
+      const known = new Map(views.map((view) => [view.path, view]))
+      const paths = [...new Set([...resolved.projections, ...adopted])]
+      const refreshedViews = paths.flatMap((path) => {
+        if (store.read(path) === undefined) return []
+        const summary = readViewSummary(path) ?? known.get(path)
+        return summary === undefined ? [] : [summary]
+      })
+      const recompiled = recompile({ workspace: resolved, views: refreshedViews })
       if (!recompiled.ok) {
         // The canvas keeps the last good model, as it does everywhere else a
         // recompile fails: a host asking to refresh gets told why rather than
         // having the graph blanked under its reviewer.
         return { applied: false, reason: 'refused', diagnostics: recompiled.diagnostics }
+      }
+      // A view the store no longer holds is forgotten, adopted or not.
+      for (const path of [...adopted]) {
+        if (store.read(path) === undefined) adopted.delete(path)
       }
       deliver?.frame({ kind: 'model', model, views })
       return { applied: true }

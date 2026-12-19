@@ -49,6 +49,7 @@ import {
   type EdgeLabelData,
 } from './elk-layout.js'
 import {
+  viewsThatLeft,
   type Arrangements,
   type BoxInfo,
   type Folds,
@@ -1667,6 +1668,26 @@ export function registerDragSave(
   }
 }
 
+/**
+ * A view that left the list takes its arrangement record and its queued save
+ * with it (#668): the host would only refuse a save for a view it no longer
+ * lists, and a later view with the same id must not start from a dead view's
+ * drops. Answers the list now in force, to be handed back at the next frame.
+ */
+export const forgetViewsThatLeft = (
+  known: ReadonlySet<string>,
+  listed: readonly string[],
+  arrangements: Arrangements,
+  handle: Pick<DragSaveHandle, 'forget'> | null,
+): { readonly left: readonly string[]; readonly known: ReadonlySet<string> } => {
+  const next = viewsThatLeft(known, listed)
+  for (const id of next.left) {
+    arrangements.discard(id)
+    handle?.forget(id)
+  }
+  return next
+}
+
 // What the canvas knows about its boxes that the record needs and cannot know:
 // which box is folded and what it stands for, and which is a container.
 export const boxInfoOf = (cy: Core): BoxInfo => ({
@@ -1869,6 +1890,12 @@ interface GraphCanvasProps {
    */
   readonly arrangements: Arrangements
   /**
+   * The ids of the views the model lists now. A view that was listed and is not
+   * any more has its record and queued save forgotten (#668). Absent, nothing
+   * is ever forgotten, which is what every caller did before.
+   */
+  readonly listedViewIds?: readonly string[]
+  /**
    * What the host holds in each view's sidecar, for every view (ADR 0085). The
    * record adopts a copy only where it says something the editor has neither
    * loaded nor sent.
@@ -1949,6 +1976,7 @@ export function GraphCanvas({
   showKindLabels,
   stylePreset,
   arrangements,
+  listedViewIds,
   hostedLayouts,
   hostedRoutes,
   hostedFolds,
@@ -2079,6 +2107,22 @@ export function GraphCanvas({
     }
   })
 
+  // A view that left the list takes its record and its queued save with it
+  // (#668). Declared BEFORE the flush below: the same frame that removes the
+  // open view moves `activeViewId` to '', and that flush would otherwise send
+  // the gone view's save, which the host can only refuse. Effects commit in
+  // source order, so this one has forgotten it first.
+  const knownViewsRef = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    if (listedViewIds === undefined) return
+    knownViewsRef.current = forgetViewsThatLeft(
+      knownViewsRef.current,
+      listedViewIds,
+      arrangements,
+      dragSaveHandleRef.current,
+    ).known
+  }, [listedViewIds, arrangements])
+
   // Send a pending drag-save when the active view changes, instead of
   // dropping the reviewer's last drag (#641). What is sent is the record of the
   // view that was dragged (ADR 0170), so nothing here depends on what the canvas
@@ -2092,6 +2136,7 @@ export function GraphCanvas({
   useEffect(() => {
     dragSaveHandleRef.current?.flush()
   }, [activeViewId])
+
 
   // Send a pending drag-save when the canvas goes (#641). A LAYOUT effect's
   // cleanup, not the mount effect's: on unmount React runs layout cleanups

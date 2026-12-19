@@ -391,6 +391,16 @@ describe("visualAppReducer model rendering", () => {
     expect(next.model).toBe(activeState.model);
   });
 
+  const optionB: VisualViewSummary = {
+    id: "option-b",
+    title: "Option B",
+    description: "",
+    query: { subjects: ["b"] },
+    presentation: { title: "Option B" } as VisualViewSummary["presentation"],
+    path: "projections/option-b.yaml",
+    subjectCount: 1,
+  };
+
   it("keeps the current view when the replacement model happens to open on it", () => {
     const drilled = visualAppReducer(activeState, {
       type: "view.navigated",
@@ -398,7 +408,7 @@ describe("visualAppReducer model rendering", () => {
     });
     const next = visualAppReducer(drilled, {
       type: "model.received",
-      views: [],
+      views: [optionB],
       model: model("option-b"),
     });
     expect(next.activeView).toBe("option-b");
@@ -411,7 +421,7 @@ describe("visualAppReducer model rendering", () => {
     });
     const next = visualAppReducer(drilled, {
       type: "model.received",
-      views: [],
+      views: [optionB],
       model: model("choices"),
     });
     // A mid-session recompile must not yank the reviewer back to a default view.

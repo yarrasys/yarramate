@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+### `refresh()` takes in the views the store now holds, and a deleted open view falls back to All subjects (#656, #668)
+
+**feat:** the local host built its list of views once, from the workspace it was
+given, and only a commit through it ever changed that list. A view another
+writer saved, changed or deleted while the editor was mounted was invisible to
+`refresh()`: the tree kept the old row, `showView` answered for the old
+content, and an added view could not be opened without a remount (which
+discards staged work). Now, after `{ applied: true }`, the canvas follows the
+store:
+
+- A changed view (title, query, presentation) and a deleted one are taken in by
+  every refresh, with no new option. The open view's changed query is asked
+  again.
+- A view or document another writer ADDED needs the host to say where to look:
+  the new option **`resolveWorkspace?: () => ResolvedWorkspace`** on
+  `createLocalHost` and `mountEditor` (`MountOptions`), called at the start of
+  `refresh()`. The usual one is the `workspace` of
+  `resolveWorkspaceFrom(manifest, store.list())` once its `ok` is checked (the
+  example is in CONSUMING). It must return a fresh object each call, and an
+  answer that is not a workspace refuses the refresh like a throw. What it
+  returns replaces the workspace: added documents and profiles are compiled in,
+  and views follow the new list. A view this editor created itself is kept even
+  where the manifest's patterns do not match it.
+- Layout files are not re-read by `refresh()` yet (#665): a layout another
+  writer changed is not shown, and "the canvas follows the store" is about
+  documents, profiles and views.
+- A view file that exists but does not load (a writer caught mid-save) keeps its
+  last good summary; a new file that does not load is skipped, as at mount.
+  Neither makes the refresh refuse.
+- All or nothing: if the resolver throws or answers something that is not a
+  workspace (`refused`, diagnostic `YMVS320`), the store no longer compiles
+  (`refused`), or staged work pins content that moved or that the resolver's
+  answer no longer names (`staged-against-changed-documents`), the views, the
+  workspace and the model stay exactly as they were, views still open from the
+  last good compile, and nothing is sent to the editor.
+
+**fix:** when the open view is gone from a new model (its file deleted by
+someone else, found gone by a refresh, or removed by the reviewer's own commit)
+the editor used to keep drawing its last picture with no row highlighted
+(#668). It now falls back to "All subjects" and drops that picture; a focus that
+came from the view returns to "All subjects" too. Staged work, the changeset
+and every other view are untouched. This reaches every host, the session
+server's page included: an agent deleting the open view's file now takes the
+reviewer to "All subjects". `onViewChange` is told `{ viewId: null, title:
+"All subjects" }`.
+A view that leaves the list also takes its unsent drops and its queued layout
+save with it, so a view later added under the same id starts from a fresh layout
+and no refused-save notice appears for a view the editor itself just left.
+
 ### A host is told which view is open: `onViewChange` and `view()` (#655)
 
 **feat:** a host that shows its own menu of views can now mark the one that is
@@ -32,8 +81,9 @@ handle with `view()`; both give `{ viewId: string | null, title: string }`.
   is a new one each time.
 - A callback that throws is reported (`reportError`, else the console) and does
   not stop the editor.
-- When the open view is deleted from the workspace the editor still draws its
-  last picture; the host is told `null`, because no saved view is open.
+- When the open view is deleted from the workspace (its file removed, or a
+  commit deleting it), the editor falls back to "All subjects" and the host is
+  told `{ viewId: null, title: "All subjects" }`.
 
 ## 1.45.0
 

@@ -327,16 +327,18 @@ describe('a filter answer is settled against the ask that carried its Responsibi
 
   it('records every ask, the re-ask a model frame causes included', () => {
     expect(SESSION).toContain('asksRef.current = [...asksRef.current, { query, showResponsibility }]')
+    // The re-ask moved into `handleServerFrame` (#656); a behavioural test in
+    // visual-session-frames.test.ts pins that it is recorded as well.
     expect(SESSION).toContain(
-      'showResponsibility: filterExtrasRef.current.showResponsibility',
+      'showResponsibility: env.extras.current.showResponsibility',
     )
   })
 
   it('settles the answer against its own ask, not against whatever was asked last', () => {
-    expect(SESSION).toContain('const settled = settleAsk(asksRef.current, frame.result.query)')
+    expect(SESSION).toContain('const settled = settleAsk(env.asks.current, frame.result.query)')
     expect(SESSION).toContain('showResponsibility: settled.showResponsibility')
     expect(SESSION).toContain('tie: settled.tie')
-    expect(SESSION).toMatch(/visualAppActionsForFrame\(\s*frame,\s*filterOriginRef\.current,\s*asked,\s*\)/)
+    expect(SESSION).toMatch(/visualAppActionsForFrame\(frame, env\.origin\.current, asked\)/)
   })
 
   it('the damage rule is told the memberships as well as the graph', () => {
@@ -445,5 +447,33 @@ describe('the host is told which view is open from one effect, after the opening
 
   it('hands the handle the reporter\'s own last value, so view() and the callback cannot disagree', () => {
     expect(APP).toContain('() => viewReport.current(),')
+  })
+})
+
+// #668: the record and the queued save of a view that left the list are
+// forgotten by an effect that must commit BEFORE the flush on a view switch,
+// because the frame that removes the open view also moves `activeViewId`. The
+// behaviour is tested in graph-canvas-record.test.ts; only the order is pinned.
+describe('a view that left the list is forgotten before the flush on a view switch (#668)', () => {
+  const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+
+  it('forgets in an effect declared before the view-switch flush, and the shell hands the canvas the list', () => {
+    const forgets = SOURCE.indexOf('knownViewsRef.current = forgetViewsThatLeft(')
+    const flush = SOURCE.indexOf('dragSaveHandleRef.current?.flush()\n  }, [activeViewId])')
+    expect(forgets).toBeGreaterThan(-1)
+    expect(flush).toBeGreaterThan(forgets)
+    // The effect is a real effect over the list, not a stub that returns: it
+    // reads the list the shell hands in, passes it with the record and the
+    // queue's handle, keeps what it returned for the next frame, and re-runs
+    // when the list does.
+    const effect = SOURCE.slice(SOURCE.lastIndexOf('useEffect(() => {', forgets), flush)
+    expect(effect).toContain('if (listedViewIds === undefined) return')
+    expect(effect).toContain(
+      'forgetViewsThatLeft(\n      knownViewsRef.current,\n      listedViewIds,\n      arrangements,\n      dragSaveHandleRef.current,\n    ).known',
+    )
+    expect(effect).toContain('[listedViewIds, arrangements]')
+    expect(APP).toContain('listedViewIds={listedViewIds}')
+    // One array per list, so the effect runs once per list and not per render.
+    expect(APP).toContain('state.views.map(({ id }) => id)')
   })
 })

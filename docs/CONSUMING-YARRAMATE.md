@@ -769,7 +769,7 @@ editor.view() // { viewId: 'current-state', title: 'Current state' }, or null be
 
 - `viewId: null` means no saved view is open. That covers "All subjects", a
   query an agent applied from the chat, and a view the model no longer lists
-  (the editor still draws its last picture; you are told `null`). A focus does
+  (the editor falls back to "All subjects" and you are told `null`). A focus does
   not change it: while "Focus on this" narrows the canvas, `viewId` still names
   the view it came from, and the callback is silent for the focus and for
   clearing it. Editing the query in the Query tab does not change it either:
@@ -1009,6 +1009,41 @@ commit by `YMVS312` after more effort had gone in; re-pinning their operations
 silently would be worse still, since those pins are the precondition that stops
 one author overwriting another. Refusing at the moment of divergence is the
 earliest honest answer.
+
+After `{ applied: true }` the canvas follows the store: documents, profiles and
+the list of views. A view another writer changed (its title, its query) or
+deleted is taken in by every refresh, with nothing to configure; the open view's
+changed query is asked again. A view or document another writer ADDED is found
+only if the host says where to look, with `resolveWorkspace`, called at the start
+of each refresh and replacing the workspace for the rest of the session:
+
+```ts
+const editor = mountEditor(element, {
+  store,
+  workspace,
+  resolveWorkspace: () => {
+    const resolved = resolveWorkspaceFrom(manifest, store.list())
+    if (!resolved.ok) throw new Error('workspace did not resolve')
+    return resolved.workspace
+  },
+})
+```
+
+Without it a refresh takes in changed and removed views and nothing else new. The
+resolver must return a fresh object each call, never the one it was given
+mutated: a refused refresh leaves the host holding what it held, and an object
+changed in place would stand anyway. A resolver that throws, or returns
+something that is not a workspace, refuses the refresh (`refused`, diagnostic
+`YMVS320`). One whose answer no longer names a document or view that staged work
+pins is refused as `staged-against-changed-documents`, naming it. Layout files
+are not re-read by `refresh()` yet (#665). A
+view the editor created itself stays even where the manifest's patterns do not
+reach it, and a view file that exists but does not load (a writer caught
+mid-save) keeps its last good summary. If the view that is open is gone, the
+editor falls back to "All subjects" and `onViewChange` says `viewId: null`.
+A refresh is all or nothing: one that is refused, or that finds staged work
+pinned to content that moved, leaves the views, the workspace and the model
+exactly as they were, and views still open from the last good compile.
 
 `store` is the caller's synchronous `SourceStore`; `workspace` is the caller's
 pre-resolved `ResolvedWorkspace`. The local host compiles, projects, filters,

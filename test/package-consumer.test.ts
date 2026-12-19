@@ -560,6 +560,7 @@ views:
   type OpenView,
   type RightSectionId,
 } from 'yarramate/visual-app'
+import { resolveWorkspaceFrom } from 'yarramate/tools'
 import 'yarramate/visual-app/styles.css'
 
 const options: LocalHostOptions = {
@@ -588,6 +589,24 @@ const mounted: MountedEditor = mountEditor(
 )
 
 void host
+// The shape the docs give: the manifest resolved over the store's own listing,
+// its result unwrapped, a fresh workspace each call.
+const manifest = { path: 'workspace.yaml', source: 'format: yarramate/workspace/v1' }
+const refreshing: LocalHostOptions = {
+  ...options,
+  resolveWorkspace: () => {
+    const resolved = resolveWorkspaceFrom(manifest, options.store.list())
+    if (!resolved.ok) throw new Error('workspace did not resolve')
+    return resolved.workspace
+  },
+}
+const refreshingHost: EditorHost = createLocalHost(refreshing)
+void refreshingHost
+const refreshingMount: MountedEditor = mountEditor(document.createElement('main'), {
+  ...refreshing,
+  sections,
+})
+refreshingMount.unmount()
 const saved: boolean = mounted.saveLayout()
 void saved
 const open: OpenView | null = mounted.view()

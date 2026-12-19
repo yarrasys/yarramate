@@ -4,6 +4,7 @@ import {
   applyFilter,
   arrangementTicket,
   containersUnderAnyNesting,
+  forgetViewsThatLeft,
   graphToElements,
   positionsOf,
   recordDrop,
@@ -1247,6 +1248,116 @@ describe('saveLayout through the record (#642)', () => {
     await laying
     expect(s.ask()).toBe(true)
     expect(s.calls[0]!.positions).toEqual(everything)
+    w.handle.dispose()
+  })
+})
+
+// #668: a view that leaves the list takes its record and its queued save with
+// it, so a later view with the same id starts clean and the host is never sent
+// a save it can only refuse. Run through the same record and drag-save handle
+// the canvas holds.
+describe('a view that leaves the list is forgotten (#668)', () => {
+  const both = new Set(['A', 'B'])
+
+  it('an unsent drop is forgotten, nothing is sent for it, and the same id starts clean', async () => {
+    gridEngine()
+    const w = world(canvas())
+    await w.lay()
+    w.drop('c', 777, 888)
+    expect(w.arrangements.pins('A')).not.toBeNull()
+
+    const next = forgetViewsThatLeft(both, ['B'], w.arrangements, w.handle)
+    expect(next.left).toEqual(['A'])
+    expect(w.arrangements.pins('A')).toBeNull()
+    w.handle.flush()
+    expect(w.sent).toEqual([])
+
+    // The same id comes back: a drop of one box is the whole record, not the
+    // dead view's 777,888 as well.
+    forgetViewsThatLeft(next.known, ['A', 'B'], w.arrangements, w.handle)
+    w.drop('a', 5, 6)
+    w.handle.flush()
+    expect(Object.keys(w.sent[0]!.positions)).not.toContain('c')
+    expect(w.sent[0]!.positions.a).toEqual({ x: 5, y: 6 })
+    w.handle.dispose()
+  })
+
+  it('a drop already sent is forgotten too, and the host repeating it does not bring it back', async () => {
+    gridEngine()
+    const w = world(canvas())
+    await w.lay()
+    w.drop('c', 777, 888)
+    w.handle.flush()
+    const old = w.sent[0]!
+    forgetViewsThatLeft(both, ['B'], w.arrangements, w.handle)
+    expect(w.arrangements.pins('A')).toBeNull()
+    w.arrangements.hosted(
+      'A',
+      { positions: old.positions, routes: old.routes, folds: { folded: old.folded ?? [], unfolded: old.unfolded ?? [] } },
+      () => false,
+    )
+    expect(w.arrangements.pins('A')).toBeNull()
+    w.handle.dispose()
+  })
+
+  it('the queued save is cancelled itself, whatever the record would have written', () => {
+    const cy = canvas()
+    const arrangements = createArrangements()
+    const send = vi.fn()
+    const handle = registerDragSave(
+      cy,
+      (node) => recordDrop(cy, arrangements, A, true, node),
+      send,
+    )
+    cy.getElementById('c').position({ x: 7, y: 8 })
+    cy.getElementById('c').emit('dragfree')
+    forgetViewsThatLeft(both, ['B'], arrangements, handle)
+    handle.flush()
+    expect(send).not.toHaveBeenCalled()
+    handle.dispose()
+  })
+
+  it('a view still listed keeps its drop and its queued save', async () => {
+    gridEngine()
+    const w = world(canvas())
+    await w.lay()
+    w.drop('c', 777, 888)
+    forgetViewsThatLeft(both, ['A', 'B'], w.arrangements, w.handle)
+    expect(w.arrangements.pins('A')?.positions.c).toEqual({ x: 777, y: 888 })
+    w.handle.flush()
+    expect(w.sent[0]!.positions.c).toEqual({ x: 777, y: 888 })
+    w.handle.dispose()
+  })
+
+  it('only the view that left is forgotten: another view\'s drop and its queued save stay', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy, A)
+    await w.lay()
+    w.drop('c', 777, 888)
+    w.handle.flush()
+    w.state.picture = B
+    await w.lay()
+    w.drop('d', 41, 42)
+    forgetViewsThatLeft(both, ['B'], w.arrangements, w.handle)
+    expect(w.arrangements.pins('A')).toBeNull()
+    expect(w.arrangements.pins('B')?.positions.d).toEqual({ x: 41, y: 42 })
+    w.handle.flush()
+    expect(w.sent.at(-1)!.projectionId).toBe('B')
+    w.handle.dispose()
+  })
+
+  it('the first list forgets nothing, and a list with no handle still forgets the record', async () => {
+    gridEngine()
+    const w = world(canvas())
+    await w.lay()
+    w.drop('c', 777, 888)
+    // Nothing known yet: whatever the first frame lists, nothing has left.
+    const first = forgetViewsThatLeft(new Set(), ['B'], w.arrangements, w.handle)
+    expect(first.left).toEqual([])
+    expect(w.arrangements.pins('A')).not.toBeNull()
+    forgetViewsThatLeft(new Set(['A']), [], w.arrangements, null)
+    expect(w.arrangements.pins('A')).toBeNull()
     w.handle.dispose()
   })
 })

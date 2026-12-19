@@ -8,6 +8,7 @@ import type {
   WriteOutcome,
 } from '../src/source-store.js'
 import type { ResolvedWorkspace } from '../src/workspace.js'
+import { resolveWorkspaceFrom } from '../src/workspace-resolution.js'
 import type { VisualServerFrame } from '../src/adapters/visual/wire.js'
 import type { VisualBrowserInput } from '../src/adapters/visual/protocol-contract.js'
 
@@ -906,6 +907,371 @@ describe('local host refresh', () => {
     // No model frame: the last good one stays on screen, the same posture
     // every other failing recompile takes (#349).
     expect(frames.slice(before).filter((frame) => frame.kind === 'model')).toEqual([])
+  })
+})
+
+/**
+ * #656: `refresh()` takes in what the store now holds. The host built its list
+ * of views once, from the workspace it was handed, and only a commit through
+ * it ever changed that list, so a view another writer saved, changed or
+ * deleted was invisible to a refresh: the tree kept the old row, `showView`
+ * answered for the old content, and an added view could not be opened at all.
+ */
+describe('local host refresh takes in the views the store holds (#656)', () => {
+  const KINDS = 'yarramate/core@0.1#applicationComponent'
+  const proj = (id: string, title: string, kinds = KINDS): string =>
+    `format: yarramate/projection/v1\nid: ${id}\nversion: "1.0"\nquery:\n  kinds: [${kinds}]\npresentation:\n  title: ${title}\n`
+  const BASE: Readonly<Record<string, string>> = {
+    'architecture/main.yaml': document,
+    'projections/apps.yaml': proj('apps', 'Applications'),
+    'projections/actors.yaml': proj('actors', 'Actors', 'yarramate/core@0.1#businessActor'),
+  }
+  const wsOf = (
+    projections: readonly string[],
+    documents: readonly string[] = ['architecture/main.yaml'],
+  ): ResolvedWorkspace => ({ ...workspace, projections, documents })
+  const KNOWN = wsOf(['projections/apps.yaml', 'projections/actors.yaml'])
+
+  const start = (
+    files: Readonly<Record<string, string>> = BASE,
+    ws: ResolvedWorkspace = KNOWN,
+    resolveWorkspace?: () => ResolvedWorkspace,
+  ) => {
+    const store = memoryStore(files)
+    const host = createLocalHost({
+      store,
+      workspace: ws,
+      ...(resolveWorkspace === undefined ? {} : { resolveWorkspace }),
+    })
+    const frames: VisualServerFrame[] = []
+    host.open({
+      frame: (frame) => frames.push(frame),
+      connected: () => {},
+      lost: () => {},
+      session: () => ({ lastSequence: 0, closed: false }),
+    })
+    const send = (i: VisualBrowserInput) => host.send(i)
+    return { store, host, frames, send }
+  }
+  const put = (store: ReturnType<typeof memoryStore>, path: string, source: string | null) => {
+    const outcome = store.writeAll([
+      { path, source, expected: store.read(path)?.revision ?? null },
+    ])
+    expect(outcome.ok).toBe(true)
+  }
+  const lastModel = (frames: readonly VisualServerFrame[]) => {
+    const frame = frames.filter((f) => f.kind === 'model').at(-1)
+    if (frame?.kind !== 'model') throw new Error('no model frame')
+    return frame
+  }
+  const titles = (frames: readonly VisualServerFrame[]) =>
+    lastModel(frames).views.map(({ id, title }) => `${id}:${title}`)
+  const knownView = (send: (i: VisualBrowserInput) => void, frames: VisualServerFrame[], id: string): boolean => {
+    send(input('layout.save', { projectionId: id, positions: {} }))
+    const result = frames.at(-1)
+    return result?.kind === 'layout-save-result' && result.result.ok
+  }
+
+  it('without the option, takes in a changed title and query and a removed view', () => {
+    const { store, host, frames } = start()
+    put(store, 'projections/apps.yaml', proj('apps', 'Apps, renamed', 'yarramate/core@0.1#businessActor'))
+    put(store, 'projections/actors.yaml', null)
+
+    expect(host.refresh({})).toEqual({ applied: true })
+    expect(titles(frames)).toEqual(['apps:Apps, renamed'])
+    expect(lastModel(frames).views[0]?.query).toEqual({
+      kinds: ['yarramate/core@0.1#businessActor'],
+    })
+  })
+
+  it('without the option, an ADDED view is not found (the host cannot know which file is one)', () => {
+    const { store, host, frames } = start()
+    put(store, 'projections/new.yaml', proj('new', 'New'))
+    expect(host.refresh({})).toEqual({ applied: true })
+    expect(titles(frames)).toEqual(['apps:Applications', 'actors:Actors'])
+  })
+
+  it('with the option, an added view is listed and can be worked on', () => {
+    let current = KNOWN
+    const { store, host, frames, send } = start(BASE, KNOWN, () => current)
+    expect(knownView(send, frames, 'new')).toBe(false)
+    put(store, 'projections/new.yaml', proj('new', 'New'))
+    current = wsOf([...KNOWN.projections, 'projections/new.yaml'])
+
+    expect(host.refresh({})).toEqual({ applied: true })
+    expect(titles(frames)).toEqual(['apps:Applications', 'actors:Actors', 'new:New'])
+    expect(knownView(send, frames, 'new')).toBe(true)
+  })
+
+  it('the documented one-liner works: resolveWorkspaceFrom over the store\'s own listing', () => {
+    const manifest = `format: yarramate/workspace/v1
+id: embedded
+documents:
+  - architecture/*.yaml
+profiles: []
+projections:
+  - projections/*.yaml
+adapterMappings: []
+evidence: []
+`
+    const files = { ...BASE, 'workspace.yaml': manifest }
+    const store = memoryStore(files)
+    const resolve = (): ResolvedWorkspace => {
+      const resolved = resolveWorkspaceFrom(
+        { path: 'workspace.yaml', source: store.read('workspace.yaml')!.source },
+        store.list(),
+      )
+      if (!resolved.ok) throw new Error('did not resolve')
+      return resolved.workspace
+    }
+    const host = createLocalHost({ store, workspace: resolve(), resolveWorkspace: resolve })
+    const frames: VisualServerFrame[] = []
+    host.open({ frame: (f) => frames.push(f), connected: () => {}, lost: () => {}, session: () => ({ lastSequence: 0, closed: false }) })
+    put(store, 'projections/zeta.yaml', proj('zeta', 'Zeta'))
+    expect(host.refresh({})).toEqual({ applied: true })
+    expect(titles(frames)).toContain('zeta:Zeta')
+  })
+
+  it('with the option, an added DOCUMENT is compiled in and can be written to', () => {
+    let current = KNOWN
+    const { store, host, frames, send } = start(BASE, KNOWN, () => current)
+    const extra = `format: yarramate/v1
+id: extra
+profile: yarramate/core@0.1
+concepts:
+  - id: settlement
+    kind: applicationComponent
+    name: Settlement
+relationships: []
+`
+    put(store, 'architecture/extra.yaml', extra)
+    current = wsOf(KNOWN.projections, ['architecture/main.yaml', 'architecture/extra.yaml'])
+
+    expect(host.refresh({})).toEqual({ applied: true })
+    const model = lastModel(frames).model
+    expect(model.graph.nodes.map(({ name }) => name)).toContain('Settlement')
+    expect(model.documents).toContain('architecture/extra.yaml')
+    expect(Object.keys(model.sourceDigests)).toContain('architecture/extra.yaml')
+    send(
+      input('changeset.commit', {
+        operations: [
+          { op: 'add-concept', document: 'architecture/extra.yaml', concept: { id: 'ledger2', kind: 'applicationComponent', name: 'Ledger Two' } },
+        ],
+        viewOperations: [],
+        sourceDigests: {},
+      }),
+    )
+    expect(frames.find((f) => f.kind === 'apply-result' && f.result.ok)).toBeDefined()
+  })
+
+  it('a view this editor created stays through a refresh the patterns do not reach', () => {
+    const { store, host, frames, send } = start(BASE, KNOWN, () => KNOWN)
+    send(
+      input('changeset.commit', {
+        operations: [],
+        viewOperations: [
+          {
+            op: 'write-view',
+            path: 'projections/mine.yaml',
+            projection: {
+              format: 'yarramate/projection/v1',
+              id: 'mine',
+              version: '1.0',
+              query: { kinds: [KINDS] },
+              presentation: { title: 'Mine' },
+            },
+          },
+        ],
+        sourceDigests: {},
+      }),
+    )
+    expect(titles(frames)).toContain('mine:Mine')
+
+    expect(host.refresh({})).toEqual({ applied: true })
+    expect(titles(frames)).toEqual(['apps:Applications', 'actors:Actors', 'mine:Mine'])
+
+    // Another writer deletes it: the store's say removes it, adopted or not.
+    put(store, 'projections/mine.yaml', null)
+    expect(host.refresh({})).toEqual({ applied: true })
+    expect(titles(frames)).toEqual(['apps:Applications', 'actors:Actors'])
+  })
+
+  it('a file that exists but does not load keeps the last good summary; a new one is skipped', () => {
+    let current = KNOWN
+    const { store, host, frames } = start(BASE, KNOWN, () => current)
+    put(store, 'projections/apps.yaml', 'format: yarramate/projection/v1\nid: apps\nquery: [')
+    put(store, 'projections/broken-new.yaml', 'not: a projection')
+    current = wsOf([...KNOWN.projections, 'projections/broken-new.yaml'])
+
+    expect(host.refresh({})).toEqual({ applied: true })
+    expect(titles(frames)).toEqual(['apps:Applications', 'actors:Actors'])
+  })
+
+  it('a view removed and added back with the same id in one refresh comes back with its new content', () => {
+    const { store, host, frames } = start()
+    put(store, 'projections/apps.yaml', null)
+    put(store, 'projections/apps.yaml', proj('apps', 'Applications v2', 'yarramate/core@0.1#businessActor'))
+
+    expect(host.refresh({})).toEqual({ applied: true })
+    const apps = lastModel(frames).views.find(({ id }) => id === 'apps')
+    expect(apps?.title).toBe('Applications v2')
+    expect(apps?.query).toEqual({ kinds: ['yarramate/core@0.1#businessActor'] })
+    expect(lastModel(frames).views.map(({ id }) => id)).toEqual(['apps', 'actors'])
+  })
+
+  describe('atomic: a refresh that does not apply changes nothing', () => {
+    /** A candidate that WOULD change everything: a new view and a new document. */
+    const wider = wsOf(
+      ['projections/apps.yaml', 'projections/new.yaml'],
+      ['architecture/main.yaml', 'architecture/extra.yaml'],
+    )
+    const seed: Readonly<Record<string, string>> = {
+      ...BASE,
+      'projections/new.yaml': proj('new', 'New'),
+      'architecture/extra.yaml': `format: yarramate/v1\nid: extra\nprofile: yarramate/core@0.1\nconcepts:\n  - id: settlement\n    kind: applicationComponent\n    name: Settlement\nrelationships: []\n`,
+    }
+    /** Whether a commit into the candidate's new document lands. */
+    const addToExtra = (
+      send: (i: VisualBrowserInput) => void,
+      frames: VisualServerFrame[],
+    ): boolean => {
+      const before = frames.length
+      send(
+        input('changeset.commit', {
+          operations: [
+            { op: 'add-concept', document: 'architecture/extra.yaml', concept: { id: 'ledger2', kind: 'applicationComponent', name: 'Ledger Two' } },
+          ],
+          viewOperations: [],
+          sourceDigests: {},
+        }),
+      )
+      const applied = frames.slice(before).find((f) => f.kind === 'apply-result')
+      return applied?.kind === 'apply-result' && applied.result.ok
+    }
+    /** Everything a refresh could have moved, read through the host's own answers. */
+    const unchanged = (
+      send: (i: VisualBrowserInput) => void,
+      frames: VisualServerFrame[],
+      before: number,
+    ) => {
+      expect(frames.slice(before).filter((f) => f.kind === 'model')).toEqual([])
+      expect(knownView(send, frames, 'new')).toBe(false)
+      expect(knownView(send, frames, 'actors')).toBe(true)
+      expect(addToExtra(send, frames)).toBe(false)
+    }
+
+    it('when the resolver throws, and says why', () => {
+      const { host, frames, send } = start(seed, KNOWN, () => {
+        throw new Error('manifest is unreadable')
+      })
+      const before = frames.length
+      const outcome = host.refresh({})
+      expect(outcome).toMatchObject({ applied: false, reason: 'refused' })
+      if (outcome.applied || outcome.reason !== 'refused') return
+      expect(outcome.diagnostics[0]?.code).toBe('YMVS320')
+      expect(outcome.diagnostics[0]?.message).toContain('manifest is unreadable')
+      unchanged(send, frames, before)
+    })
+
+    it('when the compile refuses', () => {
+      const broken = { ...seed, 'architecture/extra.yaml': 'format: yarramate/v1\nid: extra\n' }
+      const { host, frames, send } = start(broken, KNOWN, () => wider)
+      const before = frames.length
+      const outcome = host.refresh({})
+      expect(outcome).toMatchObject({ applied: false, reason: 'refused' })
+      unchanged(send, frames, before)
+    })
+
+    it('when staged work pins content that moved', () => {
+      const { store, host, frames, send } = start(seed, KNOWN, () => wider)
+      const staged = { 'architecture/main.yaml': store.read('architecture/main.yaml')?.revision ?? '' }
+      put(store, 'architecture/main.yaml', document.replace('name: Ledger', 'name: General Ledger'))
+      const before = frames.length
+      expect(host.refresh(staged)).toMatchObject({
+        applied: false,
+        reason: 'staged-against-changed-documents',
+      })
+      unchanged(send, frames, before)
+    })
+
+    it('a refused candidate leaves views openable: the last good compile still answers a filter', () => {
+      const broken = { ...seed, 'architecture/extra.yaml': 'format: yarramate/v1\nid: extra\n' }
+      const { host, frames, send } = start(broken, KNOWN, () => wider)
+      expect(host.refresh({})).toMatchObject({ applied: false, reason: 'refused' })
+      send(input('filter.query', { query: { kinds: ['yarramate/core@0.1#businessActor'] } }))
+      const answer = frames.at(-1)
+      expect(answer?.kind).toBe('filter-result')
+    })
+
+    it('after a refused refresh the next commit compiles the workspace the host held, not the candidate', () => {
+      const broken = { ...seed, 'architecture/extra.yaml': 'format: yarramate/v1\nid: extra\n' }
+      const { host, frames, send } = start(broken, KNOWN, () => wider)
+      expect(host.refresh({})).toMatchObject({ applied: false, reason: 'refused' })
+      const before = frames.length
+      send(
+        input('changeset.commit', {
+          operations: [
+            { op: 'add-concept', document: 'architecture/main.yaml', concept: { id: 'ledger3', kind: 'applicationComponent', name: 'Ledger Three' } },
+          ],
+          viewOperations: [],
+          sourceDigests: {},
+        }),
+      )
+      const applied = frames.slice(before).find((f) => f.kind === 'apply-result')
+      expect(applied?.kind === 'apply-result' && applied.result.ok).toBe(true)
+    })
+
+    it('when the resolver drops a document that staged work pins, it refuses and names it', () => {
+      const { store, host, frames, send } = start(seed, KNOWN, () => wsOf(KNOWN.projections, []))
+      const staged = { 'architecture/main.yaml': store.read('architecture/main.yaml')?.revision ?? '' }
+      const before = frames.length
+      expect(host.refresh(staged)).toEqual({
+        applied: false,
+        reason: 'staged-against-changed-documents',
+        documents: ['architecture/main.yaml'],
+      })
+      expect(frames.slice(before)).toEqual([])
+      expect(knownView(send, frames, 'apps')).toBe(true)
+    })
+
+    it('when the resolver drops a view that a staged edit pins, it refuses and names the view file', () => {
+      const { store, host } = start(seed, KNOWN, () => wsOf(['projections/apps.yaml']))
+      const staged = { 'projections/actors.yaml': store.read('projections/actors.yaml')?.revision ?? '' }
+      expect(host.refresh(staged)).toEqual({
+        applied: false,
+        reason: 'staged-against-changed-documents',
+        documents: ['projections/actors.yaml'],
+      })
+    })
+
+    it('a pin on a path the resolver still names, and has not moved, does not refuse', () => {
+      const { store, host } = start(seed, KNOWN, () => KNOWN)
+      const staged = {
+        'architecture/main.yaml': store.read('architecture/main.yaml')?.revision ?? '',
+        'projections/actors.yaml': store.read('projections/actors.yaml')?.revision ?? '',
+      }
+      expect(host.refresh(staged)).toEqual({ applied: true })
+    })
+
+    it('a resolver that answers something that is not a workspace is refused, not thrown', () => {
+      for (const answer of [undefined, null, {}, 'workspace', { documents: [] }]) {
+        const { host, frames } = start(seed, KNOWN, () => answer as never)
+        const before = frames.length
+        const outcome = host.refresh({})
+        expect(outcome).toMatchObject({ applied: false, reason: 'refused' })
+        if (outcome.applied || outcome.reason !== 'refused') return
+        expect(outcome.diagnostics[0]?.code).toBe('YMVS320')
+        expect(frames.slice(before)).toEqual([])
+      }
+    })
+
+    it('and the same candidate DOES apply when nothing refuses it', () => {
+      const { host, frames, send } = start(seed, KNOWN, () => wider)
+      expect(host.refresh({})).toEqual({ applied: true })
+      expect(knownView(send, frames, 'new')).toBe(true)
+      expect(knownView(send, frames, 'actors')).toBe(false)
+      expect(addToExtra(send, frames)).toBe(true)
+    })
   })
 })
 

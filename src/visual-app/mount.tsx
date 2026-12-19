@@ -254,6 +254,14 @@ export interface MountedEditor {
    * editor reads through it (ADR 0100), so this asks for a re-read rather
    * than introducing a second way in.
    *
+   * It takes in the whole store (#656): documents, profiles and the list of
+   * views. A changed or deleted view is re-read by every refresh; a view or
+   * document ADDED by another writer is found only through the host's
+   * `resolveWorkspace` option, which says where to look. If the open view is
+   * gone from what it finds, the editor falls back to "All subjects". It is
+   * all or nothing: a refresh that is refused leaves the editor exactly as it
+   * was.
+   *
    * Refuses rather than refreshing where staged operations pin content that
    * moved, naming those documents. That refusal is the point: refreshing
    * anyway would leave a reviewer editing against bytes nobody can see, to be

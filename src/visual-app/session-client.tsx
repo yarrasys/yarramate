@@ -8,6 +8,7 @@ import type {
 } from '../adapters/visual/protocol-contract.js'
 import type { YarramateOperation } from '../operations.js'
 import type { EditorHost } from './editor-host.js'
+import type { VisualServerFrame } from '../adapters/visual/wire.js'
 import {
   changesetIsEmpty,
   initialVisualAppState,
@@ -19,6 +20,7 @@ import {
   visualAppReducer,
   visualBrowserInputFor,
   type FilterSource,
+  type VisualAppAction,
   type VisualAppIntent,
   type VisualAppState,
 } from './state.js'
@@ -77,6 +79,66 @@ export interface VisualSession {
   readonly end: () => void
 }
 
+/** What `handleServerFrame` reads and writes: the session's refs, as plain cells. */
+export interface FrameEnv {
+  /** The state as frames have reduced it, including earlier frames of this tick. */
+  readonly latest: { current: VisualAppState }
+  readonly origin: { current: FilterSource }
+  readonly asks: { current: readonly Ask[] }
+  readonly extras: {
+    current: {
+      readonly nesting?: readonly NestingKind[]
+      readonly showResponsibility?: boolean
+    }
+  }
+  readonly dispatch: (action: VisualAppAction) => void
+  readonly send: (intent: VisualAppIntent) => void
+}
+
+/**
+ * One frame from the host, as the editor takes it: its actions, then the re-ask
+ * of a standing filter that the frame invalidated.
+ *
+ * A landed commit replaces the model, which invalidates the matched set every
+ * filter result described. Asking again here, off the frame that invalidated
+ * it, is what keeps a subject the reviewer just created from being hidden by a
+ * matched set resolved before it existed. The standing filter that needs
+ * re-asking is the one from BEFORE this frame, so it is read before the frame's
+ * actions are folded into `latest`, and the next frame (the answer to this
+ * very re-ask arrives inside it, and a second frame can arrive in the same
+ * tick) reads the state this one left.
+ *
+ * It lives here rather than in the transport because it is true of the editor,
+ * not of the socket: a host with no wire at all invalidates a matched set the
+ * same way.
+ */
+export const handleServerFrame = (frame: VisualServerFrame, env: FrameEnv): void => {
+  let asked: { showResponsibility?: boolean; tie?: AskTie } | undefined
+  if (frame.kind === 'filter-result') {
+    const settled = settleAsk(env.asks.current, frame.result.query)
+    asked = {
+      ...(settled.showResponsibility === undefined
+        ? {}
+        : { showResponsibility: settled.showResponsibility }),
+      ...(settled.tie === undefined ? {} : { tie: settled.tie }),
+    }
+    env.asks.current = settled.rest
+  }
+  const before = env.latest.current
+  const actions = visualAppActionsForFrame(frame, env.origin.current, asked)
+  for (const action of actions) env.dispatch(action)
+  env.latest.current = actions.reduce(visualAppReducer, before)
+  const stale = filterToReresolve(frame, before)
+  if (stale !== null) {
+    env.origin.current = stale.source
+    env.asks.current = [
+      ...env.asks.current,
+      { query: stale.query, showResponsibility: env.extras.current.showResponsibility },
+    ]
+    env.send({ kind: 'filter', query: stale.query, ...env.extras.current })
+  }
+}
+
 export const useVisualSession = (host: EditorHost): VisualSession => {
   const [state, dispatch] = useReducer(visualAppReducer, initialVisualAppState)
   const [connected, setConnected] = useState(false)
@@ -84,6 +146,14 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
   // frame carries the sequence this browser has actually seen acknowledged.
   const stateRef = useRef(state)
   stateRef.current = state
+  // The state as the frames of this tick have reduced it. `stateRef` is only
+  // as new as the last render, so a second frame in the same tick would read
+  // the state from before the first one (#656): a model frame that removed the
+  // open view, then one that listed it again, re-asked a query for a view the
+  // first had already left. Used for the re-ask only; every sender still reads
+  // the settled `stateRef`.
+  const latestRef = useRef(state)
+  latestRef.current = state
   // A filter result names what matched, never why it was asked. This records
   // the reason the browser last asked, so a result can be told apart from a
   // named view being applied. Panel is the honest default: an unsolicited
@@ -110,50 +180,18 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
   hostRef.current = host
   useEffect(() => {
     const stop = hostRef.current.open({
-      frame: (frame) => {
-        let asked: { showResponsibility?: boolean; tie?: AskTie } | undefined
-        if (frame.kind === 'filter-result') {
-          const settled = settleAsk(asksRef.current, frame.result.query)
-          asked = {
-            ...(settled.showResponsibility === undefined
-              ? {}
-              : { showResponsibility: settled.showResponsibility }),
-            ...(settled.tie === undefined ? {} : { tie: settled.tie }),
-          }
-          asksRef.current = settled.rest
-        }
-        for (const action of visualAppActionsForFrame(
-          frame,
-          filterOriginRef.current,
-          asked,
-        ))
-          dispatch(action)
-        // A landed commit replaces the model, which invalidates the matched
-        // set every filter result described. Asking again here, off the frame
-        // that invalidated it, is what keeps a subject the reviewer just
-        // created from being hidden by a matched set resolved before it
-        // existed. `stateRef` holds the state before this frame's actions
-        // commit, which is exactly right: the standing filter is the one that
-        // needs re-asking, not one this frame produced.
-        //
-        // It lives here rather than in the transport because it is true of the
-        // editor, not of the socket: a host with no wire at all invalidates a
-        // matched set the same way.
-        const stale = filterToReresolve(frame, stateRef.current)
-        if (stale !== null) {
-          filterOriginRef.current = stale.source
-          asksRef.current = [
-            ...asksRef.current,
-            { query: stale.query, showResponsibility: filterExtrasRef.current.showResponsibility },
-          ]
-          hostRef.current.send(
-            visualBrowserInputFor(
-              { kind: 'filter', query: stale.query, ...filterExtrasRef.current },
-              stateRef.current,
-            ),
-          )
-        }
-      },
+      frame: (frame) =>
+        handleServerFrame(frame, {
+          latest: latestRef,
+          origin: filterOriginRef,
+          asks: asksRef,
+          extras: filterExtrasRef,
+          dispatch,
+          // The sequence stamped on a re-ask is the settled one, as for every
+          // other input.
+          send: (intent) =>
+            hostRef.current.send(visualBrowserInputFor(intent, stateRef.current)),
+        }),
       connected: (up) => {
         // Nothing asked before the socket dropped is waiting any more: an
         // answer that comes after a reconnect was not asked for on this one.
