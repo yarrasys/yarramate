@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### A model change waits while a box is held (#667)
+
+**fix:** a model change that reached the canvas while a person was still
+holding a box (a `refresh()` that applied, or any other change to what is
+drawn) cleared the boxes and built them again under the pointer. The held box
+snapped back, and letting go recorded a box that was no longer there, or
+nothing.
+
+- While a box is held, changes to the model wait: no box is added, removed or
+  rebuilt. The viewport is not held, so Fit still moves it. When the box is let
+  go the drop is recorded first, where the person left it, and then the newest
+  state is drawn, once. Several changes during one hold draw as one.
+- A hold also ends when the release is never heard: the window loses focus,
+  the page is hidden, a touch is cancelled, or any pointer is released
+  anywhere on the page (a second finger, a click elsewhere while a touch
+  holds). The waiting changes are drawn then, so a lost release cannot leave
+  the canvas behind the model. A hold ended this way while the box is in fact
+  still held behaves as before this release: the drawing is rebuilt under the
+  pointer, and a drag that was cancelled is not recorded.
+- `onViewChange` is not held back. During a hold it can name a view whose
+  boxes are drawn only when the box is let go.
+- The rest of the editor (panels, the view list, the staged changes) follows
+  the change at once, as before. Only the drawing waits, and only for the hold.
+- A host that held back its `refresh()` while a pointer was down on the canvas
+  no longer needs to.
+
 ### Attestation claim ids changed: each sign-off now has its own identity (#679)
 
 **fix:** an attestation's claim id was `<subject>~attestation-<topic>`, so two

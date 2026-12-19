@@ -32,7 +32,7 @@ const SOURCE = readFileSync(
 const propNames = (): readonly string[] => {
   const start = SOURCE.indexOf('}: GraphCanvasProps): React.ReactElement {')
   expect(start).toBeGreaterThan(-1)
-  const open = SOURCE.lastIndexOf('export function GraphCanvas({', start)
+  const open = SOURCE.lastIndexOf('function GraphCanvasDrawing({', start)
   expect(open).toBeGreaterThan(-1)
   return SOURCE.slice(open, start)
     .split('\n')

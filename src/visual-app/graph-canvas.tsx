@@ -1813,6 +1813,101 @@ export function saveRecordNow(
   return true
 }
 
+/** Where `watchHold` listens for a release the canvas itself never hears. */
+export type HoldEnds = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
+
+/**
+ * What ends a hold besides the canvas saying `free`, and whether it is heard
+ * on the way down (capture). The pointer ones are heard on the way down so
+ * nothing on the page can swallow them. `blur` is not: heard on the way down,
+ * the window would also be told of every field inside it losing focus.
+ */
+const HOLD_ENDS: ReadonlyArray<readonly [type: string, capture: boolean]> = [
+  ['pointerup', true],
+  ['pointercancel', true],
+  ['blur', false],
+  ['visibilitychange', false],
+]
+
+/**
+ * Reports when a box is taken hold of and when it is let go (#667). Held is
+ * reported at once. Let go is reported after the release has finished: the
+ * canvas says `free` first and `dragfree` after it, in one go, and the drop is
+ * recorded on `dragfree`, so whatever waited for the release finds the drop
+ * already in the record. Answers a function that stops the watching.
+ *
+ * A release the canvas never hears (a cancelled touch, the window losing focus
+ * with the button still down, the page hidden) would leave the hold on for
+ * good and nothing would be drawn again, so `ends` (the window) ends it too.
+ * Those are reported one task later, not one microtask: a real release reaches
+ * the window as `pointerup` before the canvas has said `free` and `dragfree`,
+ * in the same task, and a microtask would run between the two and draw before
+ * the drop was recorded.
+ */
+export function watchHold(
+  cy: Core,
+  report: (held: boolean) => void,
+  ends: HoldEnds | undefined = typeof window === 'undefined' ? undefined : window,
+): () => void {
+  let held = false
+  let stopped = false
+  let ending: ReturnType<typeof setTimeout> | undefined
+  const say = (next: boolean): void => {
+    if (stopped || next === held) return
+    held = next
+    report(next)
+  }
+  const notEnding = (): void => {
+    if (ending !== undefined) clearTimeout(ending)
+    ending = undefined
+  }
+  // A hold taken before the last one's end was reported is not ended by it.
+  const grab = (): void => {
+    notEnding()
+    say(true)
+  }
+  const free = (): void => queueMicrotask(() => say(false))
+  const end = (): void => {
+    if (!held || ending !== undefined) return
+    ending = setTimeout(() => {
+      ending = undefined
+      say(false)
+    }, 0)
+  }
+  cy.on('grab', 'node', grab)
+  cy.on('free', 'node', free)
+  for (const [type, capture] of HOLD_ENDS) ends?.addEventListener(type, end, capture)
+  return () => {
+    stopped = true
+    notEnding()
+    cy.off('grab', 'node', grab)
+    cy.off('free', 'node', free)
+    for (const [type, capture] of HOLD_ENDS) ends?.removeEventListener(type, end, capture)
+  }
+}
+
+/**
+ * What the canvas is given to draw (#667). While a box is held it is what was
+ * drawn when the hold began: a model change that arrives during the hold would
+ * clear the boxes and build them again under the pointer, the held one
+ * included, and the release would then record a box that is gone. The newest
+ * props are drawn whole on the first render after the release, once, so
+ * nothing that arrived is lost and nothing is applied twice. The callbacks are
+ * never held back: they are the shell's, and the shell has moved on.
+ */
+export function drawnWhileHeld<P extends object>(held: boolean, latest: P, drawn: P): P {
+  if (!held) return latest
+  const kept = { ...drawn } as Record<string, unknown>
+  const now = latest as Record<string, unknown>
+  for (const key of new Set([...Object.keys(kept), ...Object.keys(now)])) {
+    if (typeof kept[key] === 'function' || typeof now[key] === 'function') {
+      if (key in now) kept[key] = now[key]
+      else delete kept[key]
+    }
+  }
+  return kept as P
+}
+
 const NO_HELD_FOLDS: Folds = { folded: [], unfolded: [] }
 
 interface GraphCanvasProps {
@@ -1949,6 +2044,19 @@ interface GraphCanvasProps {
     fit?: () => void,
     saveNow?: (connected: boolean) => boolean,
   ) => void
+  /** A box was taken hold of or let go (#667). `GraphCanvas` passes its own. */
+  readonly onHold?: (held: boolean) => void
+}
+
+/**
+ * The canvas as the shell mounts it: `GraphCanvasDrawing`, given nothing new to
+ * draw while a box is held (#667, `drawnWhileHeld`).
+ */
+export function GraphCanvas(props: GraphCanvasProps): React.ReactElement {
+  const [held, setHeld] = useState(false)
+  const drawnRef = useRef(props)
+  drawnRef.current = drawnWhileHeld(held, props, drawnRef.current)
+  return <GraphCanvasDrawing {...drawnRef.current} onHold={setHeld} />
 }
 
 /**
@@ -1960,7 +2068,7 @@ interface GraphCanvasProps {
  * - Wires node/edge tap handlers to call onSelect(id, type)
  * - Reflects selectedId prop as a visual highlight class on the matching element
  */
-export function GraphCanvas({
+function GraphCanvasDrawing({
   graph,
   selectedId,
   onSelect,
@@ -1997,6 +2105,7 @@ export function GraphCanvas({
   reservedTop = 0,
   folded,
   memberships,
+  onHold,
 }: GraphCanvasProps): React.ReactElement {
   const containerRef = useRef<HTMLDivElement>(null)
   const cyRef = useRef<Core | null>(null)
@@ -2047,6 +2156,8 @@ export function GraphCanvas({
   const onKindDropRef = useRef(onKindDrop)
   onKindDropRef.current = onKindDrop
   const onContextMenuRef = useRef(onContextMenu)
+  const onHoldRef = useRef(onHold)
+  onHoldRef.current = onHold
   const isInitialSyncRef = useRef(true)
   const isInitialPresentationSyncRef = useRef(true)
   const activeViewIdRef = useRef(activeViewId)
@@ -2311,6 +2422,9 @@ export function GraphCanvas({
     // routes they carried were computed for where the node was (ADR 0147).
     const disposeRoutes = registerRouteInvalidation(cy)
 
+    // Nothing new is drawn while a box is held (#667).
+    const disposeHold = watchHold(cy, (held) => onHoldRef.current?.(held))
+
     const framing = trackFraming(cy)
     framingRef.current = framing
 
@@ -2337,6 +2451,7 @@ export function GraphCanvas({
       cancelAnimationFrame(pendingFrame)
       observer.disconnect()
       disposeRoutes()
+      disposeHold()
       dragSaveHandleRef.current?.dispose()
       // Withdrawn before the instance goes, so nothing can photograph a
       // destroyed canvas.
