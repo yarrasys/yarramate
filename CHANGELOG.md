@@ -31,7 +31,7 @@ byte-identical across runs.
   costs no fact, including the claims whose ids are made from the renamed id and
   the authority of an attestation. A relationship a pattern mints is renamed
   with its instance only if it is listed too. Inputs that cannot be a rename
-  (`YMW101` to `YMW109`, among them a `moves` that is not a list) come back as a
+  (`YMW101` to `YMW107`, and `YMW109` for a `moves` that is not a list) come back as a
   typed result, not a throw. A move listed twice is one move.
 - It reads no file and runs no git, so it is not `ask --compare` (states in one
   workspace) or `ask --changed` (a git range of one workspace); the library
