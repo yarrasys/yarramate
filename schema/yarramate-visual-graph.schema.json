@@ -140,6 +140,13 @@
             "type": "string"
           }
         },
+        "supersedesRespect": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "constraints": {
           "type": "array",
           "items": {

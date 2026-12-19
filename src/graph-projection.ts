@@ -2,6 +2,7 @@ import {
   ATTESTATION_PREDICATE_PREFIX,
   parseAttestationClaimValue,
   parseConstraintExpectsValue,
+  SUPERSEDES_RESPECT_SUFFIX,
 } from './graph-claims.js'
 import type {
   GraphClaim,
@@ -49,6 +50,14 @@ export interface CanvasNode {
   readonly folder: string | null
   readonly distinctFrom: readonly string[] // refs
   readonly supersedes: readonly string[] // refs
+  /**
+   * The respect of each scoped succession (ADR 0109), keyed by the predecessor
+   * the list above names. Absent when no entry is scoped, so a node without a
+   * scoped succession is what it was before. The list edit needs it: an update
+   * can only retract the whole list, so a client that does not hold the respect
+   * cannot write the untouched entries back.
+   */
+  readonly supersedesRespect?: Readonly<Record<string, string>>
   readonly constraints: ReadonlyArray<{
     readonly id: string
     readonly ref: string
@@ -261,6 +270,19 @@ const projectConcept = (
       }
     })
 
+  const supersedesClaims = claims.filter((claim) => claim.predicate === LINEAGE_SUPERSEDES_PREDICATE)
+  // The respect rides a claim of its own whose id is the succession claim's,
+  // suffixed (compiler.ts); read it back by that correlation.
+  const respects = new Map<string, string>()
+  for (const succession of supersedesClaims) {
+    const respect = claims.find((claim) => claim.id === `${succession.id}${SUPERSEDES_RESPECT_SUFFIX}`)
+    if (respect !== undefined) respects.set(claimRef(succession), claimValue(respect))
+  }
+  const supersedesRespect =
+    respects.size === 0
+      ? undefined
+      : Object.fromEntries([...respects].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)))
+
   return {
     id: subjectId,
     localId: authoredIdOf(subjectId),
@@ -286,10 +308,8 @@ const projectConcept = (
       .filter((claim) => claim.predicate === IDENTITY_DISTINCT_FROM_PREDICATE)
       .map(claimRef)
       .sort(),
-    supersedes: claims
-      .filter((claim) => claim.predicate === LINEAGE_SUPERSEDES_PREDICATE)
-      .map(claimRef)
-      .sort(),
+    supersedes: supersedesClaims.map(claimRef).sort(),
+    ...(supersedesRespect === undefined ? {} : { supersedesRespect }),
     constraints,
     references: claims
       .filter((claim) => claim.predicate === REFERENCE_REFERS_TO_PREDICATE)
