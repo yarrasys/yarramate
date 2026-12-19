@@ -142,8 +142,12 @@ export interface MountOptions extends LocalHostOptions {
    * lists no view under is ignored and the editor opens where it always has.
    * A page deep-linking into the editor passes what its URL says here rather
    * than reaching for the rail.
+   *
+   * `null` opens on "All subjects" (#654); omitted keeps the opening view the
+   * host chose. `onViewChange` is then told `{ viewId: null, title: "All
+   * subjects" }` once, and not the view the session opened on first.
    */
-  readonly view?: string
+  readonly view?: string | null
   /**
    * The host's branding (#546, ADR 0158): the product name in the authority
    * mark, a logo and short name beside the title, one accent colour for the
@@ -228,8 +232,17 @@ export interface MountedEditor {
    * ADR 0152). Reading, so a viewer accepts it. False for an id the model
    * lists no view under, and before the model arrives - a host that wants
    * the opening view chosen for it passes `view` at mount instead.
+   *
+   * `null` opens "All subjects" (#654): the tree's row of that name, and the
+   * value `view()` and `onViewChange` report for it, so a host can hand back
+   * what it was told. `true` when it did; already on it, `true` and nothing
+   * is told twice (as for the view already open). Unlike the row, a standing
+   * focus is cleared to the whole model, not back to the view it narrowed:
+   * the row's way back is the focus's one escape, which a host asking for the
+   * whole model has not asked for. `''` is no view and answers `false`. A
+   * viewer accepts it; before the first model, and after `unmount`, `false`.
    */
-  readonly showView: (viewId: string) => boolean
+  readonly showView: (viewId: string | null) => boolean
   /**
    * Replaces the per-subject marks wholesale (#314, ADR 0119) - never a
    * merge: the map handed here is the map drawn, and `{}` clears every mark.
@@ -417,7 +430,7 @@ export function mountEditorWith(
   readOnly?: boolean,
   decorations?: DecorationMap,
   onDelegateQuestion?: (question: VisualQuestionDelegatePayload) => void,
-  view?: string,
+  view?: string | null,
   onFirstModel?: () => void,
 ): MountedEditor
 export function mountEditorWith(
@@ -427,7 +440,7 @@ export function mountEditorWith(
   readOnly = false,
   decorations?: DecorationMap,
   onDelegateQuestion?: (question: VisualQuestionDelegatePayload) => void,
-  view?: string,
+  view?: string | null,
   onFirstModel?: () => void,
 ): MountedEditor {
   if (third !== undefined && !Array.isArray(third)) {
@@ -495,7 +508,7 @@ const renderShell = (
   readOnly: boolean,
   decorations?: DecorationMap,
   onDelegateQuestion?: (question: VisualQuestionDelegatePayload) => void,
-  view?: string,
+  view?: string | null,
   onFirstModel?: () => void,
   branding?: Branding,
   panes: Pick<

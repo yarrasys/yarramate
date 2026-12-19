@@ -60,6 +60,8 @@ export interface VisualSession {
     showResponsibility?: boolean,
   ) => void
   readonly clearFilter: () => void
+  /** What a host's `showView(null)` runs (#654): the whole model, whatever stands. */
+  readonly showAllSubjects: () => void
   readonly setQuickFilterText: (text: string) => void
   readonly stageViewChange: (operation: VisualViewOperation) => void
   /** One subject into or out of a view's own membership list, composed on top
@@ -279,6 +281,10 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
     dispatch({ type: 'filter.cleared' })
   }, [])
 
+  const showAllSubjects = useCallback(() => {
+    dispatch({ type: 'filter.cleared', toAll: true })
+  }, [])
+
   const setQuickFilterText = useCallback((text: string) => {
     dispatch({ type: 'quickFilter.changed', text })
   }, [])
@@ -350,6 +356,7 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
     navigate,
     filter,
     clearFilter,
+    showAllSubjects,
     setQuickFilterText,
     stageViewChange,
     stageViewMembership,

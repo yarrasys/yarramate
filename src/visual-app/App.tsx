@@ -1535,7 +1535,8 @@ export const App = ({
    * once, through the same navigation the rail runs, and ignored when the
    * model lists no such view - the editor then opens where it always has.
    */
-  readonly initialView?: string;
+  /** A view id, or `null` for "All subjects" (#654); omitted keeps the host's own. */
+  readonly initialView?: string | null;
   /** Called once when the first model lands (#532, ADR 0155). */
   readonly onFirstModel?: () => void;
   /**
@@ -1578,6 +1579,7 @@ export const App = ({
     navigate,
     filter,
     clearFilter,
+    showAllSubjects,
     setQuickFilterText,
     stageViewChange,
     stageViewMembership,
@@ -1707,9 +1709,10 @@ export const App = ({
         () => canvasFitRef.current?.(),
         () => canvasSaveRef.current?.(connectedRef.current) ?? false,
         () => viewReport.current(),
+        showAllSubjects,
       ),
     );
-  }, [onReady, navigate, viewReport]);
+  }, [onReady, navigate, viewReport, showAllSubjects]);
 
   // The host hears every settled pane change and every new staged count
   // (#619), through the latest callbacks it passed. A layout effect, so a
@@ -1738,16 +1741,30 @@ export const App = ({
   // lands, and only if the model lists it. The same navigation the rail runs,
   // so the host is told where the reviewer starts as it is told where they go.
   const initialViewApplied = useRef(false);
+  // Set by the effect below when the host opens on "All subjects" over a view
+  // the session opened on: that view's query is not asked (#654).
+  const skipOpeningView = useRef(false);
   useEffect(() => {
     if (initialViewApplied.current || initialView === undefined) return;
     if (state.model === null) return;
     initialViewApplied.current = true;
+    if (initialView === null) {
+      // "All subjects" (#654). The view the session opened on is not asked for,
+      // let alone told, on its way out: the commit that still shows it is held
+      // and the view-applying effect below skips this one commit.
+      holdOpening(viewReport, state, initialView);
+      if (state.activeView !== "") {
+        skipOpeningView.current = true;
+        showAllSubjects();
+      }
+      return;
+    }
     if (state.views.some((view) => view.id === initialView)) {
       // The first report waits the one commit this navigation takes (#655).
       holdOpening(viewReport, state, initialView);
       navigate(initialView);
     }
-  }, [initialView, state.model, state.views, state.activeView, navigate]);
+  }, [initialView, state.model, state.views, state.activeView, navigate, showAllSubjects]);
 
   // Which view is open, told to the host (#655). The value is derived from
   // state (`openViewOf`: what is SHOWN, never what is asked for), compared with
@@ -1843,6 +1860,10 @@ export const App = ({
   // back to "All" re-arms the view the reviewer left.
   const appliedViewRef = useRef<string | null>(null);
   useEffect(() => {
+    if (skipOpeningView.current) {
+      skipOpeningView.current = false;
+      return;
+    }
     if (state.activeView === "") {
       appliedViewRef.current = null;
       // Leaving every view: what the person changed in the folds was never

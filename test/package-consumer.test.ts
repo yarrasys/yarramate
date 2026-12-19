@@ -616,6 +616,16 @@ const mountedWithView: MountedEditor = mountEditor(document.createElement('main'
   onViewChange: (view: OpenView) => void view.viewId,
 })
 void mountedWithView
+// A host hands back what it was told: null is All subjects (#654).
+const showedAll: boolean = mounted.showView(null)
+const handedBack: boolean = mounted.showView(open === null ? null : open.viewId)
+void showedAll
+void handedBack
+const mountedOnAll: MountedEditor = mountEditor(document.createElement('main'), {
+  ...mountOptions,
+  view: null,
+})
+mountedOnAll.unmount()
 mounted.unmount()
 `,
         )

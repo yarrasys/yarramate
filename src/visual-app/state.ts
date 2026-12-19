@@ -252,7 +252,15 @@ export type VisualAppAction =
       /** Set where the answer could not be tied to a single ask (see `settleAsk`). */
       readonly tie?: AskTie;
     }
-  | { readonly type: "filter.cleared" }
+  | {
+      readonly type: "filter.cleared";
+      /**
+       * A host asked for "All subjects" itself (#654): clear a standing focus
+       * to the whole model rather than back to the view it narrowed. The
+       * tree's row sends the plain action, which is the focus's one escape.
+       */
+      readonly toAll?: boolean;
+    }
   | { readonly type: "quickFilter.changed"; readonly text: string }
   | {
       readonly type: "changeset.staged";
@@ -761,7 +769,7 @@ const transition = (
       // everything would throw away the view the reviewer was working in,
       // which is the context the focus was a detour from. Still ONE escape,
       // as the request asked - the same item, restoring rather than resetting.
-      if (state.focusReturn !== null) {
+      if (state.focusReturn !== null && action.toAll !== true) {
         return {
           ...state,
           activeFilter: state.focusReturn.activeFilter,
@@ -1202,8 +1210,13 @@ const openView = (
 export const holdOpening = (
   reporter: { readonly hold: () => void },
   state: Pick<VisualAppState, "activeView" | "views">,
-  initialView: string,
+  initialView: string | null,
 ): void => {
+  // `null` opens "All subjects" (#654), which is `activeView` "".
+  if (initialView === null) {
+    if (state.activeView !== "") reporter.hold();
+    return;
+  }
   // The shell ignores a view the model does not list, so nothing moves.
   if (!state.views.some(({ id }) => id === initialView)) return;
   if (state.activeView !== initialView) reporter.hold();
