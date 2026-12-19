@@ -542,9 +542,14 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       // the revision the reviewer staged against.
       const moved = new Set(movedViews.map(({ path }) => path))
       const before = views
-      views = views.map((view) =>
-        moved.has(view.path) ? (readViewSummary(view.path) ?? view) : view,
-      )
+      // A view whose file is gone (or no longer loads) is no longer listed,
+      // as the first list skips it: the tree must not name a file that is not
+      // there.
+      views = views.flatMap((view) => {
+        if (!moved.has(view.path)) return [view]
+        const read = readViewSummary(view.path)
+        return read === undefined ? [] : [read]
+      })
       if (recompile().ok) deliver?.frame({ kind: 'model', model, views })
       else views = before
       return
@@ -808,6 +813,8 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
             choices: false,
             navigation: true,
             transcript: false,
+            // Every `layout.save` is answered, in order (#660).
+            layoutSaveResults: true,
           },
           webSocketUrl: '',
           model,

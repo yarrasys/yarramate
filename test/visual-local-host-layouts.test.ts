@@ -595,6 +595,18 @@ describe('a staged view is not committed over a file another writer changed sinc
     expect(w.held.has(PATH)).toBe(false)
   })
 
+  it('a view whose file was removed elsewhere is no longer listed once the refusal is answered (N4 of the review of #684)', () => {
+    const w = start()
+    w.elsewhere(PATH, null)
+    const write = { op: 'write-view', path: PATH, projection: parse(proj('actors', 'Mine', 'yarramate/core@0.1#businessActor')) }
+    const answered = send(w, commit([write], { [PATH]: '1' }))
+    expect(answered.map((f) => f.kind)).toEqual(['apply-result', 'model'])
+    const model = answered[1]
+    if (model?.kind !== 'model') return
+    expect(model.views.map((view) => view.path)).not.toContain(PATH)
+    expect(model.views.map((view) => view.path)).toContain('projections/apps.yaml')
+  })
+
   it('one changed view refuses the whole batch, the model half included', () => {
     const w = start()
     w.elsewhere(PATH, OTHER)

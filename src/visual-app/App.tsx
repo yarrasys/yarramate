@@ -1593,7 +1593,11 @@ export const App = ({
     redoChangeset,
     commitChangeset,
     end,
-  } = useVisualSession(host, (result) => settleLayoutSave(arrangements, result));
+  } = useVisualSession(host, {
+    result: (result) => settleLayoutSave(arrangements, result),
+    declared: () => arrangements.declared(),
+    gone: () => arrangements.unanswered(),
+  });
 
   // Resolved once per mount: the strip reads the names, the shell style the
   // accent. A blank name or an unpublishable prefix throws here, at mount,
@@ -1675,10 +1679,6 @@ export const App = ({
   // sent into a dropped socket goes nowhere, and the method says so.
   const connectedRef = useRef(connected);
   connectedRef.current = connected;
-  // No answer is coming for a save sent into a connection that went (#660).
-  useEffect(() => {
-    if (!connected) arrangements.unanswered();
-  }, [connected, arrangements]);
 
   // What the host's pointer reads at call time (#297, ADR 0118). Refreshed
   // every render rather than captured when the pointer was handed up, so a

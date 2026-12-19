@@ -27,11 +27,42 @@ layout file (#665), lost their drops the same way. Now:
   save is still not tried again.
 - `layout-save-result` names the view it answers (`result.projectionId`,
   optional). The local host and the session server send it. A host of your own
-  should answer every `layout.save` once and name the view; without the name
-  the editor matches an answer only while one view has a save unanswered, and a
-  host that sends no answer at all is read by its next `model` frame instead.
-  Until a save is answered, a layout copy the host delivers is drawn under the
-  boxes that save carried.
+  should answer every `layout.save` once, in order, and name the view; an answer
+  that names none is for the oldest save still unanswered, across views. Until a
+  save is answered, a layout copy the host delivers is drawn under the boxes
+  that save carried. At most 64 saves wait at once; past that the oldest is
+  taken as landed and its answer is let by.
+- **A host can say it answers:** `capabilities.layoutSaveResults` (optional,
+  additive) on the snapshot a `ready` frame carries. Declaring it promises one
+  `layout-save-result` per `layout.save`, in the order sent, naming the view
+  (`projectionId`, recommended). The local host and the session server declare
+  it, so a first save that is refused (another writer changed the layout file
+  after the editor read it) keeps its drops, and the next save writes them. The
+  declaration is read from each connection's `ready`; a dropped connection
+  starts over. A host that declares it and never answers costs what an
+  unanswering host cost before this change: the boxes of the last 64 saves are
+  held over the host's copies until 64 later saves push them out, and the next
+  save writes the reviewer's position over another writer's change to them.
+- **A host that says nothing gets what it had before, until it answers:** a save
+  counts as landed when it is sent, and the next copy it delivers is drawn as it
+  is, whatever another writer did to a box the reviewer moved. The editor keeps
+  saves for an answer only once the host has answered one on this connection.
+  So **for a host that does not declare it, the first save of a connection has
+  the old behaviour even if the host answers**: if that save is refused, its
+  drops are not kept. A dropped connection starts over. A copy that hands back
+  exactly what a save sent says that save, and every earlier save of the view,
+  landed; it stays in line for its own answer, so a refusal after it does not
+  take a later save's drops with it.
+- "The host's copy" is whatever the host delivers. The session server delivers
+  its memory, not the disk, so a disk edit made while the editor was away is not
+  in it and is replaced by the save that follows a reconnect; no notice is
+  raised on that path.
+- "The boxes you moved stay where you put them" is true of the record. If the
+  other writer folded a container that holds one of those boxes, the fold hides
+  it on screen; it is still kept and written with the next save.
+- On the local host, a view whose file another writer removed is no longer
+  listed once the commit that named it is refused with `YMVS312` (the tree used
+  to keep naming a file that was gone until the next refresh).
 
 **fix:** on the local host, a staged view change (a delete or a rewrite) is no
 longer committed over a view file another writer changed after it was staged

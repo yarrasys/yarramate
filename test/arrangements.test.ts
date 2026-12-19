@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   contentKey,
   createArrangements,
+  FLIGHTS_KEPT,
   layoutPayload,
   settleLayoutSave,
   unpiled,
@@ -888,7 +889,9 @@ describe('which views left the list (#668)', () => {
 
 // #660: a drop is written when its save lands, not when it is sent. Until the
 // host answers, and after it refuses, a copy the host comes back with is drawn
-// under the drop instead of over it.
+// under the drop instead of over it. Only for a host known to answer: one that
+// has not answered yet is taken to land a save when it is sent (the review of
+// #684, B1).
 describe('a drop is written when its save lands (#660)', () => {
   const copy = (positions: Record<string, { x: number; y: number }>) => ({
     positions,
@@ -896,12 +899,17 @@ describe('a drop is written when its save lands (#660)', () => {
     folds: undefined,
   })
   const other = { ...laid, a: at(500, 500), b: at(501, 501) }
-  const dropped = () => {
+  /** A host that has answered a save on this connection. */
+  const answering = () => {
     const arrangements = createArrangements()
-    arrangements.placed('v', laid, null, {}, PLAIN)
-    arrangements.hosted('v', copy(laid), () => false)
-    arrangements.dropped('v', { a: at(1, 1) }, new Set(['e1']), PLAIN)
-    arrangements.save('v', ORDER, FOLDS)
+    arrangements.settled(undefined, true)
+    return arrangements
+  }
+  const dropped = (arrangements = answering(), view = 'v') => {
+    arrangements.placed(view, laid, null, {}, PLAIN)
+    arrangements.hosted(view, copy(laid), () => false)
+    arrangements.dropped(view, { a: at(1, 1) }, new Set(['e1']), PLAIN)
+    arrangements.save(view, ORDER, FOLDS)
     return arrangements
   }
 
@@ -931,14 +939,26 @@ describe('a drop is written when its save lands (#660)', () => {
     expect(arrangements.pins('v')?.positions.a).toEqual(at(9, 9))
   })
 
-  it('the host handing a save back says it landed, for a host that sends no answer', () => {
-    const arrangements = createArrangements()
+  it('the edges a save in the air carried are not taken from a copy, nor are its boxes', () => {
+    const arrangements = dropped()
+    const routes = { e1: { points: [at(0, 0)], labelAt: null }, e2: { points: [at(1, 1)], labelAt: null } }
+    arrangements.hosted('v', { positions: other, routes, folds: undefined }, () => false)
+    expect(Object.keys(arrangements.pins('v')!.routes)).toEqual(['e2'])
+    // Once it landed the host's route is the host's.
+    arrangements.settled('v', true)
+    arrangements.hosted('v', { positions: { ...other, c: at(5, 5) }, routes, folds: undefined }, () => false)
+    expect(Object.keys(arrangements.pins('v')!.routes).sort()).toEqual(['e1', 'e2'])
+  })
+
+  it('the host handing a save back says it landed: it holds nothing off, and stays in the queue for its answer', () => {
+    const arrangements = answering()
     arrangements.placed('v', laid, null, {}, PLAIN)
     arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
     const sent = arrangements.save('v', ORDER, FOLDS)!
     expect(arrangements.flying()).toEqual(['v'])
     arrangements.hosted('v', { positions: sent.positions, routes: sent.routes, folds: sent.folds ?? undefined }, () => false)
     expect(arrangements.flying()).toEqual([])
+    expect(arrangements.queued()).toBe(1)
     arrangements.hosted('v', copy(other), () => false)
     expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
   })
@@ -958,51 +978,333 @@ describe('a drop is written when its save lands (#660)', () => {
     expect(() => arrangements.settled('nobody', false)).not.toThrow()
   })
 
-  it('a connection that went leaves every unanswered save unwritten', () => {
+  it('a connection that went leaves every unanswered save unwritten, and the host unproven', () => {
     const arrangements = dropped()
     arrangements.unanswered()
     expect(arrangements.flying()).toEqual([])
+    expect(arrangements.queued()).toBe(0)
     // A late answer for it has nothing to take the drop away with.
     arrangements.settled('v', true)
     arrangements.hosted('v', copy(other), () => false)
     expect(arrangements.pins('v')?.positions.a).toEqual(at(1, 1))
+    // On the new connection a save is kept only once the host has answered.
+    const fresh = dropped()
+    fresh.unanswered()
+    fresh.dropped('v', { b: at(2, 2) }, none, PLAIN)
+    fresh.save('v', ORDER, FOLDS)
+    expect(fresh.queued()).toBe(0)
   })
 
   it('a send put back by restore is not waiting for an answer, and a discard hands nothing back', () => {
-    const arrangements = createArrangements()
+    const arrangements = answering()
     arrangements.placed('v', laid, null, {}, PLAIN)
     arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
     const before = arrangements.snapshot('v')
     arrangements.save('v', ORDER, FOLDS)
     arrangements.restore('v', before)
     expect(arrangements.flying()).toEqual([])
+    expect(arrangements.queued()).toBe(0)
     arrangements.save('v', ORDER, FOLDS)
     arrangements.discard('v')
     // The answer still has a save to answer, so a later one stays in step.
-    expect(arrangements.flying()).toEqual(['v'])
+    expect(arrangements.queued()).toBe(1)
     arrangements.settled('v', false)
     arrangements.hosted('v', copy(other), () => false)
     expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
   })
 
-  it('an answer goes to the view it names, or to the only view waiting, and to none where that is a guess', () => {
-    const arrangements = createArrangements()
-    for (const view of ['v', 'w']) {
-      arrangements.placed(view, laid, null, {}, PLAIN)
-      arrangements.dropped(view, { a: at(1, 1) }, none, PLAIN)
-      arrangements.save(view, ORDER, FOLDS)
-    }
-    settleLayoutSave(arrangements, { ok: false })
-    expect([...arrangements.flying()].sort()).toEqual(['v', 'w'])
-    settleLayoutSave(arrangements, { ok: false, projectionId: 'w' })
-    expect(arrangements.flying()).toEqual(['v'])
-    settleLayoutSave(arrangements, { ok: true })
-    expect(arrangements.flying()).toEqual([])
-    // w was refused, v landed.
-    arrangements.hosted('w', copy(other), () => false)
-    arrangements.hosted('v', copy(other), () => false)
-    expect(arrangements.pins('w')?.positions.a).toEqual(at(1, 1))
+  it('Discard with a save unanswered: a refusal hands back nothing, and the next answers stay in step', () => {
+    const arrangements = dropped()
+    arrangements.discard('v')
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.dropped('v', { c: at(3, 3) }, none, PLAIN)
+    arrangements.save('v', ORDER, FOLDS)
+    arrangements.settled('v', false)
+    arrangements.settled('v', false)
+    arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+    arrangements.hosted('v', copy({ ...laid, a: at(500, 500), c: at(502, 502) }), () => false)
+    // The discarded drop of a is not the reviewer's any more; the second save's c is.
     expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+    expect(arrangements.pins('v')?.positions.c).toEqual(at(3, 3))
+  })
+
+  describe('a host that never answers (the review of #684, B1)', () => {
+    it('is not asked to: a save is landed when it is sent, and a copy the host shows next is drawn', () => {
+      const arrangements = createArrangements()
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.hosted('v', copy(laid), () => false)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      expect(arrangements.flying()).toEqual([])
+      expect(arrangements.queued()).toBe(0)
+      // Another writer moved a box this editor dropped, and the host shows it.
+      arrangements.hosted('v', copy(other), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+      // The next save does not write the old position over theirs.
+      arrangements.dropped('v', { c: at(7, 7) }, none, PLAIN)
+      expect(arrangements.save('v', ORDER, FOLDS)!.positions).toEqual({ ...other, c: at(7, 7) })
+    })
+
+    it('stays that way however many saves go unanswered: nothing is kept', () => {
+      const arrangements = createArrangements()
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      for (let i = 0; i < FLIGHTS_KEPT * 3; i += 1) {
+        arrangements.dropped('v', { a: at(i, i) }, none, PLAIN)
+        arrangements.save('v', ORDER, FOLDS)
+      }
+      expect(arrangements.queued()).toBe(0)
+    })
+
+    it('is trusted from its first answer: what is sent after it is kept, and the answers owed for what went before are let by', () => {
+      const arrangements = createArrangements()
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      // The answer to the first, which was not kept: the host answers.
+      arrangements.settled('v', true)
+      arrangements.dropped('v', { c: at(3, 3) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      expect(arrangements.queued()).toBe(1)
+      // The second save's answer is not the third's, even refused.
+      arrangements.settled('v', false)
+      expect(arrangements.flying()).toEqual(['v'])
+      // The third's own answer, refused, hands c back.
+      arrangements.settled('v', false)
+      expect(arrangements.flying()).toEqual([])
+      arrangements.hosted('v', copy({ ...laid, a: at(500, 500), b: at(501, 501), c: at(502, 502) }), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+      expect(arrangements.pins('v')?.positions.b).toEqual(at(501, 501))
+      expect(arrangements.pins('v')?.positions.c).toEqual(at(3, 3))
+    })
+
+    it('a connection that went owes nothing from before: the answers of the next one are counted afresh', () => {
+      const arrangements = createArrangements()
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      arrangements.unanswered()
+      arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      arrangements.settled('v', true)
+      arrangements.dropped('v', { c: at(3, 3) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      // The answer to the third is its own, not one left over from before.
+      arrangements.settled('v', false)
+      expect(arrangements.flying()).toEqual([])
+      arrangements.hosted('v', copy({ ...laid, c: at(502, 502) }), () => false)
+      expect(arrangements.pins('v')?.positions.c).toEqual(at(3, 3))
+    })
+
+    it('the first save of a connection has that behaviour even on a host that answers: refused, its drops are not kept', () => {
+      const arrangements = createArrangements()
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      arrangements.settled('v', false)
+      arrangements.hosted('v', copy(other), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+    })
+  })
+
+  describe('a host that declares it answers every save in its ready frame', () => {
+    const firstSave = (arrangements: ReturnType<typeof createArrangements>) => {
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.hosted('v', copy(laid), () => false)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      return arrangements.save('v', ORDER, FOLDS)!
+    }
+
+    it('keeps the first save of the connection for its answer, and a refusal hands its drops back', () => {
+      const arrangements = createArrangements()
+      arrangements.declared()
+      firstSave(arrangements)
+      expect(arrangements.queued()).toBe(1)
+      arrangements.hosted('v', copy(other), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(1, 1))
+      arrangements.settled('v', false)
+      arrangements.hosted('v', copy({ ...other, c: at(5, 5) }), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(1, 1))
+      // The next save writes it, over what the other writer left.
+      expect(arrangements.save('v', ORDER, FOLDS)!.positions).toEqual({ ...other, c: at(5, 5), a: at(1, 1) })
+      arrangements.settled('v', true)
+      arrangements.hosted('v', copy({ ...laid, a: at(9, 9) }), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(9, 9))
+    })
+
+    it('owes nothing: the answer to a save is its own, from the first', () => {
+      const arrangements = createArrangements()
+      arrangements.declared()
+      firstSave(arrangements)
+      arrangements.settled('v', true)
+      expect(arrangements.queued()).toBe(0)
+      arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      arrangements.settled('v', false)
+      arrangements.hosted('v', copy({ ...laid, b: at(501, 501) }), () => false)
+      expect(arrangements.pins('v')?.positions.b).toEqual(at(2, 2))
+    })
+
+    it('does not survive the connection: the next one is unproven until its ready declares again', () => {
+      const arrangements = createArrangements()
+      arrangements.declared()
+      arrangements.unanswered()
+      firstSave(arrangements)
+      expect(arrangements.queued()).toBe(0)
+      arrangements.declared()
+      arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      expect(arrangements.queued()).toBe(1)
+    })
+
+    it('a host that never declares is as it was: unproven until it answers', () => {
+      const arrangements = createArrangements()
+      firstSave(arrangements)
+      expect(arrangements.queued()).toBe(0)
+      arrangements.settled('v', false)
+      arrangements.hosted('v', copy(other), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+    })
+
+    it('declaring and then never answering costs B1 again, bounded: a drop is held off until 64 saves have followed it', () => {
+      const arrangements = createArrangements()
+      arrangements.declared()
+      firstSave(arrangements)
+      arrangements.hosted('v', copy(other), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(1, 1))
+      for (let i = 0; i < FLIGHTS_KEPT; i += 1) {
+        arrangements.dropped('v', { b: at(2 + i, 2 + i) }, none, PLAIN)
+        arrangements.save('v', ORDER, FOLDS)
+      }
+      expect(arrangements.queued()).toBe(FLIGHTS_KEPT)
+      // The first save has left the queue, taken as landed: its box follows the other writer again.
+      arrangements.hosted('v', copy({ ...other, a: at(600, 600) }), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(600, 600))
+    })
+  })
+
+  describe('an answer that names no view (the review of #684, S1)', () => {
+    it('is for the oldest save unanswered, whatever view it was for', () => {
+      const arrangements = answering()
+      dropped(arrangements, 'v')
+      dropped(arrangements, 'w')
+      expect([...arrangements.flying()].sort()).toEqual(['v', 'w'])
+      arrangements.settled(undefined, false)
+      expect(arrangements.flying()).toEqual(['w'])
+      arrangements.settled(undefined, true)
+      expect(arrangements.flying()).toEqual([])
+      // v was refused, w landed.
+      arrangements.hosted('v', copy(other), () => false)
+      arrangements.hosted('w', copy(other), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(1, 1))
+      expect(arrangements.pins('w')?.positions.a).toEqual(at(500, 500))
+    })
+
+    it('one that names a view is for the oldest save of that view', () => {
+      const arrangements = answering()
+      dropped(arrangements, 'v')
+      dropped(arrangements, 'w')
+      settleLayoutSave(arrangements, { ok: false, projectionId: 'w' })
+      expect(arrangements.flying()).toEqual(['v'])
+      settleLayoutSave(arrangements, { ok: true })
+      expect(arrangements.flying()).toEqual([])
+      arrangements.hosted('w', copy(other), () => false)
+      arrangements.hosted('v', copy(other), () => false)
+      expect(arrangements.pins('w')?.positions.a).toEqual(at(1, 1))
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+    })
+
+    it('a view forgotten keeps its place in the queue, and hands nothing to one that returns under its id', () => {
+      const arrangements = answering()
+      dropped(arrangements, 'v')
+      dropped(arrangements, 'w')
+      arrangements.forget('v')
+      expect(arrangements.flying()).toEqual(['w'])
+      // The view comes back under its id, then the answer to its old save comes.
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.settled(undefined, false)
+      expect(arrangements.queued()).toBe(1)
+      arrangements.hosted('v', copy(other), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+    })
+  })
+
+  describe('an echo before the answer (the review of #684, S2)', () => {
+    it('leaves the answers in step: a later refusal still hands its drop back', () => {
+      const arrangements = answering()
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.hosted('v', copy(laid), () => false)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      const one = arrangements.save('v', ORDER, FOLDS)!
+      // The host's next copy is exactly what the first save sent.
+      arrangements.hosted('v', { positions: one.positions, routes: one.routes, folds: one.folds ?? undefined }, () => false)
+      arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      // The answers come: the first landed, the second was refused.
+      arrangements.settled('v', true)
+      arrangements.settled('v', false)
+      arrangements.hosted('v', copy({ ...laid, a: at(500, 500), b: at(501, 501) }), () => false)
+      expect(arrangements.pins('v')?.positions.b).toEqual(at(2, 2))
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+    })
+
+    it('a save an echo landed is not handed back by a refusal that follows it', () => {
+      const arrangements = answering()
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      const one = arrangements.save('v', ORDER, FOLDS)!
+      arrangements.hosted('v', { positions: one.positions, routes: one.routes, folds: one.folds ?? undefined }, () => false)
+      arrangements.settled('v', false)
+      arrangements.hosted('v', copy(other), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+    })
+
+    it('lands the saves before it on its own view, and only those', () => {
+      const arrangements = answering()
+      dropped(arrangements, 'w')
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+      const two = arrangements.save('v', ORDER, FOLDS)!
+      arrangements.dropped('v', { c: at(3, 3) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      expect(arrangements.queued()).toBe(4)
+      // The copy of v that is the second save: the first and second landed.
+      arrangements.hosted('v', { positions: two.positions, routes: two.routes, folds: two.folds ?? undefined }, () => false)
+      expect([...arrangements.flying()].sort()).toEqual(['v', 'w'])
+      arrangements.hosted('v', copy({ ...laid, a: at(500, 500), b: at(501, 501), c: at(502, 502) }), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+      expect(arrangements.pins('v')?.positions.b).toEqual(at(501, 501))
+      // The third is still in the air, and so is w's.
+      expect(arrangements.pins('v')?.positions.c).toEqual(at(3, 3))
+      arrangements.hosted('w', copy(other), () => false)
+      expect(arrangements.pins('w')?.positions.a).toEqual(at(1, 1))
+    })
+  })
+
+  describe('how many saves may wait (the review of #684)', () => {
+    it('never more than FLIGHTS_KEPT: past it the oldest is taken as landed, and its answer is let by', () => {
+      const arrangements = answering()
+      arrangements.placed('v', laid, null, {}, PLAIN)
+      arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+      arrangements.save('v', ORDER, FOLDS)
+      for (let i = 0; i < FLIGHTS_KEPT; i += 1) {
+        arrangements.dropped('v', { b: at(2 + i, 2 + i) }, none, PLAIN)
+        arrangements.save('v', ORDER, FOLDS)
+        expect(arrangements.queued()).toBeLessThanOrEqual(FLIGHTS_KEPT)
+      }
+      expect(arrangements.queued()).toBe(FLIGHTS_KEPT)
+      // The first save's answer, refused, is the one let by: a is not handed back.
+      arrangements.settled('v', false)
+      expect(arrangements.queued()).toBe(FLIGHTS_KEPT)
+      arrangements.hosted('v', copy({ ...laid, a: at(500, 500), b: at(501, 501) }), () => false)
+      expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+      // The next answer is the second save's own.
+      arrangements.settled('v', false)
+      expect(arrangements.queued()).toBe(FLIGHTS_KEPT - 1)
+    })
   })
 })
 

@@ -76,6 +76,15 @@ export interface VisualCapabilities {
   readonly choices: boolean;
   readonly navigation: boolean;
   readonly transcript: boolean;
+  /**
+   * The host answers every `layout.save` with one `layout-save-result`, in the
+   * order the saves were sent (#660). Optional and additive: a host that says
+   * nothing is one the editor has not learned to expect an answer from until it
+   * sends its first. Read from the `ready` frame of each connection. Carried
+   * by the session snapshot a browser reads; the started descriptor and the
+   * status do not list it.
+   */
+  readonly layoutSaveResults?: boolean;
 }
 
 export interface VisualModel {

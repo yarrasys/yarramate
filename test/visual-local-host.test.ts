@@ -785,6 +785,13 @@ concepts:
     expect(ready.snapshot.capabilities.chat).toBe(false)
   })
 
+  it('declares in its ready frame that it answers every layout save, so the first one is kept for its answer (#660)', () => {
+    const { frames } = openHost()
+    const ready = frames[0]
+    if (ready?.kind !== 'ready') throw new Error('no ready frame')
+    expect(ready.snapshot.capabilities.layoutSaveResults).toBe(true)
+  })
+
   it('delivers nothing once it is stopped', () => {
     const { frames, send, stop } = openHost()
     const seen = frames.length

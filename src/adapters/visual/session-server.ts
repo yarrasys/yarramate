@@ -1275,7 +1275,10 @@ export const startVisualServer = async (
     title: request.title,
     description: request.description,
     chatEnabled: request.chatEnabled,
-    capabilities,
+    // The snapshot is what a browser reads in `ready`; the descriptor and the
+    // status schemas do not list this field, so it is added here and not to
+    // `capabilities` (#660).
+    capabilities: { ...capabilities, layoutSaveResults: true },
     webSocketUrl,
     model: rendered,
     transcript: [...transcript],

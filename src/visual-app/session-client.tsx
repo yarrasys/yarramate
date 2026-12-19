@@ -142,14 +142,24 @@ export const handleServerFrame = (frame: VisualServerFrame, env: FrameEnv): void
   }
 }
 
+/**
+ * What the arrangement record hears of the host's connection and of its answers
+ * to layout saves (#660). The record is not reducer state, and it has to hear
+ * each of these once, in order, as they happen, which a notice in the state
+ * cannot promise.
+ */
+export interface LayoutSaveListener {
+  /** An answer to a layout save, before it is reduced. */
+  readonly result: (result: VisualLayoutSaveResultPayload) => void
+  /** A `ready` frame declared that this host answers every layout save. */
+  readonly declared: () => void
+  /** The connection went: no answer is coming for a save still unanswered. */
+  readonly gone: () => void
+}
+
 export const useVisualSession = (
   host: EditorHost,
-  /**
-   * Every answer to a layout save, as it arrives and before it is reduced
-   * (#660): the arrangement record is not reducer state, and it has to hear
-   * each answer once, in order, which a notice in the state cannot promise.
-   */
-  onLayoutSaveResult?: (result: VisualLayoutSaveResultPayload) => void,
+  layoutSaves?: LayoutSaveListener,
 ): VisualSession => {
   const [state, dispatch] = useReducer(visualAppReducer, initialVisualAppState)
   const [connected, setConnected] = useState(false)
@@ -189,13 +199,16 @@ export const useVisualSession = (
   // answers, purely, for every kind the wire defines.
   const hostRef = useRef(host)
   hostRef.current = host
-  const onLayoutSaveResultRef = useRef(onLayoutSaveResult)
-  onLayoutSaveResultRef.current = onLayoutSaveResult
+  const layoutSavesRef = useRef(layoutSaves)
+  layoutSavesRef.current = layoutSaves
   useEffect(() => {
     const stop = hostRef.current.open({
       frame: (frame) => {
         if (frame.kind === 'layout-save-result') {
-          onLayoutSaveResultRef.current?.(frame.result)
+          layoutSavesRef.current?.result(frame.result)
+        }
+        if (frame.kind === 'ready' && frame.snapshot.capabilities.layoutSaveResults === true) {
+          layoutSavesRef.current?.declared()
         }
         handleServerFrame(frame, {
           latest: latestRef,
@@ -212,11 +225,15 @@ export const useVisualSession = (
       connected: (up) => {
         // Nothing asked before the socket dropped is waiting any more: an
         // answer that comes after a reconnect was not asked for on this one.
-        if (!up) asksRef.current = []
+        if (!up) {
+          asksRef.current = []
+          layoutSavesRef.current?.gone()
+        }
         setConnected(up)
       },
       lost: () => {
         asksRef.current = []
+        layoutSavesRef.current?.gone()
         dispatch({ type: 'connection.lost' })
       },
       session: () => ({

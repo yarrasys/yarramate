@@ -1400,6 +1400,9 @@ describe('a drag save that goes nowhere (#660)', () => {
   // while the connection is down; a host that throws has read it already.
   const shell = (order: readonly string[] = IDS) => {
     const arrangements = createArrangements()
+    // A host that answers: it has answered a save on this connection already,
+    // so what is sent from here is kept until its answer.
+    arrangements.settled(undefined, true)
     const sent: VisualLayoutSavePayload[] = []
     const host = { connected: true, throws: false }
     const onSaveLayout = (view: string): boolean => {

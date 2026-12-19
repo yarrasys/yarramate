@@ -354,8 +354,8 @@ describe('a filter answer is settled against the ask that carried its Responsibi
 
   it('forgets every waiting ask when the connection goes, so a late answer is unasked', () => {
     const connected = SESSION.slice(SESSION.indexOf('connected: (up) => {'), SESSION.indexOf('session: () => ({'))
-    expect(connected).toContain('if (!up) asksRef.current = []')
-    expect(connected).toContain('lost: () => {\n        asksRef.current = []')
+    expect(connected).toContain('if (!up) {\n          asksRef.current = []\n          layoutSavesRef.current?.gone()\n        }')
+    expect(connected).toContain('lost: () => {\n        asksRef.current = []\n        layoutSavesRef.current?.gone()')
   })
 
   it('hands the canvas the picture the answer drew, and nothing before there is one', () => {
@@ -536,8 +536,16 @@ describe('a save that cannot reach the host leaves the record alone (#660)', () 
   })
 
   it('every answer to a layout save reaches the record, and a lost connection counts them unwritten', () => {
-    expect(APP).toContain('useVisualSession(host, (result) => settleLayoutSave(arrangements, result))')
-    expect(APP).toContain('if (!connected) arrangements.unanswered();')
-    expect(CLIENT).toContain("if (frame.kind === 'layout-save-result') {\n          onLayoutSaveResultRef.current?.(frame.result)")
+    expect(APP).toContain('result: (result) => settleLayoutSave(arrangements, result),')
+    expect(APP).toContain('declared: () => arrangements.declared(),')
+    expect(APP).toContain('gone: () => arrangements.unanswered(),')
+    expect(CLIENT).toContain("if (frame.kind === 'layout-save-result') {\n          layoutSavesRef.current?.result(frame.result)")
+    // A host that declares it answers is trusted from its `ready`, and the
+    // connection going is told where it happens, not on the next render, which
+    // would clear a declaration made in the same tick as a mount.
+    expect(CLIENT).toContain("frame.snapshot.capabilities.layoutSaveResults === true")
+    expect(CLIENT).toContain('layoutSavesRef.current?.declared()')
+    expect(CLIENT).toContain('layoutSavesRef.current?.gone()')
+    expect(APP).not.toContain('arrangements.unanswered();')
   })
 })
