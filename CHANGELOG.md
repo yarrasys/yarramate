@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+### A staged new view no longer replaces a file another writer created since (#692, #701)
+
+**fix:** a view staged as new carries no pin, so nothing compared it with the
+file at its path, and the store's compare-and-swap was asked against the
+revision read a moment before, which always matches. A file another writer
+created at that path after the view was staged was replaced without a word.
+Two guards now stand in front of that write.
+
+- **The editor holds the commit back.** When a model frame lists the path of a
+  view that was staged as new, the row is marked, Commit is disabled, and
+  nothing else in the changeset is written while that row is staged. Discarding
+  the row frees the commit, and staging the view again pins the file it was
+  shown. A view this session has just written itself is not flagged: the next
+  model frame pins it. That frame pins whatever file is then at the path, so if
+  another writer replaces the file before it arrives the view is pinned to
+  theirs, and if a reconnect comes first the view is flagged until the next
+  model frame; neither can happen on the local host, which answers a commit and
+  sends its model frame together. Staging, discarding or undoing other rows never pins a
+  view that was staged as new to a file the reviewer has not seen.
+- **The local host refuses it too, as a backstop.** The whole batch is refused
+  with `YMVS312` (`View "<path>" was created elsewhere after this view was
+  staged. Nothing was written, and the other version is shown. Discard the
+  staged change, then make it again if you still want it.`), nothing is
+  written, and the file is listed in the `model` frame that follows. A file
+  that is there but does not load as a view cannot be shown, so it says so
+  instead: `A file that is not a view is in the way of "<path>". Nothing was
+  written. Discard the staged change and stage the view under another name.`
+  It stays unlisted, and the path stays refused until the view is staged under
+  another one (it used to be overwritten).
+
+**What a host sees differently:** the editor no longer sends a commit that
+holds such a view, so a host that is only ever driven by the editor sees no
+change except fewer such commits. A client that builds its own batch gets the
+local host's refusal (`apply-result` with the diagnostic) where the commit used
+to land. A write with no pin to a view the model lists, and a delete, are
+unchanged, and the frame the editor sends is byte-identical. The session
+server is not changed.
+
 ### Editing the Supersedes list keeps the respect of the entries it does not touch (#620)
 
 **fix:** on the canvas, removing or retyping a row in a concept's
