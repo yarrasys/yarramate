@@ -717,6 +717,55 @@ export const foldActionFromHost = (
         unfolded: [...folds.unfolded],
       };
 
+/**
+ * Whether the answer to a layout save settles the folds on screen (#691): the
+ * save landed, it is the last one of the view still unanswered, and the folds
+ * the reviewer has now are the ones it carried. A fold made since it was sent,
+ * or a later save still on its way, keeps them unsettled, and so does a
+ * refusal (which never reaches here): an unsettled fold is the reviewer's
+ * latest word, and the next save carries it over the other writer's.
+ */
+export const foldActionAfterAnswer = (
+  workspace: Pick<VisualWorkspaceState, "folded" | "unfolded">,
+  activeView: string,
+  answer: {
+    readonly ok: boolean;
+    /** What the answer settled in the record: the view and the folds its save carried. */
+    readonly settled:
+      | {
+          readonly view: string;
+          readonly folds: {
+            readonly folded: readonly string[];
+            readonly unfolded: readonly string[];
+          } | null;
+        }
+      | undefined;
+    /** Whether a later save of that view is still unanswered. */
+    readonly laterSaveStillOut: boolean;
+  },
+): VisualWorkspaceAction | null =>
+  answer.ok &&
+  answer.settled !== undefined &&
+  answer.settled.view === activeView &&
+  answer.settled.folds !== null &&
+  !answer.laterSaveStillOut &&
+  sameIds(workspace.folded, answer.settled.folds.folded) &&
+  sameIds(workspace.unfolded, answer.settled.folds.unfolded)
+    ? { type: "fold.settled" }
+    : null;
+
+/**
+ * What sending a layout save does to the folds it carries (#691). A host that
+ * answers settles them with the answer; one not known to answer has always had
+ * them settled when the save is sent, because no answer will say.
+ */
+export const foldActionOnSend = (
+  hostAnswers: boolean,
+  activeView: string,
+  savedView: string,
+): VisualWorkspaceAction | null =>
+  !hostAnswers && savedView === activeView ? { type: "fold.settled" } : null;
+
 export const presentationActionsFor = (
   presentation:
     | {

@@ -99,6 +99,8 @@ import {
   normalizeSelectedRelationship,
   presentationActionsFor,
   foldActionFromHost,
+  foldActionAfterAnswer,
+  foldActionOnSend,
   viewNeedingApplication,
   visualWorkspaceReducer,
   type ConnectionDraft,
@@ -1594,7 +1596,23 @@ export const App = ({
     commitChangeset,
     end,
   } = useVisualSession(host, {
-    result: (result) => settleLayoutSave(arrangements, result),
+    result: (result) => {
+      const answered = settleLayoutSave(arrangements, result);
+      // A save that landed settles the folds it carried, if nothing has
+      // changed them since (#691). A refused one leaves them as the
+      // reviewer's latest word.
+      const settle = foldActionAfterAnswer(
+        workspaceRef.current,
+        activeViewRef.current,
+        {
+          ok: result.ok,
+          settled: answered,
+          laterSaveStillOut:
+            answered !== undefined && arrangements.flying().includes(answered.view),
+        },
+      );
+      if (settle !== null) dispatchWorkspaceRef.current(settle);
+    },
     declared: () => arrangements.declared(),
     gone: () => arrangements.unanswered(),
   });
@@ -1627,6 +1645,14 @@ export const App = ({
     visualWorkspaceReducer,
     opening.state,
   );
+  // What the answer to a layout save reads (#691): the listener that hears it
+  // is made before the workspace state exists.
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  const dispatchWorkspaceRef = useRef(dispatchWorkspace);
+  dispatchWorkspaceRef.current = dispatchWorkspace;
+  const activeViewRef = useRef(state.activeView);
+  activeViewRef.current = state.activeView;
 
   const [layoutWaiting, setLayoutWaiting] = useState<string | null>(null);
   // The save-view form has several openers - the rail's new-view button and
@@ -2729,11 +2755,17 @@ export const App = ({
               folds,
             );
             if (payload === null) return false;
+            // A host that answers says whether this save landed, and its folds
+            // are settled by that answer (#691): settled now, a refused save
+            // would let the other writer's folds replace them. A host not known
+            // to answer has always had them settled when the save is sent.
+            const settleAtSend = foldActionOnSend(
+              arrangements.answering(),
+              state.activeView,
+              viewId,
+            );
             saveLayout(payload);
-            // What they changed in the folds has gone out with this save.
-            if (viewId === state.activeView) {
-              dispatchWorkspace({ type: "fold.settled" });
-            }
+            if (settleAtSend !== null) dispatchWorkspace(settleAtSend);
             return true;
           }}
           onHostFolds={(viewId, folds) => {

@@ -54,6 +54,7 @@
     "test/open-questions.test.ts",
     "test/changeset-tray.test.ts",
     "test/subject-form.test.ts",
+    "test/layout-save-folds.test.ts",
     "test/badges.test.ts",
     "test/socket-host.test.ts",
     "test/kind-icons.test.ts"

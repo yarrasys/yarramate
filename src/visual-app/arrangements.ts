@@ -104,6 +104,11 @@ interface Flight {
   readonly ids: Set<string>
   readonly edges: Set<string>
   readonly landed: boolean
+  /**
+   * The fold overrides this save carried, so the answer can say whether the
+   * folds the reviewer has now are the ones that landed (#691).
+   */
+  readonly folds: Folds | null
 }
 
 /** What a host holds for one view, as `hosted` takes it. */
@@ -434,6 +439,7 @@ export function createArrangements() {
           ids: new Set(entry.pending.ids),
           edges: new Set(entry.pending.edges),
           landed: false,
+          folds: sent,
         })
         if (queue.length > FLIGHTS_KEPT) {
           queue.shift()
@@ -463,20 +469,33 @@ export function createArrangements() {
      * landed whatever the answer says. That the host answers at all is learned
      * here: saves sent from now on are kept until their answer.
      */
-    settled(view: string | undefined, landed: boolean): void {
+    settled(
+      view: string | undefined,
+      landed: boolean,
+    ): { readonly view: string; readonly folds: Folds | null } | undefined {
       answers = true
       if (owed > 0) {
         owed -= 1
-        return
+        return undefined
       }
       const at = queue.findIndex((flight) => view === undefined || flight.view === view)
-      if (at === -1) return
+      if (at === -1) return undefined
       const [flight] = queue.splice(at, 1)
       const entry = entries.get(flight!.view)
-      if (entry === undefined || landed || flight!.landed) return
+      const answered = { view: flight!.view, folds: flight!.folds }
+      if (entry === undefined || landed || flight!.landed) return answered
       for (const id of flight!.ids) entry.pending.ids.add(id)
       for (const id of flight!.edges) entry.pending.edges.add(id)
+      return answered
     },
+
+    /**
+     * Whether a save is kept for its answer: the host declared that it answers,
+     * or has answered on this connection. A save sent to a host that is not
+     * known to is taken as landed when it is sent (#660), and so are the folds
+     * it carried (#691).
+     */
+    answering: (): boolean => answers,
 
     /**
      * The host's `ready` declared that it answers every save, in order (#660):
@@ -662,9 +681,8 @@ export interface RecordSnapshot {
 export const settleLayoutSave = (
   arrangements: Pick<Arrangements, 'settled'>,
   result: { readonly ok: boolean; readonly projectionId?: string },
-): void => {
+): { readonly view: string; readonly folds: Folds | null } | undefined =>
   arrangements.settled(result.projectionId, result.ok)
-}
 
 /**
  * The save frame for one view's record, or null where the view has none. The

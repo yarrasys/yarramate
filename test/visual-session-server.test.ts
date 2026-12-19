@@ -3162,6 +3162,184 @@ presentation:
     again.close();
   });
 
+  // The sidecar is a file other writers share (#693). The server answers a save
+  // the way the local host does: it names the revision the browsers were last
+  // shown, and a file that moved since is refused, read again and shown.
+  describe("a layout sidecar another writer changes (#693)", () => {
+    const SEEDED = ".yarramate/visual-layout/seeded.yaml";
+    const sidecar = (positions: Record<string, { x: number; y: number }>) =>
+      [
+        "format: yarramate/visual-layout/v1",
+        "projectionId: seeded",
+        "positions:",
+        ...Object.entries(positions).map(([id, at]) => `  ${id}: { x: ${at.x}, y: ${at.y} }`),
+        "",
+      ].join("\n");
+    const writeSidecar = async (positions: Record<string, { x: number; y: number }>) => {
+      await mkdir(join(baseDir, ".yarramate/visual-layout"), { recursive: true });
+      await writeFile(join(baseDir, SEEDED), sidecar(positions), "utf8");
+    };
+    const saveOn = (socket: WebSocket, positions: Record<string, { x: number; y: number }>) => {
+      const answer = nextFrame(socket, "layout-save-result");
+      socket.send(
+        JSON.stringify({
+          type: "layout.save",
+          lastAcknowledgedSequence: 0,
+          payload: { projectionId: "seeded", positions },
+        }),
+      );
+      return answer;
+    };
+    const onDisk = () => readFile(join(baseDir, SEEDED), "utf8");
+    const opened = async () => {
+      const server = await start();
+      const { cookie } = await bootstrap(server);
+      const socket = await openBrowserSocket(server, cookie);
+      const ready = await nextFrame(socket, "ready");
+      return { server, cookie, socket, ready };
+    };
+
+    it("refuses a save when the file moved since it was shown, writes nothing, shows the other arrangement, and the next save lands", async () => {
+      await withWorkspace();
+      await writeSidecar({ user: { x: 120, y: 80 } });
+      const { socket } = await opened();
+
+      // Two saves in a row never conflict with each other.
+      expect((await saveOn(socket, { user: { x: 200, y: 200 } })).result).toMatchObject({ ok: true });
+      expect((await saveOn(socket, { user: { x: 210, y: 210 } })).result).toMatchObject({ ok: true });
+
+      await writeSidecar({ user: { x: 777, y: 777 } });
+      const refused = await saveOn(socket, { user: { x: 300, y: 300 } });
+      expect(refused.result).toMatchObject({
+        ok: false,
+        projectionId: "seeded",
+        message:
+          'The layout of "seeded" was changed elsewhere. The other arrangement is shown. The boxes and folds you changed stay as you left them and are not saved yet; the next change saves them.',
+      });
+      expect(await onDisk()).toBe(sidecar({ user: { x: 777, y: 777 } }));
+      expect((await nextFrame(socket, "model")).model.layouts.seeded).toEqual({
+        user: { x: 777, y: 777 },
+      });
+
+      // The next save names the file it was just shown, so it lands.
+      expect((await saveOn(socket, { user: { x: 300, y: 300 } })).result).toMatchObject({ ok: true });
+      expect(await onDisk()).toContain("x: 300");
+      socket.close();
+    });
+
+    it("refuses a save for a sidecar removed elsewhere, and the next save writes it again", async () => {
+      await withWorkspace();
+      await writeSidecar({ user: { x: 120, y: 80 } });
+      const { socket } = await opened();
+      await rm(join(baseDir, SEEDED));
+      const refused = await saveOn(socket, { user: { x: 300, y: 300 } });
+      expect(refused.result).toMatchObject({
+        ok: false,
+        message:
+          'The saved layout of "seeded" was removed elsewhere. Your last changes are not saved yet; the next change saves them.',
+      });
+      expect((await nextFrame(socket, "model")).model.layouts.seeded).toBeUndefined();
+      expect((await saveOn(socket, { user: { x: 300, y: 300 } })).result).toMatchObject({ ok: true });
+      expect(await onDisk()).toContain("x: 300");
+      socket.close();
+    });
+
+    it("treats a file that did not exist as create-only: one another writer made is not replaced", async () => {
+      await withWorkspace();
+      const { socket } = await opened();
+      await writeSidecar({ user: { x: 5, y: 5 } });
+      const refused = await saveOn(socket, { user: { x: 300, y: 300 } });
+      expect(refused.result).toMatchObject({ ok: false, projectionId: "seeded" });
+      expect(await onDisk()).toBe(sidecar({ user: { x: 5, y: 5 } }));
+      expect((await nextFrame(socket, "model")).model.layouts.seeded).toEqual({ user: { x: 5, y: 5 } });
+      socket.close();
+    });
+
+    it("hands a reconnecting browser what is on disk, and tells the browser already attached", async () => {
+      await withWorkspace();
+      await writeSidecar({ user: { x: 120, y: 80 } });
+      const { server, cookie, socket, ready } = await opened();
+      expect(ready.snapshot.model.layouts.seeded).toEqual({ user: { x: 120, y: 80 } });
+
+      await writeSidecar({ user: { x: 777, y: 777 } });
+      const again = await openBrowserSocket(server, cookie);
+      const reconnected = await nextFrame(again, "ready");
+      expect(reconnected.snapshot.model.layouts.seeded).toEqual({ user: { x: 777, y: 777 } });
+      // The first browser was never shown the other writer's file; it is now,
+      // so its next save names what it replaces rather than overwriting it.
+      expect((await nextFrame(socket, "model")).model.layouts.seeded).toEqual({
+        user: { x: 777, y: 777 },
+      });
+      expect((await saveOn(socket, { user: { x: 300, y: 300 } })).result).toMatchObject({ ok: true });
+      socket.close();
+      again.close();
+    });
+
+    it("does not tell anyone when nothing on disk moved", async () => {
+      await withWorkspace();
+      await writeSidecar({ user: { x: 120, y: 80 } });
+      const { server, cookie, socket } = await opened();
+      const again = await openBrowserSocket(server, cookie);
+      await nextFrame(again, "ready");
+      await saveOn(again, { user: { x: 1, y: 1 } });
+      const third = await openBrowserSocket(server, cookie);
+      await nextFrame(third, "ready");
+      // Nothing was changed by another writer: no `model` frame was sent to the
+      // browser that was already there.
+      const held = (buffered.get(socket) ?? []).filter((frame) => frame.kind === "model");
+      expect(held).toEqual([]);
+      socket.close();
+      again.close();
+      third.close();
+    });
+
+    it("carries the layouts on disk in the model a commit sends, not the copy read at start", async () => {
+      await withWorkspace();
+      await writeSidecar({ user: { x: 120, y: 80 } });
+      const { socket } = await opened();
+      await writeSidecar({ user: { x: 777, y: 777 } });
+      const committed = await sendCommit(socket, {
+        viewOperations: [
+          {
+            op: "write-view",
+            path: ".yarramate/projections/another.yaml",
+            projection: projection("another", "Another"),
+          },
+        ],
+      });
+      expect(committed.result).toMatchObject({ ok: true });
+      expect((await nextFrame(socket, "model")).model.layouts.seeded).toEqual({
+        user: { x: 777, y: 777 },
+      });
+      // And the revision it names is the one it sent, so the next save lands.
+      expect((await saveOn(socket, { user: { x: 300, y: 300 } })).result).toMatchObject({ ok: true });
+      socket.close();
+    });
+
+    it("writes the bytes of a save as it always did", async () => {
+      await withWorkspace();
+      const { socket } = await opened();
+      expect(
+        (await saveOn(socket, { user: { x: 12.5, y: 40 }, other: { x: 0, y: 1 } })).result,
+      ).toMatchObject({ ok: true });
+      expect(await onDisk()).toBe(
+        [
+          "format: yarramate/visual-layout/v1",
+          "projectionId: seeded",
+          "positions:",
+          "  user:",
+          "    x: 12.5",
+          '    "y": 40',
+          "  other:",
+          "    x: 0",
+          '    "y": 1',
+          "",
+        ].join("\n"),
+      );
+      socket.close();
+    });
+  });
+
   it("writes a projection a commit staged", async () => {
     await withWorkspace();
     const server = await start();

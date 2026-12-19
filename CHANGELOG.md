@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased
+
+### The session server stops overwriting layouts, and a fold survives a refused save (#693, #691)
+
+**fix:** the session server wrote a layout sidecar with no check, so a change
+another writer made to the file was replaced without a word, and it served a
+browser that reconnected the copy it read at start. It now does what the local
+host does (#665):
+
+- A save names the revision the browsers were last shown for that file. A file
+  that moved since is **refused**: nothing is written, the save is answered
+  `layout-save-result { ok: false }` with the same notice the local host uses,
+  the file is read again, and every attached browser is sent a `model` frame
+  carrying it. A file that did not exist is create-only. Two saves from one
+  editor in a row never conflict.
+- The sidecars are read again before every recompile and before every `ready`.
+  A reconnecting browser is handed what is on disk, a commit's `model` frame
+  carries it, and when that read finds a file another writer changed, the
+  browsers already attached are sent a `model` frame too, so the revision the
+  next save names is what each of them has seen.
+- The bytes a save writes are unchanged.
+- Not covered: two browsers on one session. Each is told about a change another
+  writer makes, but a save one browser lands is not sent to the other, so a
+  browser that was not shown it can still replace it with its next save.
+
+**What a host sees differently.** A browser on the session server now receives
+refusals and the layout notice it never received, and `ready` after a reconnect
+carries the layouts on disk. A host that embeds the library over its own
+socket host is not affected by this code.
+
+**fix:** a fold made with a layout save that is refused is kept (#691). The
+editor marked folds as settled when the save was sent, so a refusal let the
+other writer's folds replace the reviewer's, and the next save carried theirs;
+the 1.48.0 note that "a fold made with the refused save is still not kept" is
+retired by this. The folds are now settled when the save **lands**, only if
+nothing has changed them since and no later save of the view is still
+unanswered; a refused save leaves them as the reviewer's latest word, over the
+other writer's, as it leaves their boxes. A host that is not known to answer
+saves (no `layoutSaveResults` declared and none answered) keeps the old rule and
+has them settled when the save is sent. **The refusal notice changes** for a
+file that was changed or created elsewhere: `The layout of "<id>" was changed
+elsewhere. The other arrangement is shown. The boxes and folds you changed stay
+as you left them and are not saved yet; the next change saves them.` A host
+that shows the message verbatim shows the new text.
+
 ## 1.48.0
 
 ### A save never replaces what it should not: drops kept until they land, staged views checked at commit, a returning view reads its layout file (#660, #673, #674)

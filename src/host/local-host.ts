@@ -26,6 +26,7 @@ import {
   isLayoutSidecarPath,
   layoutSidecarPath,
   readLayoutSidecars,
+  refusedLayoutSave,
   withReadSidecar,
   withSavedSidecar,
   type LayoutSidecars,
@@ -926,26 +927,9 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
             // replaces. A host that never calls `refresh()` would otherwise
             // refuse every save from here on. The refused save is not tried
             // again: the person has not seen what it would replace.
+            // The wording and the reading are shared with the session server.
             const now = store.read(path)
-            const reread =
-              now === undefined
-                ? { layouts: {}, folds: {}, routes: {} }
-                : readLayoutSidecars([{ path, source: now.source }])
-            // What the notice says is what happens on screen. A refused save
-            // wrote nothing, and the editor keeps what it carried as not yet
-            // written (#660): where the other writer left an arrangement it is
-            // drawn under the boxes the reviewer moved since the last landed
-            // save, and those go out with the next save. A fold sent with the
-            // refused save is not kept: the folds are the other writer's.
-            // Where they removed the file (or left one with nothing readable
-            // in it) the editor has no copy to show, so the reviewer's boxes
-            // stay and the next save writes them back.
-            const message =
-              now === undefined
-                ? `The saved layout of "${projectionId}" was removed elsewhere. Your last changes are not saved yet; the next change saves them.`
-                : reread.layouts[projectionId] === undefined
-                  ? `The saved layout of "${projectionId}" was replaced elsewhere by a file with no arrangement in it. Your last changes are not saved yet; the next change saves them.`
-                  : `The layout of "${projectionId}" was changed elsewhere. The other arrangement is shown, with its folds. The boxes you moved stay where you put them and are not saved yet; the next change saves them.`
+            const { message, reread } = refusedLayoutSave(projectionId, now)
             deliver?.frame({
               kind: 'layout-save-result',
               result: { ok: false, message, projectionId },

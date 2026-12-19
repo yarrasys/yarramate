@@ -775,12 +775,15 @@ message (the editor shows it as its layout notice), reads that one file again
 and sends a `model` frame carrying it. **A refused save writes nothing and
 loses no box (#660):** the boxes moved since the last landed save stay where
 the reviewer put them, drawn over the other writer's arrangement, and go out
-with the next save. A fold made with them is not kept (a box folded before the
-drag follows the other writer's folds). If the other writer changed or created
-the file, the message is `The layout of "<id>" was changed elsewhere. The other
-arrangement is shown, with its folds. The boxes you moved stay where you put
-them and are not saved yet; the next change saves them.` and the reviewer sees
-that arrangement under their own boxes. ("Stay" is true of the record: if the
+with the next save, **and so do the folds they changed (#691)**: the editor
+settles a fold when the save that carried it lands, so a refusal leaves the
+reviewer's folds over the other writer's, as it leaves their boxes. (A host that
+has not declared `layoutSaveResults` and has not answered a save is not known to
+answer, and has the folds settled when the save is sent, as before.) If the
+other writer changed or created the file, the message is `The layout of "<id>"
+was changed elsewhere. The other arrangement is shown. The boxes and folds you
+changed stay as you left them and are not saved yet; the next change saves
+them.` and the reviewer sees that arrangement under their own boxes. ("Stay" is true of the record: if the
 other writer folded a container that holds one of the boxes the reviewer moved,
 the fold hides it on screen, and it is still kept and written with the next
 save.) If they removed the file, it is `The saved layout of
@@ -792,8 +795,24 @@ answers in the same tick as the save, so no drop can come between the refusal
 and the re-read. A host that never calls `refresh()` is
 not left refusing: the re-read after a refusal is what brings it up to date.
 A `createLocalHost` you pass to `mountEditorWith` behaves the same. A host you
-write yourself decides this for itself, and the session server writes the file
-directly, so none of it applies there.
+write yourself decides this for itself.
+
+**The session server follows the same rule (#693).** It used to write the
+sidecar unconditionally and hand a reconnecting browser the copy it read at
+start. It now names the revision the browsers were last shown, refuses a save
+whose file moved since (the same `layout-save-result` with `ok: false`, the
+same message, then a `model` frame carrying the file as it is now, to every
+attached browser), reads the sidecars again before every recompile and before a
+`ready`, and tells the browsers already attached when that read finds a file
+another writer changed. What a host sees differently: a browser on the session
+server gets refusals it never got, and the layout notice with them; a browser
+that reconnects sees what is on disk; and a file another writer changed is no
+longer replaced by the next save from a browser that was not shown it. The
+bytes of a save are the ones it always wrote. One thing is not covered: two
+browsers attached to one session are each told about a change a **different
+writer** makes (or a reconnect finds), but a save one browser lands is not sent
+to the other, so a second browser that was not shown it can still replace it
+with its own next save.
 
 The write follows the drop by half a second, so one drag move after another
 saves once. A drag still inside that half second when you call `unmount()`, or
