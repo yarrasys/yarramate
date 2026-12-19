@@ -196,7 +196,7 @@ describe("two frames in one tick (#656)", () => {
 // the open view and a focus untouched, the host told nothing.
 describe("a refused layout save and the model frame behind it, in one tick (#665)", () => {
   const MESSAGE =
-    'The layout of "a" was changed elsewhere. Your last changes were not saved, and the other arrangement is shown.';
+    'The layout of "a" was changed elsewhere. The other arrangement is shown, with its folds. The boxes you moved stay where you put them and are not saved yet; the next change saves them.';
   const refusal: VisualServerFrame = {
     kind: "layout-save-result",
     result: { ok: false, message: MESSAGE },

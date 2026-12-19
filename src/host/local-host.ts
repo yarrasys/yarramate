@@ -494,6 +494,61 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       })
       return
     }
+    // A staged view names what its file held when it was staged, and that is
+    // checked here (#673). The store's compare-and-swap cannot ask it:
+    // `planViewWrites` names the revision the file has NOW, which always
+    // matches, so a view another writer changed since would be deleted or
+    // replaced without a word. A model document is different, its operations
+    // are applied over what the store holds now. Refused like a layout save
+    // (#665): nothing is written, the reviewer is told, and the files named
+    // are read again so what is shown next is the other writer's.
+    const movedViews = viewOperations.flatMap((operation) => {
+      const pinned = input.payload.sourceDigests[operation.path]
+      const held = store.read(operation.path)
+      if (held === undefined) {
+        // A delete of a file already gone is `YMVS314`, below.
+        return pinned === undefined || operation.op === 'delete-view'
+          ? []
+          : [
+              {
+                path: operation.path,
+                diagnostic: serverDiagnostic(
+                  'YMVS312',
+                  `View "${operation.path}" was removed elsewhere after this change to it was staged. Nothing was written. Discard the staged change, then make it again if you still want it.`,
+                ),
+              },
+            ]
+      }
+      // No pin is a batch that vouches for nothing about this file: a view
+      // the model never listed. That is left as it was.
+      if (pinned === undefined || pinned === held.revision) return []
+      return [
+        {
+          path: operation.path,
+          diagnostic: serverDiagnostic(
+            'YMVS312',
+            `View "${operation.path}" was changed elsewhere after this change to it was staged. Nothing was written, and the other version is shown. Discard the staged change, then make it again if you still want it.`,
+          ),
+        },
+      ]
+    })
+    if (movedViews.length > 0) {
+      deliver?.frame({
+        kind: 'apply-result',
+        result: { ok: false, diagnostics: movedViews.map(({ diagnostic }) => diagnostic) },
+      })
+      // A host that never calls `refresh()` would otherwise refuse every
+      // commit of these views from here on: the model would go on publishing
+      // the revision the reviewer staged against.
+      const moved = new Set(movedViews.map(({ path }) => path))
+      const before = views
+      views = views.map((view) =>
+        moved.has(view.path) ? (readViewSummary(view.path) ?? view) : view,
+      )
+      if (recompile().ok) deliver?.frame({ kind: 'model', model, views })
+      else views = before
+      return
+    }
     const viewWrites = planViewWrites(viewOperations, workspace, store)
     if (!viewWrites.ok) {
       deliver?.frame({
@@ -829,6 +884,7 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
               result: {
                 ok: false,
                 message: `"${projectionId}" is not a known view id`,
+                projectionId,
               },
             })
             return
@@ -869,21 +925,23 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
                 ? { layouts: {}, folds: {}, routes: {} }
                 : readLayoutSidecars([{ path, source: now.source }])
             // What the notice says is what happens on screen. A refused save
-            // loses what it carried: every drop since the last landed save,
-            // and a fold sent with it. Where the other writer left an
-            // arrangement it replaces the picture. Where they removed the file
-            // (or left one with nothing readable in it) the editor has no copy
-            // to show, so the reviewer's boxes stay and the next save writes
-            // them back.
+            // wrote nothing, and the editor keeps what it carried as not yet
+            // written (#660): where the other writer left an arrangement it is
+            // drawn under the boxes the reviewer moved since the last landed
+            // save, and those go out with the next save. A fold sent with the
+            // refused save is not kept: the folds are the other writer's.
+            // Where they removed the file (or left one with nothing readable
+            // in it) the editor has no copy to show, so the reviewer's boxes
+            // stay and the next save writes them back.
             const message =
               now === undefined
                 ? `The saved layout of "${projectionId}" was removed elsewhere. Your last changes are not saved yet; the next change saves them.`
                 : reread.layouts[projectionId] === undefined
                   ? `The saved layout of "${projectionId}" was replaced elsewhere by a file with no arrangement in it. Your last changes are not saved yet; the next change saves them.`
-                  : `The layout of "${projectionId}" was changed elsewhere. Your last changes were not saved, and the other arrangement is shown.`
+                  : `The layout of "${projectionId}" was changed elsewhere. The other arrangement is shown, with its folds. The boxes you moved stay where you put them and are not saved yet; the next change saves them.`
             deliver?.frame({
               kind: 'layout-save-result',
-              result: { ok: false, message },
+              result: { ok: false, message, projectionId },
             })
             layoutRevisions = new Map(
               [...layoutRevisions].filter(([held]) => held !== path).concat(
@@ -909,7 +967,7 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
           model = withSavedSidecar(model, input.payload)
           deliver?.frame({
             kind: 'layout-save-result',
-            result: { ok: true, path },
+            result: { ok: true, path, projectionId },
           })
           return
         }

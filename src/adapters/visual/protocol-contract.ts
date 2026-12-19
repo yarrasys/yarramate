@@ -588,9 +588,15 @@ export type VisualApplyResultPayload =
   | { readonly ok: true; readonly result: YarramateApplyResult }
   | { readonly ok: false; readonly diagnostics: readonly VisualDiagnostic[] };
 
+/**
+ * `projectionId` names the view the save was for, so an editor with several
+ * saves unanswered knows which one this answers (#660). Optional: a host
+ * built before it leaves it out, and the editor then matches the answer only
+ * where one view has a save unanswered.
+ */
 export type VisualLayoutSaveResultPayload =
-  | { readonly ok: true; readonly path: string }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: true; readonly path: string; readonly projectionId?: string }
+  | { readonly ok: false; readonly message: string; readonly projectionId?: string };
 
 interface VisualResponseEnvelope<Type extends string, Payload> {
   readonly format: "yarramate/visual-response/v1";

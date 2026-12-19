@@ -352,7 +352,7 @@ export interface MountedEditor {
    * `true` is the host's receipt, not the file's. The local host can refuse a
    * save whose layout file another writer moved since it last read it (#665):
    * the answer was still `true`, and the refusal follows as the layout notice
-   * (what the save carried is lost) and a `model` frame carrying the other
+   * (the boxes the save carried stay on screen, not yet saved, #660) and a `model` frame carrying the other
    * writer's arrangement.
    */
   readonly saveLayout: () => boolean

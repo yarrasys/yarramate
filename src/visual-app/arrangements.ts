@@ -88,6 +88,19 @@ interface Entry {
    * back with does not take it away.
    */
   readonly pending: { readonly ids: Set<string>; readonly edges: Set<string> }
+  /**
+   * The saves this editor has sent and not yet heard about, oldest first, each
+   * with the drops it carried (#660). A drop is written when its save LANDS,
+   * not when it is sent: until then a copy the host comes back with does not
+   * take it away, and a save the host refuses hands its drops back to
+   * `pending`.
+   */
+  readonly flights: Flight[]
+}
+interface Flight {
+  readonly hash: number
+  readonly ids: Set<string>
+  readonly edges: Set<string>
 }
 
 /** What a host holds for one view, as `hosted` takes it. */
@@ -205,6 +218,7 @@ export function createArrangements() {
         partial: false,
         laid: false,
         pending: { ids: new Set(), edges: new Set() },
+        flights: [],
       }
       entries.set(view, entry)
     }
@@ -221,6 +235,9 @@ export function createArrangements() {
      * (another tab, an edited file) wins for every box, except the boxes this
      * editor has dropped since its last save: those are the person's latest
      * word and not yet in any file, so they stay and go out with the next save.
+     * The drops of a save still unanswered stay the same way (#660): sent is
+     * not written. A copy that hands back what a save sent says that save, and
+     * every one before it, landed.
      */
     hosted(view: string, copy: HostedCopy, isBox: (id: string) => boolean): boolean {
       const entry = of(view)
@@ -228,11 +245,22 @@ export function createArrangements() {
       if (key === entry.shown) return false
       entry.shown = key
       // What this editor sent is never news, however late the host shows it.
-      if (entry.sent.has(hashOf(key))) return false
+      const hash = hashOf(key)
+      if (entry.sent.has(hash)) {
+        const at = entry.flights.findIndex((flight) => flight.hash === hash)
+        if (at !== -1) entry.flights.splice(0, at + 1)
+        return false
+      }
       if (copy.positions === undefined) return false
       const positions: Spots = unpiled(copy.positions, isBox)
       const unsent = entry.held
-      for (const id of entry.pending.ids) {
+      const mineIds = new Set(entry.pending.ids)
+      const mineEdges = new Set(entry.pending.edges)
+      for (const flight of entry.flights) {
+        for (const id of flight.ids) mineIds.add(id)
+        for (const id of flight.edges) mineEdges.add(id)
+      }
+      for (const id of mineIds) {
         const mine = unsent?.positions[id]
         if (mine !== undefined) positions[id] = mine
       }
@@ -241,7 +269,7 @@ export function createArrangements() {
           ? null
           : {
               positions,
-              routes: without(copy.routes ?? {}, entry.pending.edges),
+              routes: without(copy.routes ?? {}, mineEdges),
               folds: copy.folds ?? null,
             }
       entry.drawn = null
@@ -343,6 +371,8 @@ export function createArrangements() {
      * What a save says, or null when the view has no record. From here on the
      * whole view is pinned and the record is exactly what was sent, whether or
      * not the host accepts it: a refused save goes out again with the next.
+     * The drops it carries are not written yet (#660): they wait in `flights`
+     * for the host's answer (`settled`).
      * `order` is the model's subjects, in the order the sidecar lists them, so
      * a box deleted from the model is not written again.
      */
@@ -364,10 +394,17 @@ export function createArrangements() {
       const sent = folds ?? entry.held.folds
       entry.held = { positions, routes, folds: sent }
       entry.drawn = null
-      entry.pending.ids.clear()
-      entry.pending.edges.clear()
       const key = contentKey(positions, routes, sent)
       const hash = hashOf(key)
+      // One flight per save, drops or none, so the answers stay in step.
+      entry.flights.push({
+        hash,
+        ids: new Set(entry.pending.ids),
+        edges: new Set(entry.pending.edges),
+      })
+      if (entry.flights.length > SENT_KEPT) entry.flights.shift()
+      entry.pending.ids.clear()
+      entry.pending.edges.clear()
       entry.sent.delete(hash)
       entry.sent.add(hash)
       if (entry.sent.size > SENT_KEPT) {
@@ -375,6 +412,38 @@ export function createArrangements() {
       }
       return { positions, routes, folds: sent }
     },
+
+    /**
+     * The host answered the oldest save of this view still unanswered (#660).
+     * Landed: its drops are in the file. Refused: nothing was written, so its
+     * drops are unwritten again; the copy the host shows next is drawn under
+     * them and the next save carries them.
+     */
+    settled(view: string, landed: boolean): void {
+      const entry = entries.get(view)
+      const flight = entry?.flights.shift()
+      if (entry === undefined || flight === undefined || landed) return
+      for (const id of flight.ids) entry.pending.ids.add(id)
+      for (const id of flight.edges) entry.pending.edges.add(id)
+    },
+
+    /**
+     * The connection went: no answer is coming for a save still unanswered, so
+     * every view's are counted as not written (#660). One that did land is
+     * written again by the next save, which is the same file.
+     */
+    unanswered(): void {
+      for (const entry of entries.values()) {
+        for (const flight of entry.flights.splice(0)) {
+          for (const id of flight.ids) entry.pending.ids.add(id)
+          for (const id of flight.edges) entry.pending.edges.add(id)
+        }
+      }
+    },
+
+    /** The views with a save still unanswered. */
+    flying: (): readonly string[] =>
+      [...entries].filter(([, entry]) => entry.flights.length > 0).map(([view]) => view),
 
     /**
      * Makes the view's record whole on request, for a save nobody dragged
@@ -423,6 +492,7 @@ export function createArrangements() {
         sent: new Set(entry.sent),
         ids: new Set(entry.pending.ids),
         edges: new Set(entry.pending.edges),
+        flights: [...entry.flights],
       }
     },
 
@@ -441,6 +511,7 @@ export function createArrangements() {
       for (const id of snapshot.ids) entry.pending.ids.add(id)
       entry.pending.edges.clear()
       for (const id of snapshot.edges) entry.pending.edges.add(id)
+      entry.flights.splice(0, entry.flights.length, ...snapshot.flights)
     },
 
     /** Discard: the record is empty, and the next drop starts a new one. */
@@ -452,6 +523,24 @@ export function createArrangements() {
       entry.partial = false
       entry.pending.ids.clear()
       entry.pending.edges.clear()
+      // A save still unanswered keeps its place in the queue, so the answers
+      // stay in step, and carries nothing a refusal could hand back.
+      entry.flights.splice(
+        0,
+        entry.flights.length,
+        ...entry.flights.map(({ hash }) => ({ hash, ids: new Set<string>(), edges: new Set<string>() })),
+      )
+    },
+
+    /**
+     * The view left the list (#674): nothing of it is kept, what the host last
+     * showed and what this editor sent included, so a view that comes back
+     * under its id takes the host's copy like any view opened for the first
+     * time. Not Discard's reset: Discard keeps what was shown, or the next
+     * refresh would bring back what the reviewer discarded.
+     */
+    forget(view: string): void {
+      entries.delete(view)
     },
   }
 }
@@ -484,6 +573,22 @@ export interface RecordSnapshot {
   readonly sent: ReadonlySet<number>
   readonly ids: ReadonlySet<string>
   readonly edges: ReadonlySet<string>
+  readonly flights: readonly Flight[]
+}
+
+/**
+ * A host's answer to a layout save, handed to the record of the view it names
+ * (#660). An answer that names no view (a host built before the field) is
+ * taken for the only view with a save unanswered, and for none where there are
+ * several: guessing would hand one view's drops to another.
+ */
+export const settleLayoutSave = (
+  arrangements: Pick<Arrangements, 'settled' | 'flying'>,
+  result: { readonly ok: boolean; readonly projectionId?: string },
+): void => {
+  const flying = arrangements.flying()
+  const view = result.projectionId ?? (flying.length === 1 ? flying[0] : undefined)
+  if (view !== undefined) arrangements.settled(view, result.ok)
 }
 
 /**

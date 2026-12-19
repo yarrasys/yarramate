@@ -1914,6 +1914,7 @@ export const startVisualServer = async (
             result: {
               ok: false,
               message: `"${projectionId}" is not a known view id`,
+              projectionId,
             },
           });
           return;
@@ -1941,7 +1942,7 @@ export const startVisualServer = async (
         rendered = withSavedSidecar(rendered, event.payload);
         sendFrame(socket, {
           kind: "layout-save-result",
-          result: { ok: true, path },
+          result: { ok: true, path, projectionId },
         });
         return;
       }

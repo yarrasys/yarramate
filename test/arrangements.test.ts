@@ -3,6 +3,7 @@ import {
   contentKey,
   createArrangements,
   layoutPayload,
+  settleLayoutSave,
   unpiled,
   viewsThatLeft,
   type BoxInfo,
@@ -378,6 +379,8 @@ describe('the host copy', () => {
     arrangements.placed('v', laid, null, {}, PLAIN)
     arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
     arrangements.save('v', ORDER, FOLDS)
+    // Accepted is the host's word, not the send (#660).
+    arrangements.settled('v', true)
     arrangements.hosted('v', copy({ ...laid, a: at(500, 500), b: at(501, 501) }), () => false)
     expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
     expect(arrangements.pins('v')?.positions.b).toEqual(at(501, 501))
@@ -880,5 +883,160 @@ describe('which views left the list (#668)', () => {
 
   it('names every view when the list empties', () => {
     expect(viewsThatLeft(new Set(['a', 'b']), []).left).toEqual(['a', 'b'])
+  })
+})
+
+// #660: a drop is written when its save lands, not when it is sent. Until the
+// host answers, and after it refuses, a copy the host comes back with is drawn
+// under the drop instead of over it.
+describe('a drop is written when its save lands (#660)', () => {
+  const copy = (positions: Record<string, { x: number; y: number }>) => ({
+    positions,
+    routes: undefined,
+    folds: undefined,
+  })
+  const other = { ...laid, a: at(500, 500), b: at(501, 501) }
+  const dropped = () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.hosted('v', copy(laid), () => false)
+    arrangements.dropped('v', { a: at(1, 1) }, new Set(['e1']), PLAIN)
+    arrangements.save('v', ORDER, FOLDS)
+    return arrangements
+  }
+
+  it('a save nobody has answered yet keeps its drop over a different copy from the host', () => {
+    const arrangements = dropped()
+    arrangements.hosted('v', copy(other), () => false)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(1, 1))
+    expect(arrangements.pins('v')?.positions.b).toEqual(at(501, 501))
+  })
+
+  it('a refused save hands its drops back: the host copy is drawn under them and the next save carries them', () => {
+    const arrangements = dropped()
+    arrangements.settled('v', false)
+    expect(arrangements.flying()).toEqual([])
+    arrangements.hosted(
+      'v',
+      { positions: other, routes: { e1: { points: [at(0, 0)], labelAt: null }, e2: { points: [at(1, 1)], labelAt: null } }, folds: undefined },
+      () => false,
+    )
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(1, 1))
+    // The route of an edge the drop touched is not taken from the other copy.
+    expect(Object.keys(arrangements.pins('v')!.routes)).toEqual(['e2'])
+    expect(arrangements.save('v', ORDER, FOLDS)!.positions).toEqual({ ...other, a: at(1, 1) })
+    // That save landing is what makes the drop written.
+    arrangements.settled('v', true)
+    arrangements.hosted('v', copy({ ...laid, a: at(9, 9) }), () => false)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(9, 9))
+  })
+
+  it('the host handing a save back says it landed, for a host that sends no answer', () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const sent = arrangements.save('v', ORDER, FOLDS)!
+    expect(arrangements.flying()).toEqual(['v'])
+    arrangements.hosted('v', { positions: sent.positions, routes: sent.routes, folds: sent.folds ?? undefined }, () => false)
+    expect(arrangements.flying()).toEqual([])
+    arrangements.hosted('v', copy(other), () => false)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+  })
+
+  it('answers are taken oldest first, one per save', () => {
+    const arrangements = dropped()
+    arrangements.dropped('v', { b: at(2, 2) }, none, PLAIN)
+    arrangements.save('v', ORDER, FOLDS)
+    // The first save landed, the second was refused: only b is unwritten.
+    arrangements.settled('v', true)
+    arrangements.settled('v', false)
+    arrangements.hosted('v', copy({ ...laid, a: at(500, 500), b: at(501, 501) }), () => false)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+    expect(arrangements.pins('v')?.positions.b).toEqual(at(2, 2))
+    // An answer with no save waiting changes nothing.
+    expect(() => arrangements.settled('v', false)).not.toThrow()
+    expect(() => arrangements.settled('nobody', false)).not.toThrow()
+  })
+
+  it('a connection that went leaves every unanswered save unwritten', () => {
+    const arrangements = dropped()
+    arrangements.unanswered()
+    expect(arrangements.flying()).toEqual([])
+    // A late answer for it has nothing to take the drop away with.
+    arrangements.settled('v', true)
+    arrangements.hosted('v', copy(other), () => false)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(1, 1))
+  })
+
+  it('a send put back by restore is not waiting for an answer, and a discard hands nothing back', () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.dropped('v', { a: at(1, 1) }, none, PLAIN)
+    const before = arrangements.snapshot('v')
+    arrangements.save('v', ORDER, FOLDS)
+    arrangements.restore('v', before)
+    expect(arrangements.flying()).toEqual([])
+    arrangements.save('v', ORDER, FOLDS)
+    arrangements.discard('v')
+    // The answer still has a save to answer, so a later one stays in step.
+    expect(arrangements.flying()).toEqual(['v'])
+    arrangements.settled('v', false)
+    arrangements.hosted('v', copy(other), () => false)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+  })
+
+  it('an answer goes to the view it names, or to the only view waiting, and to none where that is a guess', () => {
+    const arrangements = createArrangements()
+    for (const view of ['v', 'w']) {
+      arrangements.placed(view, laid, null, {}, PLAIN)
+      arrangements.dropped(view, { a: at(1, 1) }, none, PLAIN)
+      arrangements.save(view, ORDER, FOLDS)
+    }
+    settleLayoutSave(arrangements, { ok: false })
+    expect([...arrangements.flying()].sort()).toEqual(['v', 'w'])
+    settleLayoutSave(arrangements, { ok: false, projectionId: 'w' })
+    expect(arrangements.flying()).toEqual(['v'])
+    settleLayoutSave(arrangements, { ok: true })
+    expect(arrangements.flying()).toEqual([])
+    // w was refused, v landed.
+    arrangements.hosted('w', copy(other), () => false)
+    arrangements.hosted('v', copy(other), () => false)
+    expect(arrangements.pins('w')?.positions.a).toEqual(at(1, 1))
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(500, 500))
+  })
+})
+
+// #674: a view that left is forgotten whole, so the file left for a view that
+// comes back under its id is taken like any first copy. Discard must not do
+// this, or the next refresh would bring back what the reviewer discarded.
+describe('forgetting a view that left (#674)', () => {
+  const file = { positions: { ...laid, a: at(402, 116) }, routes: undefined, folds: undefined }
+
+  it('takes the same copy again once the view is forgotten', () => {
+    const arrangements = createArrangements()
+    expect(arrangements.hosted('v', file, () => false)).toBe(true)
+    arrangements.forget('v')
+    expect(arrangements.pins('v')).toBeNull()
+    expect(arrangements.hosted('v', file, () => false)).toBe(true)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(402, 116))
+  })
+
+  it('forgets what this editor sent too', () => {
+    const arrangements = createArrangements()
+    arrangements.placed('v', laid, null, {}, PLAIN)
+    arrangements.dropped('v', { a: at(402, 116) }, none, PLAIN)
+    const sent = arrangements.save('v', ORDER, FOLDS)!
+    arrangements.forget('v')
+    expect(arrangements.flying()).toEqual([])
+    expect(arrangements.hosted('v', { positions: sent.positions, routes: undefined, folds: undefined }, () => false)).toBe(true)
+    expect(arrangements.pins('v')?.positions.a).toEqual(at(402, 116))
+  })
+
+  it('a discard still keeps what was shown, so the same copy does not come back', () => {
+    const arrangements = createArrangements()
+    arrangements.hosted('v', file, () => false)
+    arrangements.discard('v')
+    expect(arrangements.hosted('v', file, () => false)).toBe(false)
+    expect(arrangements.pins('v')).toBeNull()
   })
 })

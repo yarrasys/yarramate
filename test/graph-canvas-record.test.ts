@@ -10,6 +10,7 @@ import {
   recordDrop,
   registerDragSave,
   saveRecordNow,
+  sendDragSave,
   relayoutVisible,
   type DragSaveHandle,
 } from '../src/visual-app/graph-canvas.js'
@@ -1282,7 +1283,11 @@ describe('a view that leaves the list is forgotten (#668)', () => {
     w.handle.dispose()
   })
 
-  it('a drop already sent is forgotten too, and the host repeating it does not bring it back', async () => {
+  // Until #674 the host repeating a sent drop was ignored here, because the
+  // record still remembered sending it. That is the defect: a copy the host
+  // shows for the id is the file left in the store, and a view that comes back
+  // must open on it. A host that dropped the arrangement shows none.
+  it('a drop already sent is forgotten too: nothing is pinned, and a copy the host shows for the id later is taken as a first copy (#674)', async () => {
     gridEngine()
     const w = world(canvas())
     await w.lay()
@@ -1291,12 +1296,37 @@ describe('a view that leaves the list is forgotten (#668)', () => {
     const old = w.sent[0]!
     forgetViewsThatLeft(both, ['B'], w.arrangements, w.handle)
     expect(w.arrangements.pins('A')).toBeNull()
+    expect(w.arrangements.flying()).toEqual([])
     w.arrangements.hosted(
       'A',
       { positions: old.positions, routes: old.routes, folds: { folded: old.folded ?? [], unfolded: old.unfolded ?? [] } },
       () => false,
     )
-    expect(w.arrangements.pins('A')).toBeNull()
+    expect(w.arrangements.pins('A')?.positions).toEqual(old.positions)
+    w.handle.dispose()
+  })
+
+  it('a view that comes back under its id opens on the layout file left for it, and the next save keeps it (#674)', async () => {
+    // Measured in the issue: the file holds one box at 402,116; the view left
+    // and came back; the box was drawn by a fresh layout and the next drag
+    // wrote that over the file.
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    const file = { positions: { a: { x: 402, y: 116 } }, routes: undefined, folds: undefined }
+    expect(w.arrangements.hosted('A', file, () => false)).toBe(true)
+    await w.lay()
+    // Another writer removes the view; the file stays in the store.
+    const gone = forgetViewsThatLeft(both, ['B'], w.arrangements, w.handle)
+    // It comes back, and the host shows the file it read again.
+    forgetViewsThatLeft(gone.known, ['A', 'B'], w.arrangements, w.handle)
+    expect(w.arrangements.hosted('A', file, () => false)).toBe(true)
+    expect(w.arrangements.pins('A')?.positions.a).toEqual({ x: 402, y: 116 })
+    await w.lay()
+    expect(cy.getElementById('a').position()).toEqual({ x: 402, y: 116 })
+    w.drop('c', 7, 8)
+    w.handle.flush()
+    expect(w.sent.at(-1)!.positions.a).toEqual({ x: 402, y: 116 })
     w.handle.dispose()
   })
 
@@ -1358,6 +1388,155 @@ describe('a view that leaves the list is forgotten (#668)', () => {
     expect(w.arrangements.pins('A')).not.toBeNull()
     forgetViewsThatLeft(new Set(['A']), [], w.arrangements, null)
     expect(w.arrangements.pins('A')).toBeNull()
+    w.handle.dispose()
+  })
+})
+
+// #660: a drop's save that did not reach a host is not a save. The record keeps
+// the drop as unwritten, the view stays queued, and a copy the host comes back
+// with is drawn under the drop.
+describe('a drag save that goes nowhere (#660)', () => {
+  // The shell's callback, as App wires it: false before the record is read
+  // while the connection is down; a host that throws has read it already.
+  const shell = (order: readonly string[] = IDS) => {
+    const arrangements = createArrangements()
+    const sent: VisualLayoutSavePayload[] = []
+    const host = { connected: true, throws: false }
+    const onSaveLayout = (view: string): boolean => {
+      if (!host.connected) return false
+      const payload = layoutPayload(arrangements, view, order, { folded: [], unfolded: [] })
+      if (payload === null) return false
+      if (host.throws) throw new Error('the store went away')
+      sent.push(payload)
+      return true
+    }
+    return { arrangements, sent, host, onSaveLayout }
+  }
+  const wired = (cy: cytoscape.Core, s: ReturnType<typeof shell>) => {
+    const handle = registerDragSave(
+      cy,
+      (node) => recordDrop(cy, s.arrangements, A, true, node),
+      (view) => sendDragSave(s.arrangements, view, s.onSaveLayout),
+    )
+    const drop = (id: string, x: number, y: number) => {
+      cy.getElementById(id).position({ x, y })
+      cy.getElementById(id).emit('dragfree')
+    }
+    return { handle, drop }
+  }
+  const laid = Object.fromEntries(IDS.map((id, i) => [id, { x: i * 10, y: i * 10 }]))
+  const PLAIN = { members: () => [], isBox: () => false }
+  const copyOf = (positions: Record<string, { x: number; y: number }>) => ({
+    positions,
+    routes: undefined,
+    folds: undefined,
+  })
+
+  it('while the host is away: nothing is sent, the drop survives a different copy on reconnect, and then goes out', () => {
+    const cy = canvas()
+    const s = shell()
+    const w = wired(cy, s)
+    s.arrangements.hosted('A', copyOf(laid), () => false)
+    s.arrangements.placed('A', laid, null, {}, PLAIN)
+    s.host.connected = false
+    w.drop('c', 777, 888)
+    w.handle.flush()
+    expect(s.sent).toEqual([])
+    // Nothing is waiting for an answer: nothing was sent.
+    expect(s.arrangements.flying()).toEqual([])
+    // The host comes back with another writer's copy: every box but the drop.
+    const other = { ...laid, c: { x: 1, y: 1 }, d: { x: 400, y: 400 } }
+    expect(s.arrangements.hosted('A', copyOf(other), () => false)).toBe(true)
+    expect(s.arrangements.pins('A')?.positions.c).toEqual({ x: 777, y: 888 })
+    expect(s.arrangements.pins('A')?.positions.d).toEqual({ x: 400, y: 400 })
+    // Still queued: the flush after the host's copies sends it, over what was read.
+    s.host.connected = true
+    w.handle.flush()
+    expect(s.sent).toHaveLength(1)
+    expect(s.sent[0]!.positions).toEqual({ ...other, c: { x: 777, y: 888 } })
+    // Sent once: a later flush has nothing queued.
+    w.handle.flush()
+    expect(s.sent).toHaveLength(1)
+    w.handle.dispose()
+  })
+
+  it('a host that comes back with the same copy: the drop is saved', () => {
+    const cy = canvas()
+    const s = shell()
+    const w = wired(cy, s)
+    s.arrangements.hosted('A', copyOf(laid), () => false)
+    s.arrangements.placed('A', laid, null, {}, PLAIN)
+    s.host.connected = false
+    w.drop('c', 777, 888)
+    w.handle.flush()
+    expect(s.arrangements.hosted('A', copyOf(laid), () => false)).toBe(false)
+    s.host.connected = true
+    w.handle.flush()
+    expect(s.sent[0]!.positions).toEqual({ ...laid, c: { x: 777, y: 888 } })
+    w.handle.dispose()
+  })
+
+  it('a send that throws leaves the drop unwritten and the save queued (the review of #661)', () => {
+    const reported = vi.fn()
+    vi.stubGlobal('reportError', reported)
+    const cy = canvas()
+    const s = shell()
+    const w = wired(cy, s)
+    s.arrangements.hosted('A', copyOf(laid), () => false)
+    s.arrangements.placed('A', laid, null, {}, PLAIN)
+    s.host.throws = true
+    w.drop('c', 777, 888)
+    expect(() => w.handle.flush()).not.toThrow()
+    expect(reported).toHaveBeenCalledOnce()
+    expect(s.arrangements.flying()).toEqual([])
+    const other = { ...laid, c: { x: 1, y: 1 } }
+    s.arrangements.hosted('A', copyOf(other), () => false)
+    expect(s.arrangements.pins('A')?.positions.c).toEqual({ x: 777, y: 888 })
+    s.host.throws = false
+    w.handle.flush()
+    expect(s.sent).toHaveLength(1)
+    expect(s.sent[0]!.positions.c).toEqual({ x: 777, y: 888 })
+    w.handle.dispose()
+    vi.unstubAllGlobals()
+  })
+
+  it('sendDragSave puts the record back exactly, and answers whether the save went', () => {
+    const s = shell()
+    s.arrangements.placed('A', laid, null, {}, PLAIN)
+    s.arrangements.dropped('A', { c: { x: 5, y: 6 } }, new Set(), PLAIN)
+    const before = s.arrangements.snapshot('A')
+    s.host.throws = true
+    expect(() => sendDragSave(s.arrangements, 'A', s.onSaveLayout)).toThrow('the store went away')
+    expect(s.arrangements.snapshot('A')).toEqual(before)
+    s.host.throws = false
+    s.host.connected = false
+    expect(sendDragSave(s.arrangements, 'A', s.onSaveLayout)).toBe(false)
+    expect(s.arrangements.snapshot('A')).toEqual(before)
+    s.host.connected = true
+    expect(sendDragSave(s.arrangements, 'A', s.onSaveLayout)).toBe(true)
+    expect(s.arrangements.flying()).toEqual(['A'])
+  })
+
+  it('a save the host refuses after taking it keeps the drop over the copy that follows', () => {
+    // The local host's order (#665): the refusal, then a model frame with the
+    // other writer's arrangement.
+    const cy = canvas()
+    const s = shell()
+    const w = wired(cy, s)
+    s.arrangements.hosted('A', copyOf(laid), () => false)
+    s.arrangements.placed('A', laid, null, {}, PLAIN)
+    w.drop('c', 777, 888)
+    w.handle.flush()
+    expect(s.sent).toHaveLength(1)
+    s.arrangements.settled('A', false)
+    const other = { ...laid, c: { x: 1, y: 1 }, d: { x: 400, y: 400 } }
+    s.arrangements.hosted('A', copyOf(other), () => false)
+    expect(s.arrangements.pins('A')?.positions.c).toEqual({ x: 777, y: 888 })
+    expect(s.arrangements.pins('A')?.positions.d).toEqual({ x: 400, y: 400 })
+    // The next change saves it, over the copy the reviewer has now seen.
+    w.drop('a', 3, 4)
+    w.handle.flush()
+    expect(s.sent[1]!.positions).toEqual({ ...other, a: { x: 3, y: 4 }, c: { x: 777, y: 888 } })
     w.handle.dispose()
   })
 })

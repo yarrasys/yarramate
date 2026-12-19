@@ -7,6 +7,7 @@ import {
 import {
   createArrangements,
   layoutPayload,
+  settleLayoutSave,
   NO_PICTURE,
   type Arrangements,
   type Folds,
@@ -1592,7 +1593,7 @@ export const App = ({
     redoChangeset,
     commitChangeset,
     end,
-  } = useVisualSession(host);
+  } = useVisualSession(host, (result) => settleLayoutSave(arrangements, result));
 
   // Resolved once per mount: the strip reads the names, the shell style the
   // accent. A blank name or an unpublishable prefix throws here, at mount,
@@ -1674,6 +1675,10 @@ export const App = ({
   // sent into a dropped socket goes nowhere, and the method says so.
   const connectedRef = useRef(connected);
   connectedRef.current = connected;
+  // No answer is coming for a save sent into a connection that went (#660).
+  useEffect(() => {
+    if (!connected) arrangements.unanswered();
+  }, [connected, arrangements]);
 
   // What the host's pointer reads at call time (#297, ADR 0118). Refreshed
   // every render rather than captured when the pointer was handed up, so a
@@ -2703,6 +2708,11 @@ export const App = ({
           onClearFilter={clearFilter}
           arrangements={arrangements}
           onSaveLayout={(viewId) => {
+            // A frame sent while the host is away goes nowhere (#660), so
+            // nothing is sent and the record is left as it is: the drops in it
+            // are still unwritten, and the canvas sends them once the host is
+            // back and has shown its copies.
+            if (!connectedRef.current) return false;
             // A save writes the view's arrangement record (ADR 0170), never a
             // reading of the canvas. The reader's fold overrides ride with
             // every save, in full, the way the sidecar is documented to hold

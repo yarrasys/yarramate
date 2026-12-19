@@ -436,6 +436,7 @@ concepts:
     expect(saved.result).toEqual({
       ok: true,
       path: '.yarramate/visual-layout/apps.yaml',
+      projectionId: 'apps',
     })
     const sidecar = store.held.get('.yarramate/visual-layout/apps.yaml')
     expect(sidecar).toBeDefined()

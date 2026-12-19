@@ -4,6 +4,7 @@ import type { ProjectionQuery } from '../projection.js'
 import type { NestingKind } from '../nesting.js'
 import type {
   VisualLayoutSavePayload,
+  VisualLayoutSaveResultPayload,
   VisualViewOperation,
 } from '../adapters/visual/protocol-contract.js'
 import type { YarramateOperation } from '../operations.js'
@@ -141,7 +142,15 @@ export const handleServerFrame = (frame: VisualServerFrame, env: FrameEnv): void
   }
 }
 
-export const useVisualSession = (host: EditorHost): VisualSession => {
+export const useVisualSession = (
+  host: EditorHost,
+  /**
+   * Every answer to a layout save, as it arrives and before it is reduced
+   * (#660): the arrangement record is not reducer state, and it has to hear
+   * each answer once, in order, which a notice in the state cannot promise.
+   */
+  onLayoutSaveResult?: (result: VisualLayoutSaveResultPayload) => void,
+): VisualSession => {
   const [state, dispatch] = useReducer(visualAppReducer, initialVisualAppState)
   const [connected, setConnected] = useState(false)
   // Senders read the settled state rather than a render's copy of it, so every
@@ -180,9 +189,14 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
   // answers, purely, for every kind the wire defines.
   const hostRef = useRef(host)
   hostRef.current = host
+  const onLayoutSaveResultRef = useRef(onLayoutSaveResult)
+  onLayoutSaveResultRef.current = onLayoutSaveResult
   useEffect(() => {
     const stop = hostRef.current.open({
-      frame: (frame) =>
+      frame: (frame) => {
+        if (frame.kind === 'layout-save-result') {
+          onLayoutSaveResultRef.current?.(frame.result)
+        }
         handleServerFrame(frame, {
           latest: latestRef,
           origin: filterOriginRef,
@@ -193,7 +207,8 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
           // other input.
           send: (intent) =>
             hostRef.current.send(visualBrowserInputFor(intent, stateRef.current)),
-        }),
+        })
+      },
       connected: (up) => {
         // Nothing asked before the socket dropped is waiting any more: an
         // answer that comes after a reconnect was not asked for on this one.
