@@ -1119,7 +1119,11 @@ The same wait applies to everything else that changes what is drawn during a
 hold: `showView`, `setDecorations`, `select`. `onViewChange` is not held back,
 so during a hold it can name a view whose boxes are drawn only on release. A
 hold also ends when the release is never heard: the window loses focus, the
-page is hidden, or a touch is cancelled. The waiting changes are drawn then.
+page is hidden, a touch is cancelled, or any pointer is released anywhere on
+the page. The waiting changes are drawn then. If the box is in fact still held
+(a second finger lifted, focus lost with the button down), the drawing is
+rebuilt under the pointer as it was before 1.48.0, and a cancelled drag is not
+recorded.
 
 It answers with what happened, not a boolean, because a host has to be able to
 explain the outcome to a person:

@@ -15,8 +15,12 @@ nothing.
   go the drop is recorded first, where the person left it, and then the newest
   state is drawn, once. Several changes during one hold draw as one.
 - A hold also ends when the release is never heard: the window loses focus,
-  the page is hidden, or a touch is cancelled. The waiting changes are drawn
-  then, so a lost release cannot leave the canvas behind the model.
+  the page is hidden, a touch is cancelled, or any pointer is released
+  anywhere on the page (a second finger, a click elsewhere while a touch
+  holds). The waiting changes are drawn then, so a lost release cannot leave
+  the canvas behind the model. A hold ended this way while the box is in fact
+  still held behaves as before this release: the drawing is rebuilt under the
+  pointer, and a drag that was cancelled is not recorded.
 - `onViewChange` is not held back. During a hold it can name a view whose
   boxes are drawn only when the box is let go.
 - The rest of the editor (panels, the view list, the staged changes) follows
