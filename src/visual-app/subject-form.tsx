@@ -198,6 +198,27 @@ export const stageConceptListChange = <T,>(
   return ops
 }
 
+/**
+ * The Supersedes row edits predecessor ids, but a list change is a retraction
+ * of the whole field followed by the list written again, so the entries the
+ * edit did not touch have to be written with the respect they carry (ADR
+ * 0109). A row whose id was retyped names another predecessor and is written
+ * bare: the respect was about the old one.
+ */
+export const stageSuccessionChange = (
+  document: string,
+  id: string,
+  previous: readonly string[],
+  respect: Readonly<Record<string, string>> | undefined,
+  next: readonly string[],
+): readonly YarramateOperation[] => {
+  const entry = (predecessor: string): NativeSuccession => {
+    const inRespectOf = respect?.[predecessor]
+    return inRespectOf === undefined ? predecessor : { subject: predecessor, inRespectOf }
+  }
+  return stageConceptListChange<NativeSuccession>(document, id, 'supersedes', previous.map(entry), next.map(entry))
+}
+
 export const stageRelationshipListChange = <T,>(
   document: string,
   id: string,
@@ -303,10 +324,22 @@ const applyConceptOperation = (
           ? (additions as readonly NativeSuccession[]).map(successionSubject)
           : additions
       draft[field] = [...(draft[field] as readonly unknown[]), ...written]
+      if (field === 'supersedes') {
+        const scoped = (additions as readonly NativeSuccession[]).filter(
+          (entry): entry is Extract<NativeSuccession, object> => typeof entry !== 'string',
+        )
+        if (scoped.length > 0) {
+          draft.supersedesRespect = {
+            ...(draft.supersedesRespect as Record<string, string> | undefined),
+            ...Object.fromEntries(scoped.map((entry) => [entry.subject, entry.inRespectOf])),
+          }
+        }
+      }
     }
   }
   for (const field of op.remove ?? []) {
     draft[field] = (CONCEPT_LIST_FIELDS as readonly string[]).includes(field) ? [] : null
+    if (field === 'supersedes') delete draft.supersedesRespect
   }
   return draft
 }
@@ -847,7 +880,9 @@ export const ConceptForm = ({ node, model, operations, onStageChange }: ConceptF
       <StringRows
         label="Supersedes"
         values={effective.supersedes}
-        onCommit={(next) => stage(stageConceptListChange(document, id, 'supersedes', effective.supersedes, next))}
+        onCommit={(next) =>
+          stage(stageSuccessionChange(document, id, effective.supersedes, effective.supersedesRespect, next))
+        }
       />
       <StringRows
         label="Present in"
