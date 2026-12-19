@@ -6,7 +6,8 @@ import {
 } from "./graph-canvas.js";
 import {
   createArrangements,
-  layoutPayload,
+  layoutPayloadFor,
+  touchedFolds,
   settleLayoutSave,
   NO_PICTURE,
   type Arrangements,
@@ -1926,6 +1927,18 @@ export const App = ({
     }
   }, [state.activeView, state.views, connected, filter, arrangements]);
 
+  // A fold the reviewer changes after a refused save handed its folds back is
+  // their latest word, and replaces them (#700): otherwise the next return to
+  // the view would bring back the older ones, and the next save would write
+  // them. Keyed to the folds changing, not to the view, so a view switch (which
+  // re-applies the new view's folds) never writes one view's folds to another.
+  const activeViewForFolds = useRef(state.activeView);
+  activeViewForFolds.current = state.activeView;
+  useEffect(() => {
+    const folds = touchedFolds(workspace);
+    if (folds !== null) arrangements.foldsChanged(activeViewForFolds.current, folds);
+  }, [workspace.folded, workspace.unfolded, workspace.foldsTouched, arrangements]);
+
   // Only what arrived from the agent counts as attention: everything the
   // reviewer did themselves is already in front of them.
   const attention = useRef({
@@ -2744,15 +2757,14 @@ export const App = ({
             // every save, in full, the way the sidecar is documented to hold
             // them (#473): which boxes the reader opened or shut is workspace
             // state, so it joins here.
-            const folds = {
-              folded: [...workspace.folded],
-              unfolded: [...workspace.unfolded],
-            };
-            const payload = layoutPayload(
+            // It also says whether the folds are ones the reviewer changed and
+            // had not had settled (#700): only those are handed back if the
+            // host refuses the save, never the view's own.
+            const payload = layoutPayloadFor(
               arrangements,
               viewId,
               state.model?.graph.nodes.map((node) => node.id) ?? [],
-              folds,
+              workspace,
             );
             if (payload === null) return false;
             // A host that answers says whether this save landed, and its folds

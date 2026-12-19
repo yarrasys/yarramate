@@ -89,12 +89,16 @@ interface Entry {
    */
   readonly pending: { readonly ids: Set<string>; readonly edges: Set<string> }
   /**
-   * The folds of a save the host refused (or never answered), handed back with
-   * its drops (#691): the reviewer's latest word on the view's folds, not in
-   * any file. A copy the host comes back with does not take them away, as it
-   * does not take the unwritten boxes, and they go out with the next save,
-   * which clears them. Without this a fold made with a save that a view switch
-   * flushed was lost to the other writer's folds on the way back.
+   * The folds the reviewer changed and a save carrying them did not land (it
+   * was refused, or never answered), handed back with its drops (#691): their
+   * latest word on the view's folds, not in any file. A copy the host comes
+   * back with does not take them away, as it does not take the unwritten
+   * boxes, and they go out with the next save, which clears them. A fold
+   * change made after they were handed back replaces them (`foldsChanged`),
+   * so the latest word is the one kept. A save that carried folds the reviewer
+   * had not changed hands none back: those were the view's own, and the other
+   * writer's are the host's. Without this a fold made with a save that a view
+   * switch flushed was lost to the other writer's folds on the way back.
    */
   unsentFolds: Folds | null
 }
@@ -118,6 +122,14 @@ interface Flight {
    * folds the reviewer has now are the ones that landed (#691).
    */
   readonly folds: Folds | null
+  /**
+   * What a refusal hands back to the record: the folds this save carried, but
+   * only when the reviewer had changed folds that were not yet settled when it
+   * was sent. Null for a save that carried the view's folds as they were (a
+   * drag with no fold change), which hands none back. A fold change made while
+   * the save is out replaces it, so what comes back is the latest word.
+   */
+  readonly handback: Folds | null
 }
 
 /** What a host holds for one view, as `hosted` takes it. */
@@ -425,6 +437,7 @@ export function createArrangements() {
       view: string,
       order: readonly string[],
       folds: Folds | null,
+      touched = false,
     ): { positions: VisualLayoutPositions; routes: VisualLayoutRoutes; folds: Folds | null } | null {
       const entry = entries.get(view)
       if (entry === undefined || entry.held === null) return null
@@ -452,6 +465,7 @@ export function createArrangements() {
           edges: new Set(entry.pending.edges),
           landed: false,
           folds: sent,
+          handback: touched ? sent : null,
         })
         if (queue.length > FLIGHTS_KEPT) {
           queue.shift()
@@ -498,8 +512,29 @@ export function createArrangements() {
       if (entry === undefined || landed || flight!.landed) return answered
       for (const id of flight!.ids) entry.pending.ids.add(id)
       for (const id of flight!.edges) entry.pending.edges.add(id)
-      if (flight!.folds !== null) entry.unsentFolds = flight!.folds
+      if (flight!.handback !== null) entry.unsentFolds = flight!.handback
       return answered
+    },
+
+    /**
+     * The reviewer changed the view's folds (#700). What a refused save would
+     * hand back, and what it already has, is no longer their latest word: it is
+     * replaced by the folds they have now. A view with nothing handed back and
+     * no save out that would hand any back is left as it was, so a fold change
+     * alone still waits for the next save, as it always has.
+     */
+    foldsChanged(view: string, folds: Folds): void {
+      const entry = entries.get(view)
+      if (entry !== undefined && entry.unsentFolds !== null) {
+        entry.unsentFolds = folds
+        // The record holds them too, for a return that has no new copy to take.
+        if (entry.held !== null) entry.held = { ...entry.held, folds }
+      }
+      queue = queue.map((flight) =>
+        flight.view === view && flight.handback !== null && !flight.landed
+          ? { ...flight, handback: folds }
+          : flight,
+      )
     },
 
     /**
@@ -535,7 +570,7 @@ export function createArrangements() {
         if (entry === undefined || flight.landed) continue
         for (const id of flight.ids) entry.pending.ids.add(id)
         for (const id of flight.edges) entry.pending.edges.add(id)
-        if (flight.folds !== null) entry.unsentFolds = flight.folds
+        if (flight.handback !== null) entry.unsentFolds = flight.handback
       }
       answers = false
       owed = 0
@@ -714,8 +749,9 @@ export function layoutPayload(
   viewId: string,
   order: readonly string[],
   folds: Folds,
+  touched = false,
 ): VisualLayoutSavePayload | null {
-  const record = arrangements.save(viewId, order, folds)
+  const record = arrangements.save(viewId, order, folds, touched)
   if (record === null) return null
   return {
     projectionId: viewId,
@@ -725,3 +761,41 @@ export function layoutPayload(
     unfolded: folds.unfolded,
   }
 }
+
+/** What a save and a fold change read of the shell's workspace. */
+export interface FoldsOfWorkspace {
+  readonly folded: readonly string[]
+  readonly unfolded: readonly string[]
+  /** The reviewer changed folds that no save has landed or host copy settled. */
+  readonly foldsTouched: boolean
+}
+
+/**
+ * The save the shell sends for one view: the reader's fold overrides ride with
+ * every save, in full (#473), and a save that carries folds the reviewer had
+ * changed and not yet had settled says so, so a refusal can hand exactly those
+ * back (#700). The shell and the tests both come through here, so the one
+ * decision cannot differ between them.
+ */
+export const layoutPayloadFor = (
+  arrangements: Arrangements,
+  viewId: string,
+  order: readonly string[],
+  workspace: FoldsOfWorkspace,
+): VisualLayoutSavePayload | null =>
+  layoutPayload(
+    arrangements,
+    viewId,
+    order,
+    { folded: [...workspace.folded], unfolded: [...workspace.unfolded] },
+    workspace.foldsTouched,
+  )
+
+/**
+ * The folds the reviewer has changed and not had settled, or null when they
+ * have changed none: what the record keeps as their latest word (#700).
+ */
+export const touchedFolds = (workspace: FoldsOfWorkspace): Folds | null =>
+  workspace.foldsTouched
+    ? { folded: [...workspace.folded], unfolded: [...workspace.unfolded] }
+    : null

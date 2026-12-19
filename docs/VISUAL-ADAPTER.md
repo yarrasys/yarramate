@@ -632,8 +632,11 @@ A fold the reader made is theirs until the save that carried it **lands**, not
 until it is sent (#691): a host that answers saves says whether it landed, and a
 refused one leaves the folds as the reader's latest word, over the other
 writer's, as it leaves the boxes they moved. The view's record keeps the folds
-of a refused save (or one the connection lost) until a later save carries them,
-so a view switch that flushed the save does not hand them to the other writer.
+the reader changed in a refused save (or one the connection lost) until a later
+save carries them, so a view switch that flushed the save does not hand them to
+the other writer. A fold the reader changes after that replaces them, and a
+refused save that carried no fold change keeps none: the other writer's folds
+stand, as they did before #691.
 
 Members of a folded box are **hidden, never removed**. They keep their
 positions, so opening a box has nothing to rebuild and a layout save still names

@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   createArrangements,
-  layoutPayload,
+  layoutPayloadFor,
   settleLayoutSave,
+  touchedFolds,
   type BoxInfo,
 } from '../src/visual-app/arrangements.js'
 import {
@@ -56,12 +57,17 @@ const folded = () => {
 /** What the shell does when it sends a save: the payload and the send-time settle. */
 const send = (s: ReturnType<typeof folded>) => {
   const settleAtSend = foldActionOnSend(s.record.answering(), 'v', 'v')
-  const payload = layoutPayload(s.record, 'v', ORDER, {
-    folded: [...s.workspace.folded],
-    unfolded: [...s.workspace.unfolded],
-  })
+  // The same call the shell makes: the workspace says whether the folds are
+  // the reviewer's own unsettled change.
+  const payload = layoutPayloadFor(s.record, 'v', ORDER, s.workspace)
   if (settleAtSend !== null) s.workspace = reduce(s.workspace, settleAtSend)
   return payload
+}
+
+/** What the shell does after a fold change: the record keeps the latest word. */
+const foldChanged = (s: ReturnType<typeof folded>) => {
+  const touched = touchedFolds(s.workspace)
+  if (touched !== null) s.record.foldsChanged('v', touched)
 }
 
 /** What the shell does when the host answers a save. */
@@ -216,6 +222,15 @@ describe('a fold made with a save that a view switch flushes (#691)', () => {
     expect(s.record.foldsOf('v')).toEqual(OTHER_FOLDS)
   })
 
+  it('a save the reviewer made with unsettled folds is what a refusal hands back', () => {
+    const s = folded()
+    s.record.declared()
+    send(s)
+    settleLayoutSave(s.record, { ok: false, projectionId: 'v' })
+    s.record.hosted('v', { positions: { a: { x: 1, y: 1 }, b: { x: 2, y: 2 } }, routes: {}, folds: OTHER_FOLDS }, () => false)
+    expect(s.record.foldsOf('v')).toEqual({ folded: ['box'], unfolded: [] })
+  })
+
   it('a save with no folds in it hands none back', () => {
     const s = folded()
     s.record.declared()
@@ -223,6 +238,182 @@ describe('a fold made with a save that a view switch flushes (#691)', () => {
     settleLayoutSave(s.record, { ok: false, projectionId: 'v' })
     s.record.hosted('v', { positions: { a: { x: 1, y: 1 }, b: { x: 2, y: 2 } }, routes: {}, folds: OTHER_FOLDS }, () => false)
     expect(s.record.foldsOf('v')).toEqual(OTHER_FOLDS)
+  })
+})
+
+/** A reviewer whose fold has landed, with another writer's fold now in the file. */
+const settledThenTheirs = () => {
+  const s = folded()
+  s.record.declared()
+  send(s)
+  answer(s, true)
+  hostCopy(s, { folded: ['theirs'], unfolded: [] })
+  expect(s.workspace.folded).toEqual(['theirs'])
+  expect(s.workspace.foldsTouched).toBe(false)
+  return s
+}
+const THEIRS = { folded: ['theirs'], unfolded: [] as string[] }
+const theirCopy = { positions: { a: { x: 1, y: 1 }, b: { x: 2, y: 2 } }, routes: {}, folds: THEIRS }
+// The other writer has folded one more box since the reviewer last saw the file.
+const THEIRS_LATER = { folded: ['theirs', 'more'], unfolded: [] as string[] }
+const theirLaterCopy = { positions: { a: { x: 5, y: 5 }, b: { x: 6, y: 6 } }, routes: {}, folds: THEIRS_LATER }
+
+describe('a refused save that carried no fold change keeps the other writer\'s fold (#700)', () => {
+  it('on the same view: nothing is handed back, and the next save carries their fold', () => {
+    const s = settledThenTheirs()
+    // A drag with no fold touched.
+    s.record.dropped('v', { a: { x: 30, y: 31 } }, none, PLAIN)
+    expect(send(s)?.folded).toEqual(['theirs'])
+    answer(s, false)
+    s.record.hosted('v', theirLaterCopy, () => false)
+    expect(s.record.foldsOf('v')).toEqual(THEIRS_LATER)
+    hostCopy(s, THEIRS_LATER)
+    expect(send(s)?.folded).toEqual(['theirs', 'more'])
+  })
+
+  it('flushed by a view switch, then back: their fold is what returns', () => {
+    const s = settledThenTheirs()
+    s.record.dropped('v', { a: { x: 30, y: 31 } }, none, PLAIN)
+    send(s)
+    s.workspace = reduce(s.workspace, { type: 'fold.set', mode: s.workspace.foldMode, folded: [], unfolded: [] })
+    settleLayoutSave(s.record, { ok: false, projectionId: 'v' })
+    s.record.hosted('v', theirLaterCopy, () => false)
+    expect(s.record.foldsOf('v')).toEqual(THEIRS_LATER)
+  })
+
+  it('a lost connection hands none back either', () => {
+    const s = settledThenTheirs()
+    s.record.dropped('v', { a: { x: 30, y: 31 } }, none, PLAIN)
+    send(s)
+    s.record.unanswered()
+    s.record.hosted('v', theirLaterCopy, () => false)
+    expect(s.record.foldsOf('v')).toEqual(THEIRS_LATER)
+  })
+
+  it('a fold change AFTER an untouched save went out is not handed back by its refusal', () => {
+    const s = settledThenTheirs()
+    s.record.dropped('v', { a: { x: 30, y: 31 } }, none, PLAIN)
+    send(s)
+    s.workspace = reduce(s.workspace, { type: 'fold.toggled', id: 'later' })
+    foldChanged(s)
+    answer(s, false)
+    s.record.hosted('v', theirLaterCopy, () => false)
+    expect(s.record.foldsOf('v')).toEqual(THEIRS_LATER)
+  })
+})
+
+describe('a fold change after the hand-back is the latest word (#700)', () => {
+  /** The S3 setup: fold, send, switch away, refused, the other writer's copy, back with the fold applied. */
+  const handedBack = () => {
+    const s = folded()
+    s.record.declared()
+    send(s)
+    s.workspace = reduce(s.workspace, { type: 'fold.set', mode: s.workspace.foldMode, folded: [], unfolded: [] })
+    settleLayoutSave(s.record, { ok: false, projectionId: 'v' })
+    s.record.hosted('v', theirCopy, () => false)
+    const reported = s.record.foldsOf('v')!
+    s.workspace = reduce(s.workspace, { type: 'fold.set', mode: s.workspace.foldMode, folded: [...reported.folded], unfolded: [...reported.unfolded] })
+    expect(s.workspace.folded).toEqual(['box'])
+    return s
+  }
+
+  // The return re-reads the file, and the other writer has moved on since.
+  const movedOn = { positions: { a: { x: 3, y: 3 }, b: { x: 4, y: 4 } }, routes: {}, folds: THEIRS }
+
+  it('unfolding it, then the host copy again (a return re-reads the file): the folds are the unfold', () => {
+    const s = handedBack()
+    s.workspace = reduce(s.workspace, { type: 'fold.toggled', id: 'box' })
+    foldChanged(s)
+    s.record.hosted('v', movedOn, () => false)
+    expect(s.record.foldsOf('v')).toEqual({ folded: [], unfolded: ['box'] })
+    // And the next save carries that, not the handed-back fold.
+    expect(send(s)?.folded).toEqual([])
+  })
+
+  it('a return with no new copy to take shows the unfold too', () => {
+    const s = handedBack()
+    s.workspace = reduce(s.workspace, { type: 'fold.toggled', id: 'box' })
+    foldChanged(s)
+    expect(s.record.hosted('v', theirCopy, () => false)).toBe(false)
+    expect(s.record.foldsOf('v')).toEqual({ folded: [], unfolded: ['box'] })
+  })
+
+  it('folding another box as well keeps both: the latest word is everything the reviewer has now', () => {
+    const s = handedBack()
+    s.workspace = reduce(s.workspace, { type: 'fold.toggled', id: 'second' })
+    foldChanged(s)
+    s.record.hosted('v', movedOn, () => false)
+    expect(s.record.foldsOf('v')?.folded).toEqual(['box', 'second'])
+  })
+
+  it('a fold change with nothing handed back and nothing in flight leaves the record as it was', () => {
+    const s = settledThenTheirs()
+    s.workspace = reduce(s.workspace, { type: 'fold.toggled', id: 'later' })
+    foldChanged(s)
+    s.record.hosted('v', theirCopy, () => false)
+    expect(s.record.foldsOf('v')).toEqual(THEIRS)
+  })
+
+  it('a fold change while the save that carried the folds is out: its refusal hands back the newer folds', () => {
+    const s = folded()
+    s.record.declared()
+    send(s)
+    s.workspace = reduce(s.workspace, { type: 'fold.toggled', id: 'second' })
+    foldChanged(s)
+    answer(s, false)
+    s.record.hosted('v', theirCopy, () => false)
+    expect(s.record.foldsOf('v')?.folded).toEqual(['box', 'second'])
+  })
+
+  it('an unfold while that save is out is the word the refusal hands back, not the older fold', () => {
+    const s = folded()
+    s.record.declared()
+    send(s)
+    s.workspace = reduce(s.workspace, { type: 'fold.toggled', id: 'box' })
+    foldChanged(s)
+    answer(s, false)
+    s.record.hosted('v', theirCopy, () => false)
+    expect(s.record.foldsOf('v')).toEqual({ folded: [], unfolded: ['box'] })
+  })
+})
+
+describe('what the shell tells the record about folds (#700)', () => {
+  it('only folds the reviewer changed and has not had settled are their latest word', () => {
+    expect(touchedFolds({ folded: ['x'], unfolded: [], foldsTouched: false })).toBeNull()
+    expect(touchedFolds({ folded: ['x'], unfolded: ['y'], foldsTouched: true })).toEqual({ folded: ['x'], unfolded: ['y'] })
+  })
+
+  it('a save carries them in full either way, and says only whether they are unsettled', () => {
+    const touched = folded()
+    expect(send(touched)).toMatchObject({ folded: ['box'], unfolded: [] })
+    const untouched = settledThenTheirs()
+    untouched.record.dropped('v', { a: { x: 30, y: 31 } }, none, PLAIN)
+    expect(send(untouched)).toMatchObject({ folded: ['theirs'], unfolded: [] })
+  })
+})
+
+describe('what was handed back survives a send that goes nowhere (#700)', () => {
+  it('restore puts back the folds handed back, and the folds a save in the queue would hand back', () => {
+    const s = folded()
+    s.record.declared()
+    send(s)
+    settleLayoutSave(s.record, { ok: false, projectionId: 'v' })
+    const taken = s.record.snapshot('v')
+    // A send that changes the record and then goes nowhere.
+    s.record.save('v', ORDER, { folded: ['other'], unfolded: [] })
+    s.record.restore('v', taken)
+    s.record.hosted('v', theirCopy, () => false)
+    expect(s.record.foldsOf('v')).toEqual({ folded: ['box'], unfolded: [] })
+    // A save still out, snapshotted, and the connection dropping before it is restored.
+    const t = folded()
+    t.record.declared()
+    send(t)
+    const queued = t.record.snapshot('v')
+    t.record.unanswered()
+    t.record.restore('v', queued)
+    settleLayoutSave(t.record, { ok: false, projectionId: 'v' })
+    t.record.hosted('v', theirCopy, () => false)
+    expect(t.record.foldsOf('v')).toEqual({ folded: ['box'], unfolded: [] })
   })
 })
 
@@ -248,6 +439,21 @@ describe('a host not known to answer keeps today\'s behaviour (#691)', () => {
 
 describe('the shell settles folds through these two decisions only (#691)', () => {
   const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+
+  it('builds the save from the workspace, which says whether the folds are unsettled (#700)', () => {
+    const at = APP.indexOf('onSaveLayout={(viewId) => {')
+    const handler = APP.slice(at, APP.indexOf('onHostFolds={', at))
+    expect(handler).toContain('layoutPayloadFor(')
+    expect(handler).toMatch(/layoutPayloadFor\(\s*arrangements,\s*viewId,[\s\S]*?\bworkspace,\s*\)/)
+  })
+
+  it('tells the record when the reviewer changes folds, from the folds only, never from the view (#700)', () => {
+    const at = APP.indexOf('arrangements.foldsChanged(')
+    expect(at).toBeGreaterThan(-1)
+    const effect = APP.slice(APP.lastIndexOf('useEffect(', at), APP.indexOf(']);', at) + 3)
+    expect(effect).toContain('touchedFolds(workspace)')
+    expect(effect).toContain('[workspace.folded, workspace.unfolded, workspace.foldsTouched, arrangements]')
+  })
 
   it('does not settle the folds at the send, but through foldActionOnSend', () => {
     const at = APP.indexOf('onSaveLayout={(viewId) => {')

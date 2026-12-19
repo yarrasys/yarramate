@@ -781,8 +781,11 @@ reviewer's folds over the other writer's, as it leaves their boxes. (A host that
 has not declared `layoutSaveResults` and has not answered a save is not known to
 answer, and has the folds settled when the save is sent, as before.) A fold made with a
 save that a view switch flushed is kept the same way: the view's record holds
-the folds of a refused save until a later one carries them, so they are the
-reviewer's when the view is opened again. If the
+the folds the reviewer changed in a refused save until a later save carries
+them, so they are the reviewer's when the view is opened again, unless they
+changed folds again since, in which case the folds they have now are kept. A
+refused save that carried no fold change keeps none: the other writer's folds
+stand. If the
 other writer changed or created the file, the message is `The layout of "<id>"
 was changed elsewhere. The other arrangement is shown. The boxes and folds you
 changed stay as you left them and are not saved yet; the next change saves

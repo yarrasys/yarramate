@@ -235,7 +235,7 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(register).not.toContain('positionsOf(')
     expect(register).not.toContain('buildRouteMap(')
     expect(SOURCE).not.toContain('buildPositionMap')
-    expect(APP).toContain('layoutPayload(')
+    expect(APP).toContain('layoutPayloadFor(')
   })
 
   it('takes the picture when the matches land, and a layout takes its ticket when it starts', () => {
@@ -539,7 +539,7 @@ describe('a save that cannot reach the host leaves the record alone (#660)', () 
     const save = APP.slice(APP.indexOf('onSaveLayout={(viewId) => {'), APP.indexOf('onHostFolds={(viewId, folds) => {'))
     const refuses = save.indexOf('if (!connectedRef.current) return false;')
     expect(refuses).toBeGreaterThan(-1)
-    expect(refuses).toBeLessThan(save.indexOf('layoutPayload('))
+    expect(refuses).toBeLessThan(save.indexOf('layoutPayloadFor('))
   })
 
   it('the drag send goes through sendDragSave, and a save that did not go is remembered', () => {

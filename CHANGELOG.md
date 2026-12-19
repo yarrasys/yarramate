@@ -49,8 +49,13 @@ other writer's, as it leaves their boxes. A host that is not known to answer
 saves (no `layoutSaveResults` declared and none answered) keeps the old rule and
 has them settled when the save is sent. A fold made with a save that a view
 switch flushed, and that was then refused (or lost with the connection), is kept
-too: the view's record holds those folds until a later save carries them, and
-they win over the other writer's when the view is opened again. **The refusal notice changes** for a
+too: the view's record holds the folds the reviewer **changed** in that save
+until a later save carries them, and they win over the other writer's when the
+view is opened again. A refused save that carried no fold change hands none
+back: those folds were the view's own, and the other writer's stay theirs, as
+on 1.48.0. A fold changed after the hand-back replaces it, so the reviewer's
+latest word is the one kept and written; a fold change alone still sends no
+save. **The refusal notice changes** for a
 file that was changed or created elsewhere: `The layout of "<id>" was changed
 elsewhere. The other arrangement is shown. The boxes and folds you changed stay
 as you left them and are not saved yet; the next change saves them.` A host
