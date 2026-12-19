@@ -4,7 +4,7 @@ import {
   randomBytes as randomSource,
   timingSafeEqual,
 } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import {
   createServer,
@@ -109,6 +109,8 @@ import {
   isLayoutSidecarPath,
   layoutSidecarPath,
   readLayoutSidecars,
+  refusedLayoutSave,
+  withReadSidecar,
   withSavedSidecar,
 } from "./layout-sidecar.js";
 import type {
@@ -740,8 +742,12 @@ export const startVisualServer = async (
   // session. The reading itself is shared with the local host (#503): this
   // host can read a directory, so it hands the bytes over.
   const layoutDir = resolve(options.cwd, LAYOUT_SIDECAR_DIR);
-  const { layouts, folds, routes } = readLayoutSidecars(
-    ((): { readonly path: string; readonly source: string }[] => {
+  const layoutStore = createFileSystemStore(options.cwd);
+  // Every sidecar on disk now, with the revision each one has: one read gives
+  // both, so what a save later names is what the browser was shown (#693). The
+  // same shape the local host reads (#665).
+  const readSidecarsNow = () => {
+    const files = ((): { path: string; source: string; revision: string }[] => {
       let entries: readonly string[];
       try {
         entries = readdirSync(layoutDir);
@@ -752,14 +758,28 @@ export const startVisualServer = async (
         const path = `${LAYOUT_SIDECAR_DIR}/${entry}`;
         if (!isLayoutSidecarPath(path)) return [];
         try {
-          return [{ path, source: readFileSync(join(layoutDir, entry), "utf8") }];
+          const held = layoutStore.read(path);
+          return held === undefined ? [] : [{ path, source: held.source, revision: held.revision }];
         } catch {
           // Skipped sidecar: presentation state must never fail a session.
           return [];
         }
       });
-    })(),
-  );
+    })();
+    return {
+      ...readLayoutSidecars(files),
+      revisions: new Map(files.map(({ path, revision }) => [path, revision] as const)),
+    };
+  };
+  const { layouts, folds, routes, revisions: openedRevisions } = readSidecarsNow();
+  /**
+   * Where each sidecar stood when the browsers were last shown it: at start, at
+   * a re-read that found it changed, after this server's own save, and at the
+   * re-read a refused save causes (#693). A save names this as `expected`, never
+   * the revision on disk at save time, which would always match. A path with no
+   * entry had no file.
+   */
+  let sidecarRevisions: ReadonlyMap<string, string> = openedRevisions;
 
   // `request.initialModel.graph` is the caller's compile (`buildVisualModelGraph`,
   // before invoking `yarramate-visual start`) and is only the fallback below:
@@ -919,7 +939,39 @@ export const startVisualServer = async (
     | { readonly ok: true }
     | { readonly ok: false; readonly diagnostics: readonly VisualDiagnostic[] };
 
+  /**
+   * Reads the sidecars again. Where any file differs from what the browsers
+   * were last shown, what the server holds for the layouts, folds and routes
+   * becomes what is on disk, the revisions follow, and the answer is true:
+   * the caller tells every browser, so the held revision stays what they were
+   * shown (#693). A change another writer made to a sidecar would otherwise be
+   * served from memory to a reconnecting browser, and overwritten by the next
+   * save from one that was never told.
+   */
+  const refreshSidecars = (): boolean => {
+    const now = readSidecarsNow();
+    const same =
+      now.revisions.size === sidecarRevisions.size &&
+      [...now.revisions].every(([path, revision]) => sidecarRevisions.get(path) === revision);
+    if (same) return false;
+    sidecarRevisions = now.revisions;
+    const { folds: heldFolds, routes: heldRoutes, layouts: heldLayouts, ...rest } = rendered;
+    void heldFolds;
+    void heldRoutes;
+    void heldLayouts;
+    rendered = {
+      ...rest,
+      layouts: now.layouts,
+      ...(Object.keys(now.folds).length === 0 ? {} : { folds: now.folds }),
+      ...(Object.keys(now.routes).length === 0 ? {} : { routes: now.routes }),
+    };
+    return true;
+  };
+
   const recompileWorkspace = (): RecompileOutcome => {
+    // A model frame the caller sends next carries the layouts on disk, not the
+    // copy this server read at start (#693).
+    refreshSidecars();
     try {
       const read = workspaceSources();
       if (!read.ok) {
@@ -1923,23 +1975,55 @@ export const startVisualServer = async (
           return;
         }
         const path = layoutSidecarPath(projectionId);
-        mkdirSync(layoutDir, { recursive: true });
-        writeFileSync(
-          resolve(options.cwd, path),
-          emitYaml({
-            format: "yarramate/visual-layout/v1",
-            projectionId,
-            positions,
-            // With the positions, in one document, in full (#473). Same rule
-            // the local host follows, and it has to be the same rule: a
-            // sidecar written by one host is read by the other.
-            ...(folded === undefined ? {} : { folded }),
-            ...(unfolded === undefined ? {} : { unfolded }),
-            // The routes in force, beside the positions they were computed
-            // for (ADR 0147); a save with nothing routed writes none.
-            ...(savedRoutes === undefined ? {} : { routes: savedRoutes }),
-          }),
-          "utf8",
+        const written = layoutStore.writeAll([
+          {
+            path,
+            source: emitYaml({
+              format: "yarramate/visual-layout/v1",
+              projectionId,
+              positions,
+              // With the positions, in one document, in full (#473). Same rule
+              // the local host follows, and it has to be the same rule: a
+              // sidecar written by one host is read by the other.
+              ...(folded === undefined ? {} : { folded }),
+              ...(unfolded === undefined ? {} : { unfolded }),
+              // The routes in force, beside the positions they were computed
+              // for (ADR 0147); a save with nothing routed writes none.
+              ...(savedRoutes === undefined ? {} : { routes: savedRoutes }),
+            }),
+            // What the browsers were last shown for the file, never what is on
+            // disk now (#693): a file another writer moved since is a conflict,
+            // not something to replace. A file that did not exist is create-only.
+            expected: sidecarRevisions.get(path) ?? null,
+          },
+        ]);
+        if (!written.ok) {
+          // The file is read again, this one file, and every browser is shown
+          // it, so the next save names what it replaces and no browser holds a
+          // copy the revision no longer matches. The refused save is not tried
+          // again: the person has not seen what it would replace.
+          const now = layoutStore.read(path);
+          const { message, reread } = refusedLayoutSave(projectionId, now);
+          sendFrame(socket, {
+            kind: "layout-save-result",
+            result: { ok: false, message, projectionId },
+          });
+          sidecarRevisions = new Map(
+            [...sidecarRevisions]
+              .filter(([held]) => held !== path)
+              .concat(now === undefined ? [] : [[path, now.revision] as const]),
+          );
+          rendered = withReadSidecar(rendered, projectionId, reread);
+          broadcast({ kind: "model", model: rendered, views });
+          return;
+        }
+        // What this server last wrote is what the next save replaces, so two
+        // saves in a row never conflict with each other.
+        const landed = written.revisions?.get(path) ?? layoutStore.read(path)?.revision;
+        sidecarRevisions = new Map(
+          [...sidecarRevisions]
+            .filter(([held]) => held !== path)
+            .concat(landed === undefined ? [] : [[path, landed] as const]),
         );
         // What the server holds for the view is what it just wrote (#650).
         rendered = withSavedSidecar(rendered, event.payload);
@@ -2073,6 +2157,17 @@ export const startVisualServer = async (
       if (!journaled || socket.readyState !== socket.OPEN) {
         socket.close(1011);
         return;
+      }
+      // A sidecar another writer changed since the browsers were last shown it
+      // is read again before this one is told what the layouts are, and the
+      // browsers already attached are told too (#693): the revision the next
+      // save names is then what every one of them has seen.
+      if (refreshSidecars()) {
+        for (const other of connections.values()) {
+          if (other !== socket) {
+            sendFrame(other, { kind: "model", model: rendered, views });
+          }
+        }
       }
       sendFrame(socket, { kind: "ready", snapshot: snapshot() });
       // A recompile that failed before this socket existed - the one at

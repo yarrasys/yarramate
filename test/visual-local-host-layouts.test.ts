@@ -158,7 +158,7 @@ const A = { checkout: { x: 10, y: 20 }, ledger: { x: 30, y: 40 } }
 const B = { checkout: { x: 111, y: 222 }, ledger: { x: 333, y: 444 } }
 const C = { checkout: { x: 5, y: 6 }, ledger: { x: 7, y: 8 } }
 const CHANGED = (id: string) =>
-  `The layout of "${id}" was changed elsewhere. The other arrangement is shown, with its folds. The boxes you moved stay where you put them and are not saved yet; the next change saves them.`
+  `The layout of "${id}" was changed elsewhere. The other arrangement is shown. The boxes and folds you changed stay as you left them and are not saved yet; the next change saves them.`
 const REMOVED = (id: string) =>
   `The saved layout of "${id}" was removed elsewhere. Your last changes are not saved yet; the next change saves them.`
 const UNREADABLE = (id: string) =>

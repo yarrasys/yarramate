@@ -116,6 +116,42 @@ export const withReadSidecar = (
   }
 }
 
+/**
+ * What a host does with a layout save its store refused because the file moved
+ * (#665, #693): the message the reviewer is shown, and what the file says now,
+ * read again so the host can show it and name its revision on the next save.
+ * One function for both hosts, so the two cannot word it differently or read
+ * the file differently. `now` is what the store holds for the sidecar after
+ * the refusal, or undefined where the file is gone.
+ *
+ * What the message says is what happens on screen. A refused save wrote
+ * nothing, and the editor keeps what it carried as not yet written: the boxes
+ * the reviewer moved and the folds they changed since the last landed save are
+ * drawn over the other writer's arrangement and go out with the next save
+ * (#660, #691). Where the file is gone, or holds nothing readable for the
+ * view, the editor has no copy to show, so what the reviewer has stays.
+ */
+export const refusedLayoutSave = (
+  projectionId: string,
+  now: { readonly source: string; readonly revision: string } | undefined,
+): {
+  readonly message: string
+  readonly reread: Pick<LayoutSidecars, 'layouts' | 'folds' | 'routes'>
+  readonly revision: string | undefined
+} => {
+  const reread =
+    now === undefined
+      ? { layouts: {}, folds: {}, routes: {} }
+      : readLayoutSidecars([{ path: layoutSidecarPath(projectionId), source: now.source }])
+  const message =
+    now === undefined
+      ? `The saved layout of "${projectionId}" was removed elsewhere. Your last changes are not saved yet; the next change saves them.`
+      : reread.layouts[projectionId] === undefined
+        ? `The saved layout of "${projectionId}" was replaced elsewhere by a file with no arrangement in it. Your last changes are not saved yet; the next change saves them.`
+        : `The layout of "${projectionId}" was changed elsewhere. The other arrangement is shown. The boxes and folds you changed stay as you left them and are not saved yet; the next change saves them.`
+  return { message, reread, revision: now?.revision }
+}
+
 export interface LayoutSidecars {
   readonly layouts: Record<string, VisualLayoutPositions>
   readonly folds: Record<string, { folded: string[]; unfolded: string[] }>

@@ -235,7 +235,7 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(register).not.toContain('positionsOf(')
     expect(register).not.toContain('buildRouteMap(')
     expect(SOURCE).not.toContain('buildPositionMap')
-    expect(APP).toContain('layoutPayload(')
+    expect(APP).toContain('layoutPayloadFor(')
   })
 
   it('takes the picture when the matches land, and a layout takes its ticket when it starts', () => {
@@ -399,10 +399,14 @@ describe('a filter answer is settled against the ask that carried its Responsibi
     expect(APP).toContain('if (action !== null) dispatchWorkspace(action)')
   })
 
-  it('settles the person\'s unsaved folds on a save of the view on screen, on Discard and on leaving every view', () => {
-    const save = APP.slice(APP.indexOf('saveLayout(payload);'), APP.indexOf('saveLayout(payload);') + 300)
-    expect(save).toContain('if (viewId === state.activeView)')
-    expect(save).toContain('dispatchWorkspace({ type: "fold.settled" })')
+  it('settles the person\'s unsaved folds when a save lands (or is sent, for a host not known to answer), on Discard and on leaving every view', () => {
+    // #691: sent is not landed. The send settles them only for a host that is
+    // not known to answer; an answer settles them for one that is, and a
+    // refusal leaves them. The decisions are `foldActionOnSend` and
+    // `foldActionAfterAnswer` (test/layout-save-folds.test.ts drives them).
+    const save = APP.slice(APP.indexOf('const settleAtSend = foldActionOnSend('), APP.indexOf('const settleAtSend = foldActionOnSend(') + 400)
+    expect(save).toContain('arrangements.answering()')
+    expect(save).toContain('if (settleAtSend !== null) dispatchWorkspace(settleAtSend)')
     expect(APP).toContain('onDiscardLayout={() => dispatchWorkspace({ type: "fold.settled" })}')
     const leave = APP.slice(APP.indexOf('if (state.activeView === "") {'), APP.indexOf('if (state.activeView === "") {') + 400)
     expect(leave).toContain('dispatchWorkspace({ type: "fold.settled" })')
@@ -428,8 +432,8 @@ describe('a filter answer is settled against the ask that carried its Responsibi
     expect(APP).toContain('canvasSaveRef.current?.(connectedRef.current) ?? false')
     // The shell's callback tells the truth about whether a frame went out.
     const save = APP.slice(APP.indexOf('if (payload === null) return false;'))
-    expect(save.slice(0, 400)).toContain('saveLayout(payload);')
-    expect(save.slice(0, 500)).toContain('return true;')
+    expect(save.slice(0, 900)).toContain('saveLayout(payload);')
+    expect(save.slice(0, 1000)).toContain('return true;')
   })
 
   it('never asks the canvas whether it may save: no layout-running check on this path', () => {
@@ -535,7 +539,7 @@ describe('a save that cannot reach the host leaves the record alone (#660)', () 
     const save = APP.slice(APP.indexOf('onSaveLayout={(viewId) => {'), APP.indexOf('onHostFolds={(viewId, folds) => {'))
     const refuses = save.indexOf('if (!connectedRef.current) return false;')
     expect(refuses).toBeGreaterThan(-1)
-    expect(refuses).toBeLessThan(save.indexOf('layoutPayload('))
+    expect(refuses).toBeLessThan(save.indexOf('layoutPayloadFor('))
   })
 
   it('the drag send goes through sendDragSave, and a save that did not go is remembered', () => {
@@ -549,7 +553,8 @@ describe('a save that cannot reach the host leaves the record alone (#660)', () 
   })
 
   it('every answer to a layout save reaches the record, and a lost connection counts them unwritten', () => {
-    expect(APP).toContain('result: (result) => settleLayoutSave(arrangements, result),')
+    // The answer reaches the record, and then the folds it carried (#691).
+    expect(APP).toContain('const answered = settleLayoutSave(arrangements, result);')
     expect(APP).toContain('declared: () => arrangements.declared(),')
     expect(APP).toContain('gone: () => arrangements.unanswered(),')
     expect(CLIENT).toContain("if (frame.kind === 'layout-save-result') {\n          layoutSavesRef.current?.result(frame.result)")

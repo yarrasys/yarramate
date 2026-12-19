@@ -88,6 +88,19 @@ interface Entry {
    * back with does not take it away.
    */
   readonly pending: { readonly ids: Set<string>; readonly edges: Set<string> }
+  /**
+   * The folds the reviewer changed and a save carrying them did not land (it
+   * was refused, or never answered), handed back with its drops (#691): their
+   * latest word on the view's folds, not in any file. A copy the host comes
+   * back with does not take them away, as it does not take the unwritten
+   * boxes, and they go out with the next save, which clears them. A fold
+   * change made after they were handed back replaces them (`foldsChanged`),
+   * so the latest word is the one kept. A save that carried folds the reviewer
+   * had not changed hands none back: those were the view's own, and the other
+   * writer's are the host's. Without this a fold made with a save that a view
+   * switch flushed was lost to the other writer's folds on the way back.
+   */
+  unsentFolds: Folds | null
 }
 /**
  * A save this editor has sent and not yet heard about, with the drops it
@@ -104,6 +117,19 @@ interface Flight {
   readonly ids: Set<string>
   readonly edges: Set<string>
   readonly landed: boolean
+  /**
+   * The fold overrides this save carried, so the answer can say whether the
+   * folds the reviewer has now are the ones that landed (#691).
+   */
+  readonly folds: Folds | null
+  /**
+   * What a refusal hands back to the record: the folds this save carried, but
+   * only when the reviewer had changed folds that were not yet settled when it
+   * was sent. Null for a save that carried the view's folds as they were (a
+   * drag with no fold change), which hands none back. A fold change made while
+   * the save is out replaces it, so what comes back is the latest word.
+   */
+  readonly handback: Folds | null
 }
 
 /** What a host holds for one view, as `hosted` takes it. */
@@ -242,6 +268,7 @@ export function createArrangements() {
         partial: false,
         laid: false,
         pending: { ids: new Set(), edges: new Set() },
+        unsentFolds: null,
       }
       entries.set(view, entry)
     }
@@ -299,7 +326,7 @@ export function createArrangements() {
           : {
               positions,
               routes: without(copy.routes ?? {}, mineEdges),
-              folds: copy.folds ?? null,
+              folds: entry.unsentFolds ?? copy.folds ?? null,
             }
       entry.drawn = null
       entry.partial = false
@@ -410,6 +437,7 @@ export function createArrangements() {
       view: string,
       order: readonly string[],
       folds: Folds | null,
+      touched = false,
     ): { positions: VisualLayoutPositions; routes: VisualLayoutRoutes; folds: Folds | null } | null {
       const entry = entries.get(view)
       if (entry === undefined || entry.held === null) return null
@@ -424,6 +452,8 @@ export function createArrangements() {
       const sent = folds ?? entry.held.folds
       entry.held = { positions, routes, folds: sent }
       entry.drawn = null
+      // This save carries the folds the reviewer has now, whatever was handed back.
+      entry.unsentFolds = null
       const key = contentKey(positions, routes, sent)
       const hash = hashOf(key)
       if (answers) {
@@ -434,6 +464,8 @@ export function createArrangements() {
           ids: new Set(entry.pending.ids),
           edges: new Set(entry.pending.edges),
           landed: false,
+          folds: sent,
+          handback: touched ? sent : null,
         })
         if (queue.length > FLIGHTS_KEPT) {
           queue.shift()
@@ -463,20 +495,55 @@ export function createArrangements() {
      * landed whatever the answer says. That the host answers at all is learned
      * here: saves sent from now on are kept until their answer.
      */
-    settled(view: string | undefined, landed: boolean): void {
+    settled(
+      view: string | undefined,
+      landed: boolean,
+    ): { readonly view: string; readonly folds: Folds | null } | undefined {
       answers = true
       if (owed > 0) {
         owed -= 1
-        return
+        return undefined
       }
       const at = queue.findIndex((flight) => view === undefined || flight.view === view)
-      if (at === -1) return
+      if (at === -1) return undefined
       const [flight] = queue.splice(at, 1)
       const entry = entries.get(flight!.view)
-      if (entry === undefined || landed || flight!.landed) return
+      const answered = { view: flight!.view, folds: flight!.folds }
+      if (entry === undefined || landed || flight!.landed) return answered
       for (const id of flight!.ids) entry.pending.ids.add(id)
       for (const id of flight!.edges) entry.pending.edges.add(id)
+      if (flight!.handback !== null) entry.unsentFolds = flight!.handback
+      return answered
     },
+
+    /**
+     * The reviewer changed the view's folds (#700). What a refused save would
+     * hand back, and what it already has, is no longer their latest word: it is
+     * replaced by the folds they have now. A view with nothing handed back and
+     * no save out that would hand any back is left as it was, so a fold change
+     * alone still waits for the next save, as it always has.
+     */
+    foldsChanged(view: string, folds: Folds): void {
+      const entry = entries.get(view)
+      if (entry !== undefined && entry.unsentFolds !== null) {
+        entry.unsentFolds = folds
+        // The record holds them too, for a return that has no new copy to take.
+        if (entry.held !== null) entry.held = { ...entry.held, folds }
+      }
+      queue = queue.map((flight) =>
+        flight.view === view && flight.handback !== null && !flight.landed
+          ? { ...flight, handback: folds }
+          : flight,
+      )
+    },
+
+    /**
+     * Whether a save is kept for its answer: the host declared that it answers,
+     * or has answered on this connection. A save sent to a host that is not
+     * known to is taken as landed when it is sent (#660), and so are the folds
+     * it carried (#691).
+     */
+    answering: (): boolean => answers,
 
     /**
      * The host's `ready` declared that it answers every save, in order (#660):
@@ -503,6 +570,7 @@ export function createArrangements() {
         if (entry === undefined || flight.landed) continue
         for (const id of flight.ids) entry.pending.ids.add(id)
         for (const id of flight.edges) entry.pending.edges.add(id)
+        if (flight.handback !== null) entry.unsentFolds = flight.handback
       }
       answers = false
       owed = 0
@@ -563,6 +631,7 @@ export function createArrangements() {
         sent: new Set(entry.sent),
         ids: new Set(entry.pending.ids),
         edges: new Set(entry.pending.edges),
+        unsentFolds: entry.unsentFolds,
         queue: [...queue],
         owed,
       }
@@ -583,6 +652,7 @@ export function createArrangements() {
       for (const id of snapshot.ids) entry.pending.ids.add(id)
       entry.pending.edges.clear()
       for (const id of snapshot.edges) entry.pending.edges.add(id)
+      entry.unsentFolds = snapshot.unsentFolds
       queue = [...snapshot.queue]
       owed = snapshot.owed
     },
@@ -596,6 +666,7 @@ export function createArrangements() {
       entry.partial = false
       entry.pending.ids.clear()
       entry.pending.edges.clear()
+      entry.unsentFolds = null
       // A save still unanswered keeps its place in the queue, so the answers
       // stay in step, and carries nothing a refusal could hand back.
       queue = queue.map((flight) => (flight.view === view ? hollow(flight) : flight))
@@ -649,6 +720,7 @@ export interface RecordSnapshot {
   readonly sent: ReadonlySet<number>
   readonly ids: ReadonlySet<string>
   readonly edges: ReadonlySet<string>
+  readonly unsentFolds: Folds | null
   readonly queue: readonly Flight[]
   readonly owed: number
 }
@@ -662,9 +734,8 @@ export interface RecordSnapshot {
 export const settleLayoutSave = (
   arrangements: Pick<Arrangements, 'settled'>,
   result: { readonly ok: boolean; readonly projectionId?: string },
-): void => {
+): { readonly view: string; readonly folds: Folds | null } | undefined =>
   arrangements.settled(result.projectionId, result.ok)
-}
 
 /**
  * The save frame for one view's record, or null where the view has none. The
@@ -678,8 +749,9 @@ export function layoutPayload(
   viewId: string,
   order: readonly string[],
   folds: Folds,
+  touched = false,
 ): VisualLayoutSavePayload | null {
-  const record = arrangements.save(viewId, order, folds)
+  const record = arrangements.save(viewId, order, folds, touched)
   if (record === null) return null
   return {
     projectionId: viewId,
@@ -689,3 +761,41 @@ export function layoutPayload(
     unfolded: folds.unfolded,
   }
 }
+
+/** What a save and a fold change read of the shell's workspace. */
+export interface FoldsOfWorkspace {
+  readonly folded: readonly string[]
+  readonly unfolded: readonly string[]
+  /** The reviewer changed folds that no save has landed or host copy settled. */
+  readonly foldsTouched: boolean
+}
+
+/**
+ * The save the shell sends for one view: the reader's fold overrides ride with
+ * every save, in full (#473), and a save that carries folds the reviewer had
+ * changed and not yet had settled says so, so a refusal can hand exactly those
+ * back (#700). The shell and the tests both come through here, so the one
+ * decision cannot differ between them.
+ */
+export const layoutPayloadFor = (
+  arrangements: Arrangements,
+  viewId: string,
+  order: readonly string[],
+  workspace: FoldsOfWorkspace,
+): VisualLayoutSavePayload | null =>
+  layoutPayload(
+    arrangements,
+    viewId,
+    order,
+    { folded: [...workspace.folded], unfolded: [...workspace.unfolded] },
+    workspace.foldsTouched,
+  )
+
+/**
+ * The folds the reviewer has changed and not had settled, or null when they
+ * have changed none: what the record keeps as their latest word (#700).
+ */
+export const touchedFolds = (workspace: FoldsOfWorkspace): Folds | null =>
+  workspace.foldsTouched
+    ? { folded: [...workspace.folded], unfolded: [...workspace.unfolded] }
+    : null
