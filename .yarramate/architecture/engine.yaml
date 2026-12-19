@@ -92,6 +92,12 @@ concepts:
     description: What a host sets once - product name, short name, logo, accent, docs address, vendor line, tool prefix - as a plain value, optional on every surface that reads it. Presentation only; nothing on the wire and nothing in the record carries it (ADR 0158).
     status: current
     owner: yarramate-maintainers
+  - id: workspace-comparison-engine
+    kind: compiler-module
+    name: Workspace comparison engine
+    description: Compares two compiled graphs claim by claim without reading files, running git or compiling anything.
+    status: current
+    owner: yarramate-maintainers
   - id: architecture-state-engine
     kind: compiler-module
     name: Architecture state engine
@@ -216,6 +222,11 @@ concepts:
     presentIn:
       - state-foundation
       - core-contract-foundation
+  - id: compare-workspaces
+    kind: applicationFunction
+    name: Compare workspaces
+    description: Compares two compiled graphs claim by claim, with caller-named renames, and reports added, removed, moved and changed facts without reading files or git.
+    status: current
   - id: load-core-contract
     kind: applicationFunction
     name: Load Core contract
@@ -541,6 +552,18 @@ concepts:
     presentIn:
       - state-foundation
       - core-contract-foundation
+  - id: workspace-comparison
+    kind: dataObject
+    owner: yarramate-maintainers
+    name: Workspace comparison
+    description: Versioned deterministic list of subjects added, removed and moved and of claims added, removed and changed between two compiled graphs.
+    status: current
+  - id: workspace-comparison-schema
+    kind: artifact
+    owner: yarramate-maintainers
+    name: Workspace comparison JSON Schema
+    description: Normative structure for workspace comparison results.
+    status: current
   - id: core-contract-manifest
     kind: dataObject
     owner: yarramate-maintainers
@@ -1045,6 +1068,19 @@ relationships:
     kind: assignment
     from: architecture-state-engine
     to: compare-architecture-states
+  - id: workspace-engine-performs-comparison
+    kind: assignment
+    from: workspace-comparison-engine
+    to: compare-workspaces
+  - id: workspace-comparison-is-produced
+    kind: access
+    from: compare-workspaces
+    to: workspace-comparison
+    mode: write
+  - id: workspace-comparison-schema-describes-result
+    kind: realization
+    from: workspace-comparison-schema
+    to: workspace-comparison
   - id: compare-command-serves-comparison
     kind: serving
     from: compare-command

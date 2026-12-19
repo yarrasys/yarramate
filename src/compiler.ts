@@ -29,8 +29,13 @@ import patternSchema from '../schema/yarramate-pattern.schema.json' with {
 import {
   ATTESTATION_PREDICATE_PREFIX,
   attestationClaimValue,
+  distinctFromClaimId,
+  presenceClaimId,
+  SUPERSEDES_RESPECT_SUFFIX,
   successionScope,
   successionSubject,
+  supersedesClaimId,
+  utf8Hex,
 } from './graph-claims.js'
 import type { NativeSuccession } from './operations.js'
 import { shippedProfileOf } from './shipped-profile.js'
@@ -650,19 +655,6 @@ const immutableMap = <K, V>(
 const compareById = <T extends { readonly id: string }>(left: T, right: T) =>
   left.id.localeCompare(right.id)
 
-const utf8Encoder = new TextEncoder()
-
-const utf8Hex = (value: string): string => {
-  let hex = ''
-  for (const byte of utf8Encoder.encode(value)) {
-    hex += byte.toString(16).padStart(2, '0')
-  }
-  return hex
-}
-
-const presenceClaimId = (subject: string, state: string) =>
-  `${subject}~present-in-${utf8Hex(state)}`
-
 // Alternative labels and distinctness records are unordered sets, not
 // authored lists with ids. Hex-encoding the value the way presence
 // encodes its state keeps the claim id derived from content rather than
@@ -670,14 +662,8 @@ const presenceClaimId = (subject: string, state: string) =>
 const aliasClaimId = (subject: string, alias: string) =>
   `${subject}~alias-${utf8Hex(alias)}`
 
-const distinctFromClaimId = (subject: string, other: string) =>
-  `${subject}~distinct-from-${utf8Hex(other)}`
-
 export type { NativeSuccession }
 export { successionScope, successionSubject }
-
-const supersedesClaimId = (subject: string, predecessor: string) =>
-  `${subject}~supersedes-${utf8Hex(predecessor)}`
 
 export {
   ATTESTATION_PREDICATE_PREFIX,
@@ -2825,7 +2811,7 @@ function compileWorkspaceResolved(
         // the succession claim's, suffixed, so the two correlate.
         if (scope !== undefined) {
           claims.push({
-            id: `${supersedesClaimId(subject, predecessorIdentity)}~respect`,
+            id: `${supersedesClaimId(subject, predecessorIdentity)}${SUPERSEDES_RESPECT_SUFFIX}`,
             subject,
             predicate: 'yarramate/lineage/supersedes-respect',
             object: { value: scope },

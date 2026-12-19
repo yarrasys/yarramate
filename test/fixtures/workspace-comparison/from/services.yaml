@@ -1,0 +1,72 @@
+format: yarramate/v1
+id: cedar-services
+profile: yarramate/core@0.1
+concepts:
+  - id: booking-api
+    kind: applicationService
+    name: Booking API
+    description: Registers a demonstration sample's collection slot.
+    owner: platform-team
+    status: current
+  - id: results-api
+    kind: applicationService
+    name: Results API
+    description: Returns the most recent approved result for each sample.
+    owner: platform-team
+    status: current
+  - id: sample-intake
+    kind: applicationProcess
+    name: Receive Demonstration Sample
+    description: Records a sample reference and hands the accepted sample to the release workflow.
+    owner: intake-team
+    status: current
+    attestations:
+      - topic: handoff
+        by: quality-chair
+        recordedBy: cedar-workflow-recorder
+        "on": "2026-11-19"
+  - id: publish-result
+    kind: applicationProcess
+    name: Publish Demonstration Result
+    description: Stores the approved result before exposing it through the result service.
+    owner: platform-team
+    status: current
+  - id: result-record
+    kind: dataObject
+    name: Result Record
+    description: Holds a demonstration result awaiting collection.
+    owner: platform-team
+    status: current
+  - id: archive-record
+    kind: dataObject
+    name: Archive Record
+    description: Holds the retained copy of a released demonstration result.
+    owner: platform-team
+    status: current
+relationships:
+  - id: intake-realizes-booking
+    kind: realization
+    from: sample-intake
+    to: booking-api
+  - id: booking-serves-intake
+    kind: serving
+    from: booking-api
+    to: intake-desk
+  - id: receive-triggers-release
+    kind: triggering
+    from: sample-intake
+    to: publish-result
+  - id: release-produces-result
+    kind: access
+    from: publish-result
+    to: result-record
+    mode: write
+  - id: release-produces-archive
+    kind: access
+    from: publish-result
+    to: archive-record
+    mode: write
+  - id: release-realizes-results
+    kind: realization
+    from: publish-result
+    to: results-api

@@ -12,6 +12,34 @@ export const successionScope = (
 
 export const ATTESTATION_PREDICATE_PREFIX = 'yarramate/attestation/'
 
+const utf8Encoder = new TextEncoder()
+
+export const utf8Hex = (value: string): string => {
+  let hex = ''
+  for (const byte of utf8Encoder.encode(value)) {
+    hex += byte.toString(16).padStart(2, '0')
+  }
+  return hex
+}
+
+// The ids of the claims whose id is derived from the OTHER thing they name
+// (a state, a distinct subject, a predecessor) rather than from a position or
+// an authored id. Here, beside the packers, so the compiler that writes them
+// and a comparison that has to re-derive them after a rename read one
+// definition.
+export const presenceClaimId = (subject: string, state: string) =>
+  `${subject}~present-in-${utf8Hex(state)}`
+
+export const distinctFromClaimId = (subject: string, other: string) =>
+  `${subject}~distinct-from-${utf8Hex(other)}`
+
+export const supersedesClaimId = (subject: string, predecessor: string) =>
+  `${subject}~supersedes-${utf8Hex(predecessor)}`
+
+// A succession's respect is a claim beside it whose id is the succession's,
+// suffixed, so the two correlate (see the compiler).
+export const SUPERSEDES_RESPECT_SUFFIX = '~respect'
+
 // An attestation claim packs the authority, the date it was given, and
 // the recorder when a machine held the pen. A reference carries no
 // spaces and the date is fixed width, so the three parse back out of one
@@ -34,7 +62,7 @@ export interface AttestationClaimParts {
 export const parseAttestationClaimValue = (
   value: string,
 ): AttestationClaimParts | undefined => {
-  const match = /^(\S+) ([0-9]{4}-[0-9]{2}-[0-9]{2})(?: (.+))?$/.exec(value)
+  const match = /^(\S+) ([0-9]{4}-[0-9]{2}-[0-9]{2})(?: ([\s\S]+))?$/.exec(value)
   if (match === null) return undefined
   const recordedBy = match[3]
   return {

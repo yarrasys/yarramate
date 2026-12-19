@@ -99,6 +99,12 @@ yarramate ask .yarramate/workspace.yaml \
   --compare baseline target
 ```
 
+`--compare` is one of three comparisons. It sets two *states* of one workspace
+side by side. `ask --changed <range>` names the subjects whose declarations a
+git range touched and needs git. `compareWorkspaces(from, to)` sets two whole
+*compiled graphs* side by side, claim by claim, and needs neither git nor a
+state (ADR 0171, [Consuming](CONSUMING-YARRAMATE.md)).
+
 ## Optional LikeC4 views
 
 A normal state projection can be exported without any new native syntax:
