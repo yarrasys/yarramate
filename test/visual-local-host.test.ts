@@ -1194,6 +1194,77 @@ relationships: []
       unchanged(send, frames, before)
     })
 
+    it('a refused candidate leaves views openable: the last good compile still answers a filter', () => {
+      const broken = { ...seed, 'architecture/extra.yaml': 'format: yarramate/v1\nid: extra\n' }
+      const { host, frames, send } = start(broken, KNOWN, () => wider)
+      expect(host.refresh({})).toMatchObject({ applied: false, reason: 'refused' })
+      send(input('filter.query', { query: { kinds: ['yarramate/core@0.1#businessActor'] } }))
+      const answer = frames.at(-1)
+      expect(answer?.kind).toBe('filter-result')
+    })
+
+    it('after a refused refresh the next commit compiles the workspace the host held, not the candidate', () => {
+      const broken = { ...seed, 'architecture/extra.yaml': 'format: yarramate/v1\nid: extra\n' }
+      const { host, frames, send } = start(broken, KNOWN, () => wider)
+      expect(host.refresh({})).toMatchObject({ applied: false, reason: 'refused' })
+      const before = frames.length
+      send(
+        input('changeset.commit', {
+          operations: [
+            { op: 'add-concept', document: 'architecture/main.yaml', concept: { id: 'ledger3', kind: 'applicationComponent', name: 'Ledger Three' } },
+          ],
+          viewOperations: [],
+          sourceDigests: {},
+        }),
+      )
+      const applied = frames.slice(before).find((f) => f.kind === 'apply-result')
+      expect(applied?.kind === 'apply-result' && applied.result.ok).toBe(true)
+    })
+
+    it('when the resolver drops a document that staged work pins, it refuses and names it', () => {
+      const { store, host, frames, send } = start(seed, KNOWN, () => wsOf(KNOWN.projections, []))
+      const staged = { 'architecture/main.yaml': store.read('architecture/main.yaml')?.revision ?? '' }
+      const before = frames.length
+      expect(host.refresh(staged)).toEqual({
+        applied: false,
+        reason: 'staged-against-changed-documents',
+        documents: ['architecture/main.yaml'],
+      })
+      expect(frames.slice(before)).toEqual([])
+      expect(knownView(send, frames, 'apps')).toBe(true)
+    })
+
+    it('when the resolver drops a view that a staged edit pins, it refuses and names the view file', () => {
+      const { store, host } = start(seed, KNOWN, () => wsOf(['projections/apps.yaml']))
+      const staged = { 'projections/actors.yaml': store.read('projections/actors.yaml')?.revision ?? '' }
+      expect(host.refresh(staged)).toEqual({
+        applied: false,
+        reason: 'staged-against-changed-documents',
+        documents: ['projections/actors.yaml'],
+      })
+    })
+
+    it('a pin on a path the resolver still names, and has not moved, does not refuse', () => {
+      const { store, host } = start(seed, KNOWN, () => KNOWN)
+      const staged = {
+        'architecture/main.yaml': store.read('architecture/main.yaml')?.revision ?? '',
+        'projections/actors.yaml': store.read('projections/actors.yaml')?.revision ?? '',
+      }
+      expect(host.refresh(staged)).toEqual({ applied: true })
+    })
+
+    it('a resolver that answers something that is not a workspace is refused, not thrown', () => {
+      for (const answer of [undefined, null, {}, 'workspace', { documents: [] }]) {
+        const { host, frames } = start(seed, KNOWN, () => answer as never)
+        const before = frames.length
+        const outcome = host.refresh({})
+        expect(outcome).toMatchObject({ applied: false, reason: 'refused' })
+        if (outcome.applied || outcome.reason !== 'refused') return
+        expect(outcome.diagnostics[0]?.code).toBe('YMVS320')
+        expect(frames.slice(before)).toEqual([])
+      }
+    })
+
     it('and the same candidate DOES apply when nothing refuses it', () => {
       const { host, frames, send } = start(seed, KNOWN, () => wider)
       expect(host.refresh({})).toEqual({ applied: true })

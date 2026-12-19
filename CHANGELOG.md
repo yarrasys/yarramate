@@ -18,17 +18,25 @@ store:
 - A view or document another writer ADDED needs the host to say where to look:
   the new option **`resolveWorkspace?: () => ResolvedWorkspace`** on
   `createLocalHost` and `mountEditor` (`MountOptions`), called at the start of
-  `refresh()`. `() => resolveWorkspaceFrom(manifest, store.list())` is the usual
-  one. What it returns replaces the workspace: added documents and profiles are
-  compiled in, and views follow the new list. A view this editor created itself
-  is kept even where the manifest's patterns do not match it.
+  `refresh()`. The usual one is the `workspace` of
+  `resolveWorkspaceFrom(manifest, store.list())` once its `ok` is checked (the
+  example is in CONSUMING). It must return a fresh object each call, and an
+  answer that is not a workspace refuses the refresh like a throw. What it
+  returns replaces the workspace: added documents and profiles are compiled in,
+  and views follow the new list. A view this editor created itself is kept even
+  where the manifest's patterns do not match it.
+- Layout files are not re-read by `refresh()` yet (#665): a layout another
+  writer changed is not shown, and "the canvas follows the store" is about
+  documents, profiles and views.
 - A view file that exists but does not load (a writer caught mid-save) keeps its
   last good summary; a new file that does not load is skipped, as at mount.
   Neither makes the refresh refuse.
-- All or nothing: if the resolver throws (`refused`, diagnostic `YMVS320`), the
-  store no longer compiles (`refused`), or staged work pins content that moved
-  (`staged-against-changed-documents`), the views, the workspace and the model
-  stay exactly as they were and nothing is sent to the editor.
+- All or nothing: if the resolver throws or answers something that is not a
+  workspace (`refused`, diagnostic `YMVS320`), the store no longer compiles
+  (`refused`), or staged work pins content that moved or that the resolver's
+  answer no longer names (`staged-against-changed-documents`), the views, the
+  workspace and the model stay exactly as they were, views still open from the
+  last good compile, and nothing is sent to the editor.
 
 **fix:** when the open view is gone from a new model (its file deleted by
 someone else, found gone by a refresh, or removed by the reviewer's own commit)

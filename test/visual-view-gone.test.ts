@@ -137,6 +137,15 @@ describe("the open view is gone from a new model (#668)", () => {
     expect(cleared.focusReturn).toBeNull();
   });
 
+  it("a standing focus is kept whole on the fallback: its picture and what matched stay, only its way back moves", () => {
+    const focused = run(open("a"), answered(A), answered(B, "focus"));
+    const next = run(focused, received([B]));
+    expect(next.activeView).toBe("");
+    expect(next.activeFilter).toEqual(focused.activeFilter);
+    expect(next.activeFilter?.matchedIds).toEqual(["x"]);
+    expect(next.focusReturn?.activeView).toBe("");
+  });
+
   it("a focus that came from a view still listed keeps its way back", () => {
     const focused = run(open("a"), answered(A), answered(B, "focus"));
     const next = run(focused, received([A, B]));

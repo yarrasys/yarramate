@@ -74,7 +74,21 @@ export interface LocalHostOptions {
    * The manifest resolved again, called at the start of every `refresh()`
    * (#656). `workspace` is a snapshot, so a view or document another writer
    * added to the store since is unknown to this host; this is how it learns.
-   * The usual one is `() => resolveWorkspaceFrom(manifest, store.list())`.
+   * The usual one resolves the manifest over the store's own listing and
+   * hands back its workspace:
+   *
+   * ```ts
+   * resolveWorkspace: () => {
+   *   const resolved = resolveWorkspaceFrom(manifest, store.list())
+   *   if (!resolved.ok) throw new Error('workspace did not resolve')
+   *   return resolved.workspace
+   * }
+   * ```
+   *
+   * It must return a fresh object each call, never the one it was given
+   * mutated: a refresh that is refused leaves the host holding what it held,
+   * and a shared object changed in place would stand anyway. An answer that is
+   * not a workspace refuses the refresh like a throw does.
    *
    * What it returns replaces `workspace` for the rest of the session: added,
    * and dropped, documents, profiles and views all follow. Without it a
@@ -192,6 +206,18 @@ export type LocalEditorHost = EditorHost & {
   readonly refresh: (
     stagedPins: Readonly<Record<string, string>>,
   ) => RefreshOutcome
+}
+
+/** A resolver's answer that is a workspace, so a bad one is refused, not thrown (#656). */
+const isResolvedWorkspace = (value: unknown): value is ResolvedWorkspace => {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Partial<Record<keyof ResolvedWorkspace, unknown>>
+  return (
+    Array.isArray(candidate.documents) &&
+    Array.isArray(candidate.profiles) &&
+    Array.isArray(candidate.patterns) &&
+    Array.isArray(candidate.projections)
+  )
 }
 
 export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
@@ -316,7 +342,11 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
     const sources = sourcesOf(next.workspace)
     const result = compileWorkspaceWithProfileContext(sources)
     if (!result.ok) {
-      compiled = undefined
+      // A refused CANDIDATE (a refresh that did not apply) leaves the last good
+      // compile standing, which is what answers filters: views must still
+      // open. Only a recompile of what the host already holds clears it, as
+      // before (#656).
+      if (candidate === undefined) compiled = undefined
       return { ok: false, diagnostics: published(result.diagnostics, sources) }
     }
     const refreshed = {
@@ -551,6 +581,9 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       if (options.resolveWorkspace !== undefined) {
         try {
           resolved = options.resolveWorkspace()
+          if (!isResolvedWorkspace(resolved)) {
+            throw new Error('the resolver did not return a workspace')
+          }
         } catch (error) {
           return {
             applied: false,
@@ -566,8 +599,21 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
           }
         }
       }
+      // What the workspace in force would be made of: a staged pin on a path
+      // it no longer names is a pin on content the refresh would drop, which a
+      // resolver that left a document or view out would otherwise strand
+      // (#656).
+      const named = new Set([
+        ...resolved.documents,
+        ...resolved.profiles,
+        ...resolved.patterns,
+        ...resolved.projections,
+        ...adopted,
+      ])
       const conflicting = Object.keys(stagedPins)
         .filter((path) => {
+          // Dropped from the workspace counts as changed, as gone does.
+          if (!named.has(path)) return true
           const held = store.read(path)
           // Gone counts as changed: the edit was staged against something that
           // is no longer there, which is what `YMVS312` says at commit.
