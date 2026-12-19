@@ -470,6 +470,31 @@ afterEach(async () => {
   await rm(baseDir, { recursive: true, force: true });
 });
 
+describe("startVisualServer and the adopter's own manifest key (#640)", () => {
+  const withManifest = async (extra: string) =>
+    writeFile(
+      join(baseDir, ".yarramate/workspace.yaml"),
+      `${minimalWorkspaceManifest}# the adopter's own\n${extra}`,
+      "utf8",
+    );
+
+  it("starts on a manifest that carries an adopter map, with comments", async () => {
+    await withManifest(
+      "adopter:\n  templates:   # read by the adopter's own loader\n    - templates/hld.md\n  nested: { a: [1, 2] }\n",
+    );
+    const server = await start();
+    const response = await fetch(server.started.browserUrl, {
+      redirect: "manual",
+    });
+    expect(response.status).toBe(303);
+  });
+
+  it("still refuses a manifest with any other unknown key", async () => {
+    await withManifest("templates:\n  - templates/hld.md\n");
+    await expect(start()).rejects.toThrow(/^YMVS132: /);
+  });
+});
+
 describe("startVisualServer bootstrap and browser authentication", () => {
   it("exchanges the bootstrap token and accepts an authenticated browser socket", async () => {
     const server = await start();

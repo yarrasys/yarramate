@@ -48,6 +48,10 @@
     "coverage": {
       "description": "Glob patterns naming the artifacts the model intends to cover (#175, ADR 0130). NOT a document category: nothing here is loaded or compiled. reconcile resolves the patterns against the root of the git repository the manifest lives in and reports every selected file no evidence observation claims. Opt-in; absent means coverage is not assessed and the reconciliation report says so.",
       "$ref": "#/$defs/patterns"
+    },
+    "adopter": {
+      "description": "A map owned by whoever adopted the workspace (#640, ADR 0173). Anything may be written below it, to any depth: YarraMate never reads, validates, resolves, expands or reports it, and never defines a key inside it, so a typo inside the map is not caught. The manifest stays closed everywhere else. Optional; an empty map is accepted; a string, a list or null is refused.",
+      "type": "object"
     }
   },
   "$defs": {

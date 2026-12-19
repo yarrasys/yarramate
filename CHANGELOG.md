@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased
+
+### The workspace manifest has one map for the adopter's own keys (#640)
+
+**feat:** `workspace.yaml` accepts an optional top-level `adopter:` map.
+Everything under it belongs to whoever adopted the workspace: YarraMate never
+reads, validates, resolves or reports anything inside it, and never defines a
+key in it. Before this, an adopter that listed its own files in the manifest
+(`templates: [a.md]`, say) had the whole workspace refused with `YM201`, by
+every command, the MCP tools, the editor and a host calling the library, so a
+workspace it exported could not be opened with the CLI at all.
+
+```yaml
+adopter:
+  templates:
+    - templates/hld.md
+```
+
+- An empty map is accepted. A string, a list, a number or null is refused
+  (`YM201` at `/adopter`).
+- Every other unknown top-level key is still `YM201`: `templates`, `extensions`,
+  `x-templates`, `Adopter`, `adopters` and a misspelled real key are refused as
+  before. The message on the manifest now ends with where a key of your own
+  goes: `Property "templates" is not allowed (keys of your own go under
+  "adopter:")`. Nothing else changes about a diagnostic.
+- A typo INSIDE the map is not caught, because nothing inside it is looked at.
+- `loadWorkspaceManifest` and `resolveWorkspaceFrom` return the map in
+  `WorkspaceManifestResult.manifest` (`WorkspaceManifest.adopter`, typed
+  `Readonly<Record<string, unknown>>`), never in `ResolvedWorkspace`.
+- Nothing writes the manifest after `init`, so the map and its comments stay as
+  written. A file that should not depend on the YarraMate version can sit beside
+  the manifest instead; YarraMate ignores anything there its patterns do not
+  name.
+- **The published JSON Schema `yarramate/schema/workspace` changes** (a new
+  optional property). A manifest that uses `adopter:` is refused by every
+  earlier version of YarraMate and by an older copy of the schema, as
+  `Property "adopter" is not allowed`.
+
+ADR 0173; ADR 0012 is amended.
+
 ## 1.49.0
 
 ### A list edited more than once before a commit keeps what it should, and Undo and Discard take a whole list edit (#697, #698)

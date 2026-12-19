@@ -39,7 +39,8 @@ describe('workspace manifests', () => {
       expect(result.diagnostics).toContainEqual(
         expect.objectContaining({
           code: 'YM201',
-          message: 'Property "output" is not allowed',
+          message:
+            'Property "output" is not allowed (keys of your own go under "adopter:")',
           pointer: '/output',
         }),
       )

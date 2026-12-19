@@ -41,6 +41,27 @@ no evidence observation claims (#175, ADR 0130). Load-time validation covers
 pattern safety alone, with the same `YM701` every other category uses. See
 [docs/EVIDENCE.md](EVIDENCE.md).
 
+`adopter` is a map that belongs to whoever adopted the workspace (#640, ADR
+0173). Write anything under it, to any depth:
+
+```yaml
+adopter:
+  templates:
+    - templates/hld.md
+    - templates/lld.md
+```
+
+YarraMate never reads, validates, resolves or reports anything inside it, and
+never defines a key there, so a path under it is not matched against files and a
+typo inside it is not caught. An empty map is accepted; a string, a list or
+null is refused. A library host receives it in
+`loadWorkspaceManifest(...).manifest.adopter`, never in the resolved workspace.
+Every other unknown top-level key is still `YM201`, and its message says where a
+key of your own goes. A manifest that uses `adopter` is refused by versions of
+YarraMate before the one that added it. If a file should not depend on the
+YarraMate version, put it beside the manifest instead: YarraMate reads the
+manifest and the files its patterns name and nothing else in that directory.
+
 Patterns are relative to the directory containing the manifest and use
 forward-slash paths. Resolution:
 
@@ -113,7 +134,9 @@ analyzing a third-party clone.
 The manifest is deterministic input configuration, not architecture or
 governance. It does not contain claims, ownership, approvals, output paths,
 layout, adapter-specific options, secrets, remote dependencies, or generated
-graph artifacts.
+graph artifacts. The one thing it carries that it does not own is the
+`adopter` map, which YarraMate does not read (ADR 0173); nothing writes the
+manifest after `init`, so that map and its comments stay as written.
 
 Resolution diagnostics use:
 

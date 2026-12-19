@@ -45,6 +45,14 @@ export interface WorkspaceManifest {
    * every selected file no evidence observation claims.
    */
   readonly coverage?: readonly string[]
+  /**
+   * A map owned by whoever adopted the workspace (#640, ADR 0173). Opaque:
+   * YarraMate never reads, validates, resolves or reports anything inside it
+   * and never defines a key in it. It is carried here, in the parsed manifest
+   * a library caller receives, and never in `ResolvedWorkspace`, which holds
+   * what the manifest expands to and this expands to nothing.
+   */
+  readonly adopter?: Readonly<Record<string, unknown>>
 }
 
 export interface ResolvedWorkspace {
@@ -116,6 +124,21 @@ const unsafePattern = (pattern: string): boolean =>
   pattern.includes('\\') ||
   pattern.split('/').includes('..')
 
+/**
+ * An unknown top-level key of the MANIFEST says where a key of one's own goes
+ * (#640, ADR 0173). Only that diagnostic: an unknown property deeper in, a
+ * wrong type and every other code are left as they were, and nothing below
+ * `adopter:` is ever looked at, so no typo detection is lost.
+ */
+const UNKNOWN_KEY_POINTER = /^\/[^/]+$/
+const ADOPTER_HINT = 'keys of your own go under "adopter:"'
+const withAdopterHint = (diagnostic: Diagnostic): Diagnostic =>
+  diagnostic.code === 'YM201' &&
+  UNKNOWN_KEY_POINTER.test(diagnostic.pointer) &&
+  /^Property ".*" is not allowed$/.test(diagnostic.message)
+    ? { ...diagnostic, message: `${diagnostic.message} (${ADOPTER_HINT})` }
+    : diagnostic
+
 export const resolveManifest = (
   source: WorkspaceSource,
   expand: PatternExpander,
@@ -125,7 +148,9 @@ export const resolveManifest = (
     validateWorkspace,
     'Workspace',
   )
-  if (!loaded.ok) return loaded
+  if (!loaded.ok) {
+    return { ok: false, diagnostics: loaded.diagnostics.map(withAdopterHint) }
+  }
   const { value, yaml, lineCounter } = loaded.document
 
   const resolutionDiagnostics: Diagnostic[] = []
