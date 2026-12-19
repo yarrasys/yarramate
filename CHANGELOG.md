@@ -18,7 +18,8 @@ subjects") had put them, beside the boxes the filtered layout placed.
   record's pins, so a box dragged under the filter stays where it was put and
   the rest is laid out around it; a save of that drag still waiting, sent or
   unanswered, still names it where it was put. The view is re-fitted as any
-  layout does. After it, `saveLayout()` answers `true` and writes every box.
+  layout does. After it, `saveLayout()` answers `true` and writes every box, except the hidden children of a folded
+  box, as any save does.
 - **A view that already has a layout is never moved by a filter**, typed or
   cleared (#307 is unchanged): nothing is laid out and nothing is written.
 - **While a box is held** nothing changes (#667): a filter cleared meanwhile
