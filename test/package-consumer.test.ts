@@ -557,6 +557,7 @@ views:
   type LocalHostOptions,
   type MountOptions,
   type MountedEditor,
+  type OpenView,
   type RightSectionId,
 } from 'yarramate/visual-app'
 import 'yarramate/visual-app/styles.css'
@@ -589,6 +590,13 @@ const mounted: MountedEditor = mountEditor(
 void host
 const saved: boolean = mounted.saveLayout()
 void saved
+const open: OpenView | null = mounted.view()
+void open
+const mountedWithView: MountedEditor = mountEditor(document.createElement('main'), {
+  ...mountOptions,
+  onViewChange: (view: OpenView) => void view.viewId,
+})
+void mountedWithView
 mounted.unmount()
 `,
         )

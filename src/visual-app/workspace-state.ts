@@ -12,6 +12,7 @@ import {
 import { DEFAULT_LAYOUT, type LayoutMode } from "../layout-mode.js";
 import { readStoredStylePreset, type StylePresetId } from "./style-presets.js";
 import type { DecorationMap } from "./graph-canvas.js";
+import type { OpenView } from "./state.js";
 import type { ContextMenuTarget } from "./context-menu-model.js";
 import type { BottomPanelTabId } from "./query-panel.js";
 
@@ -162,6 +163,11 @@ export interface EditorPointerContext {
  * would have reached for the pen.
  */
 export interface EditorPointer {
+  /**
+   * The view that is open, as the shell last told the host (#655), or null
+   * before the first model is shown. A fresh object each call.
+   */
+  readonly view: () => OpenView | null;
   readonly select: (subjectId: string) => boolean;
   readonly openDraft: (options?: { readonly kind?: string }) => boolean;
   readonly startConnection: (fromSubjectId: string) => boolean;
@@ -227,7 +233,9 @@ export const editorPointerFor = (
   navigate: (viewId: string) => void,
   fit: () => void = () => undefined,
   saveNow: () => boolean = () => false,
+  openView: () => OpenView | null = () => null,
 ): EditorPointer => ({
+  view: () => openView(),
   fit: () => {
     fit();
   },
@@ -1094,6 +1102,7 @@ export const shellPointerFor = (
   navigate: (viewId: string) => void,
   fit?: () => void,
   saveNow?: () => boolean,
+  openView?: () => OpenView | null,
 ): EditorPointer =>
   editorPointerFor(
     () => context.current,
@@ -1109,6 +1118,7 @@ export const shellPointerFor = (
     navigate,
     fit,
     saveNow,
+    openView,
   );
 
 /** The two callbacks a host passes to hear the shell (#619). */

@@ -1078,6 +1078,93 @@ export type ActiveViewMembership =
   | { readonly kind: "faceted"; readonly excluded: readonly string[] };
 
 /**
+ * Tells a host which view is open (#655), and keeps what it last told so the
+ * handle's `view()` can never disagree with the callback. The host gets a copy
+ * of every value and keeps it as it likes; what is compared is the reporter's
+ * own. A value equal to the last one (same id, same title) is silent, so a
+ * change is one call, never two, and nothing moves it for a focus.
+ *
+ * What the callback throws is handed to `failed` and the value still counts as
+ * told, so one bad callback neither stops the next change nor is told again.
+ * The last value is set BEFORE the callback runs, so a callback that reads
+ * `view()` or causes another `see` gets the same answer and no recursion.
+ */
+export const viewReporter = (
+  told: (view: OpenView) => void,
+  failed: (error: unknown) => void,
+) => {
+  let last: OpenView | null = null;
+  return {
+    see: (next: OpenView | null): void => {
+      if (next === null) return;
+      if (last !== null && last.viewId === next.viewId && last.title === next.title) {
+        return;
+      }
+      last = { viewId: next.viewId, title: next.title };
+      try {
+        told({ viewId: last.viewId, title: last.title });
+      } catch (error) {
+        failed(error);
+      }
+    },
+    current: (): OpenView | null =>
+      last === null ? null : { viewId: last.viewId, title: last.title },
+  };
+};
+
+/** What the tree calls the unfiltered view, and what a host is told for it (#655). */
+export const ALL_SUBJECTS_TITLE = "All subjects";
+
+/**
+ * The view that is open, as a host hears it (#655): `viewId` is a saved view's
+ * id, or null when no saved view is open (the unfiltered view, a panel or chat
+ * filter, a view the model no longer lists); `title` is what the tree calls it.
+ */
+export interface OpenView {
+  readonly viewId: string | null;
+  readonly title: string;
+}
+
+const noSavedView: OpenView = { viewId: null, title: ALL_SUBJECTS_TITLE };
+
+const openView = (
+  views: VisualAppState["views"],
+  viewId: string,
+): OpenView => {
+  if (viewId === "") return { ...noSavedView };
+  const view = views.find(({ id }) => id === viewId);
+  // A view the model no longer lists is not open, whatever the canvas still
+  // draws (the editor does not yet leave it on its own).
+  if (view === undefined) return { ...noSavedView };
+  return { viewId: view.id, title: view.title === "" ? view.id : view.title };
+};
+
+/**
+ * Which view is SHOWN, or null while there is nothing to say yet: no model, or
+ * a view asked for whose own picture has not been drawn (ADR 0170: the picture
+ * is the filter answer the canvas applied, and it belongs to the view it
+ * answers, not to the one asked for last). "Shown" means its boxes are on the
+ * canvas; their positions may still be settling.
+ *
+ * A focus never moves it: the view the focus came from is still open, and
+ * clearing the focus returns to the same value. A panel or chat filter draws
+ * something no view describes, so no saved view is open.
+ */
+export const openViewOf = (state: VisualAppState): OpenView | null => {
+  if (state.model === null) return null;
+  const filter = state.activeFilter;
+  if (filter?.source === "focus" && state.focusReturn !== null) {
+    return openView(state.views, state.focusReturn.activeView);
+  }
+  if (state.activeView === "") return { ...noSavedView };
+  const listed = state.views.some(({ id }) => id === state.activeView);
+  // Not listed: nothing will ever draw it, so it is not waited for.
+  if (!listed) return { ...noSavedView };
+  if (filter === null || filter.picture.viewId !== state.activeView) return null;
+  return openView(state.views, state.activeView);
+};
+
+/**
  * Where clearing a focus will return to, named for a label, or `undefined`
  * when clearing goes to everything (#407).
  *

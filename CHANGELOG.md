@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### A host is told which view is open: `onViewChange` and `view()` (#655)
+
+**feat:** a host that shows its own menu of views can now mark the one that is
+open, and no longer has to read the title off the screen (which cannot tell two
+views with the same title apart). Pass `onViewChange(view)` at mount, or ask the
+handle with `view()`; both give `{ viewId: string | null, title: string }`.
+
+- `viewId` is a saved view's id, or `null` when no saved view is open: the
+  unfiltered "All subjects", a filter that is not a view (the panel's or the
+  chat's), and a view the new model no longer lists. A focus ("Focus on this")
+  is not such a filter: `viewId` keeps naming the view it came from, and nothing
+  is told for the focus or for clearing it. `title` is what the tree shows (the
+  id for a view with no title), and `"All subjects"` for `null`.
+- It is told when the view is shown, not when it is asked for: its boxes are on
+  the canvas, though their positions may still be settling. One call after mount
+  with the first view shown, then one call per change, none when nothing changed
+  (same id and same title). A view opened with `showView`, one picked in the
+  tree, a new view saved from the editor and shown, and a rename of the open
+  view are all told. A view asked for and then another before the first is drawn
+  is told once, for the second.
+- `view()` gives the value last told, `null` before the first view is shown and
+  after `unmount`. Never called after `unmount`. The object is yours to keep: it
+  is a new one each time.
+- A callback that throws is reported (`reportError`, else the console) and does
+  not stop the editor.
+- When the open view is deleted from the workspace the editor still draws its
+  last picture; the host is told `null`, because no saved view is open.
+
 ## 1.45.0
 
 ### `saveLayout()`: a host can save the open view's layout (#642, ADR 0170)

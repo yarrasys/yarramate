@@ -1,6 +1,7 @@
 import {
   filteredSubjectCount,
   GraphCanvas,
+  reportHostFailure,
   type DecorationMap,
 } from "./graph-canvas.js";
 import {
@@ -69,7 +70,13 @@ import { Section, SectionSplitter, stackRows } from "./section-stack.js";
 import { useVisualSession } from "./session-client.js";
 import { assistantBrief, type QuestionVerb } from "./question-verbs.js";
 import type { VisualQuestionDelegatePayload } from "../adapters/visual/protocol-contract.js";
-import { activeViewMembership, focusReturnLabelOf } from "./state.js";
+import {
+  activeViewMembership,
+  focusReturnLabelOf,
+  openViewOf,
+  viewReporter,
+} from "./state.js";
+import type { OpenView } from "./state.js";
 import type { VisualAppRecord, VisualAppState } from "./state.js";
 import {
   conversationWidthBounds,
@@ -1482,6 +1489,7 @@ export const App = ({
   onReady,
   initialView,
   onFirstModel,
+  onViewChange,
   branding,
   initialPanes,
   panesKey,
@@ -1522,6 +1530,11 @@ export const App = ({
   readonly initialView?: string;
   /** Called once when the first model lands (#532, ADR 0155). */
   readonly onFirstModel?: () => void;
+  /**
+   * Told which view is open (#655): once the first is shown, then once per
+   * change. See `MountOptions.onViewChange`.
+   */
+  readonly onViewChange?: (view: OpenView) => void;
   /**
    * Where a delegated question goes when the host has no agent on the socket
    * (#515, ADR 0151). See `MountOptions.onDelegateQuestion`.
@@ -1633,6 +1646,15 @@ export const App = ({
   // The Fit button's fit, handed up beside the picture, for a host's `fit()`
   // (#619). Null while there is no canvas, so the host's call does nothing.
   const canvasFitRef = useRef<(() => void) | null>(null);
+  // What the host is told about the open view, and what `view()` reads (#655).
+  const viewCallback = useRef(onViewChange);
+  viewCallback.current = onViewChange;
+  const [viewReport] = useState(() =>
+    viewReporter(
+      (view) => viewCallback.current?.(view),
+      (error) => reportHostFailure(error),
+    ),
+  );
   // `saveLayout()`'s save, handed up the same way (#642). Null while there is
   // no canvas, so the host's call answers false.
   const canvasSaveRef = useRef<((connected: boolean) => boolean) | null>(null);
@@ -1676,9 +1698,10 @@ export const App = ({
         navigate,
         () => canvasFitRef.current?.(),
         () => canvasSaveRef.current?.(connectedRef.current) ?? false,
+        () => viewReport.current(),
       ),
     );
-  }, [onReady, navigate]);
+  }, [onReady, navigate, viewReport]);
 
   // The host hears every settled pane change and every new staged count
   // (#619), through the latest callbacks it passed. A layout effect, so a
@@ -1707,14 +1730,33 @@ export const App = ({
   // lands, and only if the model lists it. The same navigation the rail runs,
   // so the host is told where the reviewer starts as it is told where they go.
   const initialViewApplied = useRef(false);
+  // Set only when the opening navigation will change the open view, so the
+  // first report waits the one commit it takes (#655). A navigation that
+  // changes nothing sets nothing, so the hold can never be left on.
+  const openingNavigates = useRef(false);
   useEffect(() => {
     if (initialViewApplied.current || initialView === undefined) return;
     if (state.model === null) return;
     initialViewApplied.current = true;
     if (state.views.some((view) => view.id === initialView)) {
+      openingNavigates.current = state.activeView !== initialView;
       navigate(initialView);
     }
-  }, [initialView, state.model, state.views, navigate]);
+  }, [initialView, state.model, state.views, state.activeView, navigate]);
+
+  // Which view is open, told to the host (#655). The value is derived from
+  // state (`openViewOf`: what is SHOWN, never what is asked for), compared with
+  // what was last told, and told once per change; the handle's `view()` reads
+  // the same last value. Declared after the opening-view effect, which runs
+  // first in the same commit: when it is about to move the open view, this
+  // commit says nothing, and the next one tells the first view shown.
+  useEffect(() => {
+    if (openingNavigates.current) {
+      openingNavigates.current = false;
+      return;
+    }
+    viewReport.see(openViewOf(state));
+  });
 
   // The clamps follow the shell's own box (#627): a host shorter or narrower
   // than the window bounds the sections and the stack, not the window. The

@@ -1601,11 +1601,12 @@ export interface DragSaveHandle {
   readonly dispose: () => void
 }
 
-// A save that fails is reported, never thrown. The delay used to throw inside
-// a timer, which is a console error; a flush runs inside a React effect, where
-// a throw removes the whole editor and the staged changes in it. Presentation
-// never fails a session.
-const reportSaveFailure = (error: unknown): void => {
+// A host's callback or a save that fails is reported, never thrown. The delay
+// used to throw inside a timer, which is a console error; a flush runs inside a
+// React effect, where a throw removes the whole editor and the staged changes
+// in it. Presentation never fails a session. Shared by the drag save and the
+// view report (#655): `reportError` where the page has it, else the console.
+export const reportHostFailure = (error: unknown): void => {
   if (typeof globalThis.reportError === 'function') globalThis.reportError(error)
   else console.error(error)
 }
@@ -1637,7 +1638,7 @@ export function registerDragSave(
       try {
         send(view)
       } catch (error) {
-        reportSaveFailure(error)
+        reportHostFailure(error)
       }
     }
   }
@@ -1781,7 +1782,7 @@ export function saveRecordNow(
   try {
     sent = send(view)
   } catch (error) {
-    reportSaveFailure(error)
+    reportHostFailure(error)
   }
   if (!sent) {
     arrangements.restore(view, before)
