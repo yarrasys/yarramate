@@ -47,6 +47,30 @@ observations:
     result: confirmed
     evidence:
       uri: repo:src/architecture-state.ts
+  - subject: compare-workspaces
+    result: confirmed
+    evidence:
+      uri: repo:src/workspace-comparison.ts
+  - subject: workspace-comparison-engine
+    result: confirmed
+    evidence:
+      uri: repo:src/workspace-comparison.ts
+  - subject: workspace-comparison
+    result: confirmed
+    evidence:
+      uri: repo:src/workspace-comparison.ts
+  - subject: workspace-comparison-schema
+    result: confirmed
+    evidence:
+      uri: repo:schema/yarramate-workspace-comparison.schema.json
+  - subject: workspace-comparison-source
+    result: confirmed
+    evidence:
+      uri: repo:src/workspace-comparison.ts
+  - subject: workspace-comparison-schema-source
+    result: confirmed
+    evidence:
+      uri: repo:schema/yarramate-workspace-comparison.schema.json
   - subject: core-contract-checker
     result: confirmed
     evidence:

@@ -1,0 +1,61 @@
+format: yarramate/v1
+id: cedar-operations
+profile: yarramate/core@0.1
+concepts:
+  - id: intake-desk
+    kind: applicationComponent
+    name: Intake Desk
+    description: Provides the workbench screen used to receive demonstration samples.
+    owner: platform-team
+    status: current
+  - id: dispatch-worker
+    kind: applicationComponent
+    name: Dispatch Worker
+    description: Queues a release run after the intake work is complete.
+    owner: platform-team
+    status: current
+  - id: report-publisher
+    kind: applicationComponent
+    name: Report Publisher
+    description: Packages an approved demonstration result for collection.
+    owner: platform-team
+    status: current
+    attestations:
+      - topic: release-readiness
+        by: quality-chair
+        recordedBy: cedar-release-recorder
+        "on": "2026-11-20"
+  - id: label-printer
+    kind: applicationComponent
+    name: Label Printer
+    description: Prints the local reference attached to a demonstration sample.
+    owner: intake-team
+    status: current
+relationships:
+  - id: intake-performs-receive
+    kind: assignment
+    from: intake-desk
+    to: sample-intake
+  - id: worker-performs-receive
+    kind: assignment
+    from: dispatch-worker
+    to: sample-intake
+  - id: receive-records-sample
+    kind: access
+    from: sample-intake
+    to: sample-ledger
+    mode: write
+  - id: printer-reads-sample
+    kind: access
+    from: label-printer
+    to: sample-ledger
+    mode: read
+  - id: publisher-performs-release
+    kind: assignment
+    from: report-publisher
+    to: publish-result
+  - id: publisher-reads-output
+    kind: access
+    from: publish-result
+    to: archive-record
+    mode: read

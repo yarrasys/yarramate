@@ -67,6 +67,14 @@ concepts:
     presentIn:
       - state-foundation
       - core-contract-foundation
+  - id: workspace-comparison-source
+    kind: repository-file
+    name: src/workspace-comparison.ts
+    status: current
+  - id: workspace-comparison-schema-source
+    kind: repository-file
+    name: schema/yarramate-workspace-comparison.schema.json
+    status: current
   - id: core-contract-source
     kind: repository-file
     name: src/core-contract.ts
@@ -1180,6 +1188,14 @@ relationships:
     kind: realization
     from: projection-result-schema-source
     to: projection-result-schema
+  - id: workspace-source-realizes-comparison
+    kind: realization
+    from: workspace-comparison-source
+    to: workspace-comparison-engine
+  - id: workspace-comparison-schema-realizes-schema
+    kind: realization
+    from: workspace-comparison-schema-source
+    to: workspace-comparison-schema
   - id: state-comparison-schema-realizes-schema
     kind: realization
     from: state-comparison-schema-source

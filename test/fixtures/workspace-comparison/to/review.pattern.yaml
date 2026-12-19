@@ -1,0 +1,13 @@
+format: yarramate/pattern/v1
+id: cedar-review-wiring
+version: "1.0"
+patterns:
+  - kind: yarramate/core@0.1#businessActor
+    parts:
+      review-record:
+        kind: yarramate/core@0.1#dataObject
+        required: true
+    wiring:
+      - from: self
+        kind: yarramate/core@0.1#association
+        to: review-record

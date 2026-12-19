@@ -100,6 +100,7 @@
     "./schema/likec4-kind-mapping": "./schema/yarramate-likec4-kind-mapping.schema.json",
     "./schema/likec4-check-result": "./schema/yarramate-likec4-check-result.schema.json",
     "./schema/state-comparison": "./schema/yarramate-state-comparison.schema.json",
+    "./schema/workspace-comparison": "./schema/yarramate-workspace-comparison.schema.json",
     "./schema/question-catalogue": "./schema/yarramate-question-catalogue.schema.json",
     "./schema/interrogation-report": "./schema/yarramate-interrogation-report.schema.json",
     "./schema/graph-v2": "./schema/yarramate-graph-v2.schema.json",

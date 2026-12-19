@@ -504,6 +504,11 @@ views:
         ),
       )
       expect(
+        requireFromConsumer.resolve('yarramate/schema/workspace-comparison'),
+      ).toBe(
+        join(packagePath, 'schema/yarramate-workspace-comparison.schema.json'),
+      )
+      expect(
         requireFromConsumer.resolve('yarramate/schema/visual-handoff'),
       ).toBe(
         join(packagePath, 'schema/yarramate-visual-handoff.schema.json'),
@@ -629,6 +634,43 @@ mountedOnAll.unmount()
 mounted.unmount()
 `,
         )
+        // The comparison of two compiled graphs (#677), typed from the package root.
+        writeFileSync(
+          join(consumer, 'comparison.ts'),
+          `import {
+  compareWorkspaces,
+  type SemanticGraph,
+  type WorkspaceComparison,
+  type WorkspaceComparisonIssue,
+  type WorkspaceComparisonResult,
+  type WorkspaceFactChange,
+  type WorkspaceMove,
+} from 'yarramate'
+
+declare const earlier: SemanticGraph
+declare const later: SemanticGraph
+const moves: readonly WorkspaceMove[] = [{ from: 'booking-api', to: 'reservation-api' }]
+const result: WorkspaceComparisonResult = compareWorkspaces(earlier, later, { moves })
+const bare: WorkspaceComparisonResult = compareWorkspaces(earlier, later)
+if (result.ok) {
+  const comparison: WorkspaceComparison = result.comparison
+  const format: 'yarramate/workspace-comparison/v1' = comparison.format
+  const first: WorkspaceFactChange | undefined = comparison.facts[0]
+  const change: 'added' | 'removed' | 'changed' | undefined = first?.change
+  const recorder: string | null | undefined =
+    first?.to !== null && first?.to !== undefined && 'attestation' in first.to.object
+      ? first.to.object.attestation.recordedBy
+      : undefined
+  const moved: string | undefined = comparison.subjects.moved[0]?.to
+  void [format, change, recorder, moved]
+} else {
+  const issue: WorkspaceComparisonIssue | undefined = result.issues[0]
+  const code: 'YMW101' | 'YMW102' | 'YMW103' | 'YMW104' | 'YMW105' | 'YMW106' | 'YMW107' | undefined = issue?.code
+  void code
+}
+void bare
+`,
+        )
         // The one ambient declaration a bundler-based TypeScript project
         // already carries - vite consumers get it from `vite/client`, Next
         // from `next-env.d.ts`. Without it the documented `import
@@ -651,7 +693,7 @@ mounted.unmount()
               skipLibCheck: true,
               types: [],
             },
-            files: ['css.d.ts', 'editor.ts'],
+            files: ['css.d.ts', 'editor.ts', 'comparison.ts'],
           }),
         )
 

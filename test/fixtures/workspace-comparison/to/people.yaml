@@ -1,0 +1,19 @@
+format: yarramate/v1
+id: cedar-people
+profile: yarramate/core@0.1
+concepts:
+  - id: intake-team
+    kind: businessActor
+    name: Cedar Lab Intake Team
+    description: Receives the demonstration samples and agrees their handling windows.
+  - id: platform-team
+    kind: businessActor
+    name: Cedar Lab Platform Team
+    description: Maintains the fictional lab's booking and result services.
+  - id: quality-chair
+    kind: businessActor
+    name: Cedar Lab Quality Chair
+    description: Signs off the demonstration workflow and equipment checks.
+    parts:
+      review-record: archive-record
+relationships: []

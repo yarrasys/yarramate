@@ -2844,3 +2844,36 @@ mappings:
   - native: host-entry-serves-visual-browser
     external: hostEntryServesVisualBrowser
     type: relationship
+  - native: compare-workspaces
+    external: compareWorkspaces
+    type: concept
+  - native: workspace-comparison
+    external: workspaceComparison
+    type: concept
+  - native: workspace-comparison-schema
+    external: workspaceComparisonSchema
+    type: concept
+  - native: workspace-comparison-engine
+    external: workspaceComparisonEngine
+    type: concept
+  - native: workspace-comparison-source
+    external: workspaceComparisonSource
+    type: concept
+  - native: workspace-comparison-schema-source
+    external: workspaceComparisonSchemaSource
+    type: concept
+  - native: workspace-engine-performs-comparison
+    external: workspaceEnginePerformsComparison
+    type: relationship
+  - native: workspace-comparison-is-produced
+    external: workspaceComparisonIsProduced
+    type: relationship
+  - native: workspace-comparison-schema-describes-result
+    external: workspaceComparisonSchemaDescribesResult
+    type: relationship
+  - native: workspace-source-realizes-comparison
+    external: workspaceSourceRealizesComparison
+    type: relationship
+  - native: workspace-comparison-schema-realizes-schema
+    external: workspaceComparisonSchemaRealizesSchema
+    type: relationship

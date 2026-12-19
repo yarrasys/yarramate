@@ -35,6 +35,20 @@ export {
   type StateComparisonResult,
 } from './architecture-state.js'
 export {
+  compareWorkspaces,
+  type WorkspaceComparison,
+  type WorkspaceComparisonIssue,
+  type WorkspaceComparisonIssueCode,
+  type WorkspaceComparisonOptions,
+  type WorkspaceComparisonResult,
+  type WorkspaceFactChange,
+  type WorkspaceFactObject,
+  type WorkspaceFactSide,
+  type WorkspaceMove,
+  type WorkspaceMovedSubject,
+  type WorkspaceSubjectRef,
+} from './workspace-comparison.js'
+export {
   loadWorkspaceManifest,
   type ResolvedWorkspace,
   type WorkspaceManifest,

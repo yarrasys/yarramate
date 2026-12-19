@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yarramate.org/schema/workspace-comparison/v1",
+  "title": "YarraMate workspace comparison",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "subjects", "facts"],
+  "properties": {
+    "format": {
+      "const": "yarramate/workspace-comparison/v1"
+    },
+    "subjects": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["added", "removed", "moved"],
+      "properties": {
+        "added": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/subject" }
+        },
+        "removed": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/subject" }
+        },
+        "moved": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to", "type"],
+            "properties": {
+              "from": { "$ref": "#/$defs/subjectIdentity" },
+              "to": { "$ref": "#/$defs/subjectIdentity" },
+              "type": { "enum": ["concept", "relationship"] }
+            }
+          }
+        }
+      }
+    },
+    "facts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/fact" }
+    }
+  },
+  "$defs": {
+    "subjectIdentity": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "claimId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/subjectIdentity" },
+        "type": { "enum": ["concept", "relationship"] },
+        "kind": { "type": ["string", "null"] }
+      }
+    },
+    "object": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref"],
+          "properties": { "ref": { "type": "string", "minLength": 1 } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value"],
+          "properties": { "value": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["attestation"],
+          "properties": {
+            "attestation": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["topic", "by", "on", "recordedBy"],
+              "properties": {
+                "topic": { "type": "string", "minLength": 1 },
+                "by": { "type": "string", "minLength": 1 },
+                "on": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                },
+                "recordedBy": { "type": ["string", "null"] }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "side": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["predicate", "object"],
+      "properties": {
+        "predicate": { "type": "string", "minLength": 1 },
+        "object": { "$ref": "#/$defs/object" },
+        "relationship": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "source", "target"],
+          "properties": {
+            "kind": { "type": "string", "minLength": 1 },
+            "source": { "$ref": "#/$defs/subjectIdentity" },
+            "target": { "$ref": "#/$defs/subjectIdentity" }
+          }
+        },
+        "claim": { "$ref": "#/$defs/claimId" }
+      }
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject", "predicate", "change", "claim", "from", "to"],
+      "properties": {
+        "subject": { "$ref": "#/$defs/subjectIdentity" },
+        "predicate": { "type": "string", "minLength": 1 },
+        "change": { "enum": ["added", "removed", "changed"] },
+        "claim": { "$ref": "#/$defs/claimId" },
+        "from": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/side" }]
+        },
+        "to": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/side" }]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "change": { "const": "added" } } },
+          "then": {
+            "properties": { "from": { "type": "null" }, "to": { "type": "object" } }
+          }
+        },
+        {
+          "if": { "properties": { "change": { "const": "removed" } } },
+          "then": {
+            "properties": { "from": { "type": "object" }, "to": { "type": "null" } }
+          }
+        },
+        {
+          "if": { "properties": { "change": { "const": "changed" } } },
+          "then": {
+            "properties": { "from": { "type": "object" }, "to": { "type": "object" } }
+          }
+        }
+      ]
+    }
+  }
+}

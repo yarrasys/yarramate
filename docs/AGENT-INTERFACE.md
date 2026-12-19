@@ -131,6 +131,9 @@ read; graphify analogues: `query` / `explain` / `path`.
 - `ask --open` — the full open-questions report (today's interrogate
   output as a read).
 - `ask --compare <from> <to>` — state delta (today's `compare`).
+  Two states of one workspace; not the library's `compareWorkspaces`, which
+  compares two compiled graphs claim by claim (ADR 0171), and not `--changed`,
+  which reads a git range.
 - `ask --where <topic|subject>` — evidence-backed pointing (ADR 0068):
   the verified code locations of matched subjects, with an explicit
   coverage boundary — unobserved subjects listed, everything outside

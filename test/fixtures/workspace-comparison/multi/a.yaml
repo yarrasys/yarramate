@@ -1,0 +1,43 @@
+format: yarramate/v1
+id: multi-a
+profile: yarramate/core@0.1
+states:
+  - id: base
+    kind: baseline
+    name: Base
+  - id: goal
+    kind: target
+    name: Goal
+    after: base
+concepts:
+  - id: old-svc
+    kind: applicationComponent
+    name: Old
+  - id: rule
+    kind: constraint
+    name: Rule
+  - id: svc
+    kind: applicationComponent
+    name: Svc
+    aka: [OG, the gateway]
+    presentIn: [base, goal]
+    distinctFrom: [old-svc]
+    supersedes:
+      - subject: old-svc
+        inRespectOf: billing
+    constraints:
+      - id: residency
+        ref: rule
+        expects:
+          provider: file
+          key: region
+          value: au east
+    references:
+      - id: gov
+        ref: rule
+relationships:
+  - id: svc-uses-rule
+    kind: association
+    from: svc
+    to: rule
+    presentIn: [goal]
