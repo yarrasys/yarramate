@@ -83,6 +83,39 @@ export const withSavedSidecar = (
   }
 }
 
+/**
+ * What a host holds in memory for a view once it has read that view's sidecar
+ * again (#665): exactly what the file says, or nothing where the file is gone
+ * or says nothing of this view. The same replace-not-merge rule as
+ * `withSavedSidecar`, for a reading instead of a write, so the two cannot
+ * disagree about what an entry the file does not carry means. Other views are
+ * untouched.
+ */
+export const withReadSidecar = (
+  model: VisualRenderedModel,
+  projectionId: string,
+  read: Pick<LayoutSidecars, 'layouts' | 'folds' | 'routes'>,
+): VisualRenderedModel => {
+  const { folds: heldFolds, routes: heldRoutes, layouts: heldLayouts, ...rest } = model
+  const replace = <T>(
+    held: { readonly [id: string]: T } | undefined,
+    now: { readonly [id: string]: T },
+  ): { [id: string]: T } => {
+    const kept = Object.fromEntries(
+      Object.entries(held ?? {}).filter(([id]) => id !== projectionId),
+    ) as { [id: string]: T }
+    return now[projectionId] === undefined ? kept : { ...kept, [projectionId]: now[projectionId] }
+  }
+  const folds = replace(heldFolds, read.folds)
+  const routes = replace(heldRoutes, read.routes)
+  return {
+    ...rest,
+    layouts: replace(heldLayouts, read.layouts),
+    ...(Object.keys(folds).length === 0 ? {} : { folds }),
+    ...(Object.keys(routes).length === 0 ? {} : { routes }),
+  }
+}
+
 export interface LayoutSidecars {
   readonly layouts: Record<string, VisualLayoutPositions>
   readonly folds: Record<string, { folded: string[]; unfolded: string[] }>

@@ -4,6 +4,7 @@ import {
   isLayoutSidecarPath,
   layoutSidecarPath,
   readLayoutSidecars,
+  withReadSidecar,
   withSavedSidecar,
 } from '../src/adapters/visual/layout-sidecar.js'
 
@@ -129,6 +130,53 @@ describe('withSavedSidecar', () => {
       routes: { apps: { 'a-b': route } },
     })
     const next = withSavedSidecar(only, { projectionId: 'apps', positions })
+    expect(next).not.toHaveProperty('routes')
+    expect(next).not.toHaveProperty('folds')
+  })
+})
+
+// What a host holds for a view after it read that view's file again is what the
+// file says, and nothing where it says nothing (#665).
+describe('withReadSidecar', () => {
+  const route = { points: [{ x: 0, y: 0 }, { x: 10, y: 0 }], labelAt: null }
+  const held = () =>
+    ({
+      layouts: { apps: { a: { x: 1, y: 1 } }, other: { b: { x: 2, y: 2 } } },
+      folds: { apps: { folded: ['a'], unfolded: [] }, other: { folded: [], unfolded: ['b'] } },
+      routes: { apps: { 'a-b': route }, other: { 'b-c': route } },
+    }) as unknown as Parameters<typeof withReadSidecar>[0]
+
+  it('replaces the view\'s entries with what the file says and leaves the other view alone', () => {
+    const read = readLayoutSidecars([{ path: 'x', source: sidecar('folded: [ledger]\nunfolded: []\n') }])
+    const next = withReadSidecar(held(), 'apps', read)
+    expect(next.layouts.apps).toEqual({ checkout: { x: 1, y: 2 }, ledger: { x: 300, y: 60 } })
+    expect(next.folds?.apps).toEqual({ folded: ['ledger'], unfolded: [] })
+    expect(next.routes?.apps).toBeUndefined()
+    expect(next.layouts.other).toEqual({ b: { x: 2, y: 2 } })
+    expect(next.routes?.other).toEqual({ 'b-c': route })
+  })
+
+  it('drops everything held for a view the file says nothing of', () => {
+    const next = withReadSidecar(held(), 'apps', { layouts: {}, folds: {}, routes: {} })
+    expect(next.layouts).toEqual({ other: { b: { x: 2, y: 2 } } })
+    expect(next.folds).toEqual({ other: { folded: [], unfolded: ['b'] } })
+    expect(next.routes).toEqual({ other: { 'b-c': route } })
+  })
+
+  it('a file that names another view says nothing of this one', () => {
+    const read = readLayoutSidecars([
+      { path: 'x', source: sidecar().replace('projectionId: apps', 'projectionId: elsewhere') },
+    ])
+    expect(withReadSidecar(held(), 'apps', read).layouts.apps).toBeUndefined()
+  })
+
+  it('leaves a map out once it is empty, as a reload leaves it out', () => {
+    const only = {
+      layouts: { apps: { a: { x: 1, y: 1 } } },
+      folds: { apps: { folded: ['a'], unfolded: [] } },
+      routes: { apps: { 'a-b': route } },
+    } as unknown as Parameters<typeof withReadSidecar>[0]
+    const next = withReadSidecar(only, 'apps', { layouts: {}, folds: {}, routes: {} })
     expect(next).not.toHaveProperty('routes')
     expect(next).not.toHaveProperty('folds')
   })

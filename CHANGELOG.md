@@ -25,9 +25,6 @@ store:
   returns replaces the workspace: added documents and profiles are compiled in,
   and views follow the new list. A view this editor created itself is kept even
   where the manifest's patterns do not match it.
-- Layout files are not re-read by `refresh()` yet (#665): a layout another
-  writer changed is not shown, and "the canvas follows the store" is about
-  documents, profiles and views.
 - A view file that exists but does not load (a writer caught mid-save) keeps its
   last good summary; a new file that does not load is skipped, as at mount.
   Neither makes the refresh refuse.
@@ -50,6 +47,54 @@ reviewer to "All subjects". `onViewChange` is told `{ viewId: null, title:
 A view that leaves the list also takes its unsent drops and its queued layout
 save with it, so a view later added under the same id starts from a fresh layout
 and no refused-save notice appears for a view the editor itself just left.
+
+### Layout files: `refresh()` reads them again, and a save never overwrites what it has not read (#665)
+
+**fix:** on the local host, `refresh()` re-read documents and views but never a
+view's layout file, and a save named the revision it read at the moment it
+saved. So when another writer (a person, an agent, a git checkout) changed or
+removed a layout file while the editor was mounted, `refresh()` did not show it
+and the next drag replaced the file with no word, however recent the other
+writer's arrangement was. Now:
+
+- `refresh()` reads every layout file again inside the same all-or-nothing step
+  as the views and the workspace, and the `model` frame carries them. A file
+  another writer changed is shown (under the boxes the reviewer has dropped and
+  not yet saved, which stay, as ADR 0170 says); one they deleted is gone from
+  the host's copy, while the screen keeps what it shows and the next save writes
+  it back. A copy the editor itself sent is not news, so a refresh
+  right after your own save changes nothing on screen. A refresh that is
+  refused changes no layout the host holds.
+- A save names the revision the host **last read or wrote** for that file (when
+  it opened, at a refresh that applied, after its own save), never one read at
+  save time, and a file that did not exist is create-only. Two saves in a row
+  never conflict with each other.
+- **A refused save.** When the file moved since, nothing is written, and the
+  file is never overwritten. The host answers `layout-save-result { ok: false }`
+  with a notice that says what happened on screen, reads THAT ONE file again, and
+  sends a `model` frame carrying it. **What a refused save costs:** everything it
+  carried, that is every drop since the last landed save and a fold made with
+  them. If the other writer changed or created the file, the notice is `The
+  layout of "<id>" was changed elsewhere. Your last changes were not saved, and
+  the other arrangement is shown.` and the other arrangement replaces the
+  picture. If they removed it, it is `The saved layout of "<id>" was removed
+  elsewhere. Your last changes are not saved yet; the next change saves them.`
+  and the reviewer's boxes stay, because the editor has no other copy to show;
+  the next save recreates the file. The next drag lands, knowing what it
+  replaces. The refused save is not tried again, and a host that never calls
+  `refresh()` is not left refusing every save. This is the first time the local host can refuse a layout save for
+  this reason; the session server's own file write is unchanged.
+- `saveLayout()` still answers `true` when it handed the save to a connected
+  host. That is the host's receipt, not the file's: a refusal arrives after it,
+  as the notice above.
+- **A view deleted through the editor** (a committed `delete-view`) now takes
+  its layout file with it in the same write, and the host stops serving that
+  arrangement, so a view added later under the same id starts from a fresh
+  layout. A view another writer removed has its held arrangement dropped at the
+  refresh that finds it gone; its layout file, if they left one, is theirs and
+  stays in the store. A view that comes back under that id in the same session
+  opens on a fresh layout, and its next save replaces that file; an editor
+  mounted later reads the file and shows it.
 
 ### A host is told which view is open: `onViewChange` and `view()` (#655)
 

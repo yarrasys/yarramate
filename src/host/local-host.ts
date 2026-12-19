@@ -26,7 +26,9 @@ import {
   isLayoutSidecarPath,
   layoutSidecarPath,
   readLayoutSidecars,
+  withReadSidecar,
   withSavedSidecar,
+  type LayoutSidecars,
 } from '../adapters/visual/layout-sidecar.js'
 import {
   adoptLandedViews,
@@ -93,7 +95,8 @@ export interface LocalHostOptions {
    * What it returns replaces `workspace` for the rest of the session: added,
    * and dropped, documents, profiles and views all follow. Without it a
    * refresh still re-reads every view file it knows, so a changed or removed
-   * view is taken in, and only an ADDED view or document goes unseen. A view
+   * view is taken in, and only an ADDED view or document goes unseen. Every
+   * view's layout file is read again either way (#665). A view
    * this editor created itself is kept even where the patterns do not match
    * it. A throw refuses the refresh and changes nothing.
    */
@@ -267,21 +270,40 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
    * built against an older contract may not carry it, and losing the listing
    * costs at most a sidecar no view names.
    */
-  const sidecarsOf = () => {
+  const sidecarsOf = (
+    ofViews: readonly VisualViewSummary[] = views,
+  ): LayoutSidecars & { readonly revisions: ReadonlyMap<string, string> } => {
     const listed = typeof store.list === 'function' ? store.list() : []
     const paths = new Set<string>([
       ...listed.filter(isLayoutSidecarPath),
-      ...views.map((view) => layoutSidecarPath(view.id)),
+      ...ofViews.map((view) => layoutSidecarPath(view.id)),
     ])
-    return readLayoutSidecars(
-      [...paths].flatMap((path) => {
-        const held = store.read(path)
-        return held === undefined ? [] : [{ path, source: held.source }]
-      }),
-    )
+    const read = [...paths].flatMap((path) => {
+      const held = store.read(path)
+      return held === undefined
+        ? []
+        : [{ path, source: held.source, revision: held.revision }]
+    })
+    return {
+      ...readLayoutSidecars(read),
+      // Each file's revision as it was READ, beside what it said: one read of
+      // the store gives both, so a save names the bytes the editor was shown
+      // (#665).
+      revisions: new Map(read.map(({ path, revision }) => [path, revision])),
+    }
   }
+  const opened = sidecarsOf()
+  /**
+   * Where each layout file stood when this host LAST read or wrote it: at
+   * creation, at a refresh that applied, after this host's own save, and at
+   * the re-read a refused save causes (#665). A path with no entry had no file
+   * then. A save names this as `expected`, never a revision read at save time:
+   * that one would always match, and a save that always matches overwrites
+   * another writer's arrangement without a word.
+   */
+  let layoutRevisions: ReadonlyMap<string, string> = opened.revisions
   let model: VisualRenderedModel = ((): VisualRenderedModel => {
-    const { layouts, folds, routes } = sidecarsOf()
+    const { layouts, folds, routes } = opened
     return {
       ...EMPTY_MODEL,
       layouts,
@@ -334,12 +356,21 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
     candidate?: {
       readonly workspace: ResolvedWorkspace
       readonly views: readonly VisualViewSummary[]
+      /** The layout files read again, adopted with them (#665). */
+      readonly sidecars?: LayoutSidecars & {
+        readonly revisions: ReadonlyMap<string, string>
+      }
     },
   ):
     | { readonly ok: true }
     | { readonly ok: false; readonly diagnostics: readonly VisualDiagnostic[] } => {
     const next = candidate ?? { workspace, views }
     const sources = sourcesOf(next.workspace)
+    const sidecars = candidate?.sidecars ?? {
+      layouts: model.layouts,
+      folds: model.folds ?? {},
+      routes: model.routes ?? {},
+    }
     const result = compileWorkspaceWithProfileContext(sources)
     if (!result.ok) {
       // A refused CANDIDATE (a refresh that did not apply) leaves the last good
@@ -364,11 +395,11 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       ...(options.defaultDocument === undefined
         ? {}
         : { defaultDocument: options.defaultDocument }),
-      layouts: model.layouts,
+      layouts: sidecars.layouts,
       // The fold state and the routes, carried across the recompile like the
       // positions are (#503); a commit is not a reason to forget them.
-      ...(model.folds === undefined ? {} : { folds: model.folds }),
-      ...(model.routes === undefined ? {} : { routes: model.routes }),
+      ...(Object.keys(sidecars.folds).length === 0 ? {} : { folds: sidecars.folds }),
+      ...(Object.keys(sidecars.routes).length === 0 ? {} : { routes: sidecars.routes }),
       // THE STORE'S OWN REVISIONS, not a sha256 of the bytes. A revision is
       // opaque and only the store that minted it may compare two (ADR 0100),
       // which is exactly what `planOperations` does at commit time - so the
@@ -387,6 +418,7 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
     workspace = next.workspace
     views = workspaceModel.views
     model = workspaceModel.model
+    if (candidate?.sidecars !== undefined) layoutRevisions = candidate.sidecars.revisions
     return { ok: true }
   }
 
@@ -471,12 +503,35 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       return
     }
     const writes = [...(planned?.writes ?? []), ...viewWrites.writes]
+    // A view deleted here takes its layout file with it, in the same batch
+    // (#665): the file describes a view that no longer exists, and left behind
+    // it would come back as that view's arrangement the day a view with the
+    // same id is created again. Its revision is read NOW, not taken from the
+    // last read: nobody is overwriting information the reviewer saw, and a
+    // layout another writer touched since must not refuse the deletion of a
+    // view whose own file is exactly as it was.
+    const goneLayouts = viewOperations.flatMap((operation) => {
+      if (operation.op !== 'delete-view') return []
+      const view = views.find(({ path }) => path === operation.path)
+      if (view === undefined) return []
+      const path = layoutSidecarPath(view.id)
+      const held = store.read(path)
+      return held === undefined ? [] : [{ id: view.id, path, revision: held.revision }]
+    })
+    const everything = [
+      ...writes,
+      ...goneLayouts.map(({ path, revision }) => ({
+        path,
+        source: null,
+        expected: revision,
+      })),
+    ]
     // Nothing to write is not a conflict; a store asked to write nothing is
     // a store asked a question it should not have to answer.
     const written =
-      writes.length === 0
+      everything.length === 0
         ? ({ ok: true, revisions: new Map() } satisfies WriteOutcome)
-        : store.writeAll(writes)
+        : store.writeAll(everything)
     if (!written.ok) {
       deliver?.frame({
         kind: 'apply-result',
@@ -493,6 +548,10 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       return
     }
     views = adoptLandedViews(views, viewOperations, readViewSummary)
+    for (const { id, path } of goneLayouts) {
+      model = withReadSidecar(model, id, { layouts: {}, folds: {}, routes: {} })
+      layoutRevisions = new Map([...layoutRevisions].filter(([held]) => held !== path))
+    }
     for (const operation of viewOperations) {
       if (operation.op === 'delete-view') adopted.delete(operation.path)
       else adopted.add(operation.path)
@@ -640,7 +699,26 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
         const summary = readViewSummary(path) ?? known.get(path)
         return summary === undefined ? [] : [summary]
       })
-      const recompiled = recompile({ workspace: resolved, views: refreshedViews })
+      // The layout files, read again with the views (#665). A view that left
+      // takes its held arrangement with it; its file, if another writer left
+      // one, is theirs and stays where it is.
+      const stillListed = new Set(refreshedViews.map(({ id }) => id))
+      const left = new Set(views.map(({ id }) => id).filter((id) => !stillListed.has(id)))
+      const read = sidecarsOf(refreshedViews)
+      const without = <T>(held: { readonly [id: string]: T }) =>
+        Object.fromEntries(Object.entries(held).filter(([id]) => !left.has(id))) as {
+          [id: string]: T
+        }
+      const recompiled = recompile({
+        workspace: resolved,
+        views: refreshedViews,
+        sidecars: {
+          layouts: without(read.layouts),
+          folds: without(read.folds),
+          routes: without(read.routes),
+          revisions: read.revisions,
+        },
+      })
       if (!recompiled.ok) {
         // The canvas keeps the last good model, as it does everywhere else a
         // recompile fails: a host asking to refresh gets told why rather than
@@ -756,7 +834,6 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
             return
           }
           const path = layoutSidecarPath(projectionId)
-          const held = store.read(path)
           const written = store.writeAll([
             {
               path,
@@ -774,19 +851,60 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
                 // for (ADR 0147); the session server writes the same bytes.
                 ...(savedRoutes === undefined ? {} : { routes: savedRoutes }),
               }),
-              expected: held?.revision ?? null,
+              // What this host LAST read or wrote for the file, never what
+              // the store holds now (#665): a file another writer moved since
+              // is a conflict, not something to replace.
+              expected: layoutRevisions.get(path) ?? null,
             },
           ])
           if (!written.ok) {
+            // The file is read again, this one file, so the reviewer sees the
+            // other writer's arrangement and the next save names what it
+            // replaces. A host that never calls `refresh()` would otherwise
+            // refuse every save from here on. The refused save is not tried
+            // again: the person has not seen what it would replace.
+            const now = store.read(path)
+            const reread =
+              now === undefined
+                ? { layouts: {}, folds: {}, routes: {} }
+                : readLayoutSidecars([{ path, source: now.source }])
+            // What the notice says is what happens on screen. A refused save
+            // loses what it carried: every drop since the last landed save,
+            // and a fold sent with it. Where the other writer left an
+            // arrangement it replaces the picture. Where they removed the file
+            // (or left one with nothing readable in it) the editor has no copy
+            // to show, so the reviewer's boxes stay and the next save writes
+            // them back.
+            const message =
+              now === undefined
+                ? `The saved layout of "${projectionId}" was removed elsewhere. Your last changes are not saved yet; the next change saves them.`
+                : reread.layouts[projectionId] === undefined
+                  ? `The saved layout of "${projectionId}" was replaced elsewhere by a file with no arrangement in it. Your last changes are not saved yet; the next change saves them.`
+                  : `The layout of "${projectionId}" was changed elsewhere. Your last changes were not saved, and the other arrangement is shown.`
             deliver?.frame({
               kind: 'layout-save-result',
-              result: {
-                ok: false,
-                message: `Layout for "${projectionId}" changed before it could be saved`,
-              },
+              result: { ok: false, message },
             })
+            layoutRevisions = new Map(
+              [...layoutRevisions].filter(([held]) => held !== path).concat(
+                now === undefined ? [] : [[path, now.revision] as const],
+              ),
+            )
+            model = withReadSidecar(model, projectionId, reread)
+            deliver?.frame({ kind: 'model', model, views })
             return
           }
+          // What this host last wrote is what the next save replaces, so two
+          // saves in a row never conflict with each other (#665).
+          // A store that answers `{ ok: true }` with no `revisions` at all
+          // broke its contract, but it wrote every save before #665 and must
+          // not turn into a conflict on every second one: read it back.
+          const landed = written.revisions?.get(path) ?? store.read(path)?.revision
+          layoutRevisions = new Map(
+            [...layoutRevisions].filter(([held]) => held !== path).concat(
+              landed === undefined ? [] : [[path, landed] as const],
+            ),
+          )
           // What the host holds for the view is what it just wrote (#650).
           model = withSavedSidecar(model, input.payload)
           deliver?.frame({

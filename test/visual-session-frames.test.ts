@@ -11,6 +11,8 @@ import {
 } from "../src/visual-app/session-client.js";
 import {
   initialVisualAppState,
+  openViewOf,
+  viewReporter,
   visualAppReducer,
   visualAppSnapshotFrom,
   type FilterSource,
@@ -66,7 +68,10 @@ const snapshot = (): VisualSessionSnapshot => ({
 });
 
 /** A page: `rendered` only moves when `render()` runs, as React's does. */
-const page = (answer?: (intent: VisualAppIntent) => VisualServerFrame | null) => {
+const page = (
+  answer?: (intent: VisualAppIntent) => VisualServerFrame | null,
+  standing: readonly VisualAppAction[] = [],
+) => {
   const run = (s: VisualAppState, ...a: VisualAppAction[]) => a.reduce(visualAppReducer, s);
   let rendered = run(
     initialVisualAppState,
@@ -79,6 +84,7 @@ const page = (answer?: (intent: VisualAppIntent) => VisualServerFrame | null) =>
       excluded: [],
       source: "view",
     },
+    ...standing,
   );
   const queue: VisualAppAction[] = [];
   const sent: VisualAppIntent[] = [];
@@ -181,5 +187,90 @@ describe("two frames in one tick (#656)", () => {
     handleServerFrame(modelFrame([A, B]), p.env);
     expect(p.sent).toHaveLength(2);
     expect(p.render().activeView).toBe("a");
+  });
+});
+
+// A refused layout save is followed by the host's model frame carrying the other
+// writer's arrangement (#665): a frame delivered outside `refresh()`, in the
+// same tick as the refusal. It must read as any model frame does: staged work,
+// the open view and a focus untouched, the host told nothing.
+describe("a refused layout save and the model frame behind it, in one tick (#665)", () => {
+  const MESSAGE =
+    'The layout of "a" was changed elsewhere. Your last changes were not saved, and the other arrangement is shown.';
+  const refusal: VisualServerFrame = {
+    kind: "layout-save-result",
+    result: { ok: false, message: MESSAGE },
+  };
+  const staged: VisualAppAction = {
+    type: "changeset.staged",
+    operation: {
+      op: "update-concept",
+      document: "model.yaml",
+      concept: { id: "Q1", name: "Renamed" },
+    },
+  };
+  const focus: VisualAppAction = {
+    type: "filter.applied",
+    query: { subjects: ["y"] },
+    matchedIds: ["y"],
+    excluded: [],
+    source: "focus",
+  };
+  const tick = (p: ReturnType<typeof page>) => {
+    handleServerFrame(refusal, p.env);
+    handleServerFrame(modelFrame([A, B]), p.env);
+  };
+
+  it("shows the refusal, and touches no staged work, undo stack or pin", () => {
+    const p = page(answerFor, [staged]);
+    const before = p.render();
+    tick(p);
+    const after = p.render();
+    expect(after.layoutNotice).toBe(MESSAGE);
+    expect(after.pendingChangeset).toEqual(before.pendingChangeset);
+    expect(after.undoStack).toEqual(before.undoStack);
+    expect(after.redoStack).toEqual(before.redoStack);
+  });
+
+  it("leaves the open view open, asking its own query once", () => {
+    const p = page(answerFor);
+    tick(p);
+    const after = p.render();
+    expect(after.activeView).toBe("a");
+    expect(after.activeFilter?.source).toBe("view");
+    expect(p.sent).toEqual([{ kind: "filter", query: A.query }]);
+  });
+
+  it("leaves a focus standing, and asks the focus's query, not the view's", () => {
+    const p = page(answerFor, [focus]);
+    const before = p.render();
+    tick(p);
+    const after = p.render();
+    expect(after.activeFilter?.source).toBe("focus");
+    expect(after.focusReturn).toEqual(before.focusReturn);
+    expect(p.sent).toEqual([{ kind: "filter", query: { subjects: ["y"] } }]);
+  });
+
+  it("tells the host nothing: the open view is the same one", () => {
+    const p = page(answerFor);
+    const before = p.render();
+    const told: unknown[] = [];
+    const reporter = viewReporter((v) => told.push(v), () => undefined);
+    reporter.see(openViewOf(before));
+    tick(p);
+    reporter.see(openViewOf(p.render()));
+    expect(told).toHaveLength(1);
+  });
+
+  it("the second frame of the tick sees the notice the first one set", () => {
+    const p = page(answerFor);
+    handleServerFrame(refusal, p.env);
+    expect(p.env.latest.current.layoutNotice).toBe(MESSAGE);
+  });
+
+  it("the notice names a view that is still listed, so the model frame keeps it", () => {
+    const p = page(answerFor);
+    tick(p);
+    expect(p.render().layoutNotice).toBe(MESSAGE);
   });
 });

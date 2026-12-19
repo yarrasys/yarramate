@@ -254,8 +254,13 @@ export interface MountedEditor {
    * editor reads through it (ADR 0100), so this asks for a re-read rather
    * than introducing a second way in.
    *
-   * It takes in the whole store (#656): documents, profiles and the list of
-   * views. A changed or deleted view is re-read by every refresh; a view or
+   * It takes in the whole store (#656): documents, profiles, the list of
+   * views and each view's saved layout (#665). A layout file another writer
+   * changed is shown under the boxes the reviewer has dropped and not yet
+   * saved; one they deleted leaves the host's copy, while the screen keeps what
+   * it shows and the next save writes it back; a refresh right after your own
+   * save changes nothing on screen. A changed or deleted view is re-read by
+   * every refresh; a view or
    * document ADDED by another writer is found only through the host's
    * `resolveWorkspace` option, which says where to look. If the open view is
    * gone from what it finds, the editor falls back to "All subjects". It is
@@ -330,6 +335,12 @@ export interface MountedEditor {
    * including a send that throws or goes nowhere: the pins, the boxes moved and
    * not yet written, and a queued drag save. Re-arms a discarded layout, as a
    * drag does.
+   *
+   * `true` is the host's receipt, not the file's. The local host can refuse a
+   * save whose layout file another writer moved since it last read it (#665):
+   * the answer was still `true`, and the refusal follows as the layout notice
+   * (what the save carried is lost) and a `model` frame carrying the other
+   * writer's arrangement.
    */
   readonly saveLayout: () => boolean
 }
