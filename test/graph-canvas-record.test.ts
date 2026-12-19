@@ -13,6 +13,7 @@ import {
   sendDragSave,
   watchHold,
   drawnWhileHeld,
+  layOutOnFilterCleared,
   relayoutVisible,
   type DragSaveHandle,
 } from '../src/visual-app/graph-canvas.js'
@@ -1685,6 +1686,184 @@ describe('a drag save that goes nowhere (#660)', () => {
     w.drop('a', 3, 4)
     w.handle.flush()
     expect(s.sent[1]!.positions).toEqual({ ...other, a: { x: 3, y: 4 }, c: { x: 777, y: 888 } })
+    w.handle.dispose()
+  })
+})
+
+// #662: a view first opened under a quick filter, and the filter cleared.
+describe('clearing a quick filter on a view that was never laid out (#662)', () => {
+  // What the effect does when the filter text changes, in the order it does it:
+  // the filter is applied, then a clear on an unlaid view lays the view out.
+  const retype = async (w: ReturnType<typeof world>, cy: cytoscape.Core, next: string, view = 'A') => {
+    const before = w.state.quick
+    w.state.quick = next
+    applyFilter(cy, null, next)
+    const ran = layOutOnFilterCleared(before, next, w.state.picture, w.arrangements.laid(view))
+    if (ran) await w.lay()
+    return ran
+  }
+  const distinct = (cy: cytoscape.Core) =>
+    new Set(cy.nodes().map((node) => `${node.position('x')},${node.position('y')}`)).size
+
+  it('B: opened under a filter, the record is empty and saveLayout is false; clearing lays the whole view out', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await retype(w, cy, 'al')
+    await w.lay() // the layout of the open: two boxes of five
+    expect(cy.nodes(':visible').map((node) => node.id()).sort()).toEqual(['a', 'b'])
+    expect(w.arrangements.laid('A')).toBe(false)
+    expect(w.arrangements.pinWhole('A')).toBe(false)
+    // Clearing: the three boxes the filter hid are still at (0,0) with nothing placing them.
+    expect(await retype(w, cy, '')).toBe(true)
+    expect(w.arrangements.laid('A')).toBe(true)
+    expect(distinct(cy)).toBe(5)
+    expect(w.arrangements.pinWhole('A')).toBe(true)
+    expect(w.arrangements.pins('A')!.positions).toEqual(positionsOf(cy.nodes()))
+    w.handle.dispose()
+  })
+
+  it('C: a blank filter hides nothing, so the layout it ran under counts as the whole view', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    w.state.quick = '   '
+    applyFilter(cy, null, '   ')
+    await w.lay()
+    expect(cy.nodes(':visible')).toHaveLength(5)
+    expect(w.arrangements.laid('A')).toBe(true)
+    expect(w.arrangements.pinWhole('A')).toBe(true)
+    w.handle.dispose()
+  })
+
+  it('a blank filter cleared does not lay anything out (nothing was hidden)', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await retype(w, cy, '   ')
+    await w.lay()
+    const before = JSON.stringify(positionsOf(cy.nodes()))
+    expect(await retype(w, cy, '')).toBe(false)
+    expect(JSON.stringify(positionsOf(cy.nodes()))).toBe(before)
+    w.handle.dispose()
+  })
+
+  it('control: a view that has a layout is never moved by a filter, typed or cleared, and sends nothing', async () => {
+    const engine = gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await w.lay()
+    const before = JSON.stringify(positionsOf(cy.nodes()))
+    engine.shift.x = 4000 // a layout now would put everything elsewhere
+    expect(await retype(w, cy, 'al')).toBe(false)
+    expect(await retype(w, cy, '')).toBe(false)
+    expect(JSON.stringify(positionsOf(cy.nodes()))).toBe(before)
+    w.handle.flush()
+    expect(w.sent).toEqual([])
+    w.handle.dispose()
+  })
+
+  it('a view dropped on before any layout: the dropped box stays where it was put, the rest is laid around it', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await retype(w, cy, 'al')
+    w.drop('a', 777, 888) // no layout has landed: the record is partial
+    expect(w.arrangements.laid('A')).toBe(false)
+    expect(await retype(w, cy, '')).toBe(true)
+    expect(cy.getElementById('a').position()).toEqual({ x: 777, y: 888 })
+    expect(Object.keys(w.arrangements.pins('A')!.positions).sort()).toEqual(IDS)
+    expect(w.arrangements.pins('A')!.positions.a).toEqual({ x: 777, y: 888 })
+    expect(w.arrangements.pinWhole('A')).toBe(true)
+    w.handle.dispose()
+  })
+
+  it('a drop whose save is unanswered is not lost by the layout: the next save names it where it was put', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await retype(w, cy, 'al')
+    w.drop('a', 777, 888)
+    w.handle.flush() // goes out; the connection then goes without an answer
+    expect(w.sent[0]!.positions).toEqual({ a: { x: 777, y: 888 } })
+    w.arrangements.unanswered()
+    expect(await retype(w, cy, '')).toBe(true)
+    const next = layoutPayload(w.arrangements, 'A', IDS, { folded: [], unfolded: [] })
+    expect(next!.positions.a).toEqual({ x: 777, y: 888 })
+    expect(Object.keys(next!.positions).sort()).toEqual(IDS)
+    w.handle.dispose()
+  })
+
+  it('a drop whose save is queued behind its timer is not lost either', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await retype(w, cy, 'al')
+    w.drop('b', 31, 32) // the save is waiting out its delay
+    expect(await retype(w, cy, '')).toBe(true)
+    w.handle.flush()
+    expect(w.sent).toHaveLength(1)
+    expect(w.sent[0]!.positions.b).toEqual({ x: 31, y: 32 })
+    expect(Object.keys(w.sent[0]!.positions).sort()).toEqual(IDS)
+    w.handle.dispose()
+  })
+
+  it('held: a filter cleared during a hold is drawn after the release, once, and the drop is already in the record', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await retype(w, cy, 'al')
+    const reports: boolean[] = []
+    const stop = watchHold(cy, (held) => reports.push(held), undefined)
+    cy.getElementById('a').emit('grab')
+    expect(reports).toEqual([true])
+    // The canvas is handed what was drawn when the hold began, so the clear that
+    // arrives meanwhile is not in its props: the effect has nothing to see.
+    const props = { quickFilterText: 'al', onSelect: () => {} }
+    const held = drawnWhileHeld(true, { ...props, quickFilterText: '' }, props)
+    expect(held.quickFilterText).toBe('al')
+    expect(layOutOnFilterCleared('al', held.quickFilterText, w.state.picture, w.arrangements.laid('A'))).toBe(false)
+    // The release: the drop is recorded on `dragfree`, then the hold is reported ended.
+    w.drop('a', 777, 888)
+    cy.getElementById('a').emit('free')
+    await Promise.resolve()
+    expect(reports).toEqual([true, false])
+    // The first render after it draws the newest props, once.
+    const now = drawnWhileHeld(false, { ...props, quickFilterText: '' }, held)
+    expect(layOutOnFilterCleared('al', now.quickFilterText, w.state.picture, w.arrangements.laid('A'))).toBe(true)
+    expect(await retype(w, cy, '')).toBe(true)
+    expect(cy.getElementById('a').position()).toEqual({ x: 777, y: 888 })
+    stop()
+    w.handle.dispose()
+  })
+
+  it('does it only for a view\'s own picture, an open view, and a filter that was on and is now blank', () => {
+    const own: Picture = { viewId: 'A', own: true }
+    expect(layOutOnFilterCleared('al', '', own, false)).toBe(true)
+    expect(layOutOnFilterCleared('al', '  ', own, false)).toBe(true)
+    expect(layOutOnFilterCleared('al', '', own, true)).toBe(false) // it has a layout (#307)
+    expect(layOutOnFilterCleared('al', '', NOT_OWN, false)).toBe(false) // an edited query: a layout would place nothing
+    expect(layOutOnFilterCleared('al', '', NO_PICTURE, false)).toBe(false) // no view
+    expect(layOutOnFilterCleared('al', '', { viewId: '', own: true }, false)).toBe(false) // no view, whatever own says
+    expect(layOutOnFilterCleared('', '', own, false)).toBe(false) // nothing was on
+    expect(layOutOnFilterCleared('  ', '', own, false)).toBe(false) // nothing was hidden
+    expect(layOutOnFilterCleared('al', 'a', own, false)).toBe(false) // a keystroke
+    expect(layOutOnFilterCleared('', 'al', own, false)).toBe(false) // typing
+  })
+
+  it('the record says whether a view was laid out, and forgets it on Discard and forget', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    expect(w.arrangements.laid('A')).toBe(false)
+    expect(w.arrangements.laid('nowhere')).toBe(false)
+    await w.lay()
+    expect(w.arrangements.laid('A')).toBe(true)
+    w.arrangements.discard('A')
+    expect(w.arrangements.laid('A')).toBe(false)
+    await w.lay()
+    w.arrangements.forget('A')
+    expect(w.arrangements.laid('A')).toBe(false)
     w.handle.dispose()
   })
 })

@@ -1805,7 +1805,9 @@ export function arrangementTicket(
   picture: Picture,
   quickFilterText: string,
 ): LayoutTicket {
-  const whole = picture.own && quickFilterText === ''
+  // A quick filter that says nothing hides nothing (`applyFilter` trims it), so
+  // it is no narrowing for the record either (#662).
+  const whole = picture.own && quickFilterText.trim() === ''
   // The view's own subjects, read as the picture is built, not when it lands.
   const inView = viewNodeIds(cy)
   return {
@@ -1821,6 +1823,34 @@ export function arrangementTicket(
       )
     },
   }
+}
+
+/**
+ * Whether clearing the quick filter lays the view out (#662). A layout run
+ * under a filter places nothing in the record (it did not draw the whole
+ * view), and a filter keystroke never relayouts (#307), so a view first opened
+ * under a filter is left with the boxes the filter hid at the stack positions
+ * of an earlier picture and a record with no layout in it. Clearing the filter
+ * is the moment the whole view is on screen again: one layout then, over its
+ * own picture, only where this editor has not yet laid the view out. A view
+ * that has a layout is never moved by a filter, typed or cleared.
+ *
+ * `laid` is the record's, and `picture` the one on screen: a panel or chat
+ * picture is no view's own and its layout would place nothing.
+ */
+export function layOutOnFilterCleared(
+  before: string,
+  after: string,
+  picture: Picture,
+  laid: boolean,
+): boolean {
+  return (
+    before.trim() !== '' &&
+    after.trim() === '' &&
+    picture.viewId !== '' &&
+    picture.own &&
+    !laid
+  )
 }
 
 /**
@@ -2831,10 +2861,32 @@ function GraphCanvasDrawing({
     // from here on belong to the view that picture belongs to, which is not
     // `activeViewId` while a newly opened view's answer is still on its way.
     if (matchedChanged) pictureRef.current = picture
-    const quickFilterChanged = quickFilterText !== quickFilterTextRef.current
+    const quickBefore = quickFilterTextRef.current
+    const quickFilterChanged = quickFilterText !== quickBefore
     quickFilterTextRef.current = quickFilterText
     if (pendingViewFitRef.current || matchedChanged) {
       pendingViewFitRef.current = false
+      void relayoutVisible(
+        cyRef.current,
+        direction,
+        layout,
+        showKindLabels,
+        ticketFor(cyRef.current),
+      )
+    } else if (
+      quickFilterChanged &&
+      layOutOnFilterCleared(
+        quickBefore,
+        quickFilterText,
+        pictureRef.current,
+        arrangements.laid(pictureRef.current.viewId),
+      )
+    ) {
+      // A filter cleared on a view this editor has not laid out (#662): the
+      // boxes it hid are still where an earlier picture left them, and the
+      // record has no layout. Laid out once, whole, with the pins the record
+      // holds (a drop made under the filter stays where it was put). Held
+      // props mean this runs after a release, never under a held box (#667).
       void relayoutVisible(
         cyRef.current,
         direction,

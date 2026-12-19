@@ -218,6 +218,16 @@ again, and `saveLayout()` answered `false` for as long. A panel answer with any
 other query, another setting, or an ask that cannot be told apart is still not
 the view's own. The quick filter is unchanged.
 
+**Amended after #662, second half.** A layout still places nothing in the record
+while a quick filter hides boxes, but a filter that says nothing (blank) hides
+nothing and is no filter for the record. And clearing a quick filter, which ran
+no layout, now lays the view out once when this editor has not yet laid it out
+(the record's `laid`), over the view's own picture, with the pins the record
+holds. Before this, a view first opened under a filter was left with a record no
+layout had filled and a canvas in which the hidden boxes had never been placed,
+and `saveLayout()` answered `false` until a control re-ran the layout. A view
+that has a layout is still never moved by a filter.
+
 **Amended after #670.** Older asks are no longer forgotten outright when a newer
 one is answered first: the last 8 passed over are remembered, with their query,
 Responsibility setting and view. A late answer that matches no waiting ask but a

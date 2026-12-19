@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### `saveLayout()` answers `true` once a quick filter that was on when a view opened is cleared (#662)
+
+**fix:** a view first opened with a quick filter on answered `false` to
+`saveLayout()` after the filter was cleared, until Layout or Direction was
+changed or the view was opened again. The layout the view opened with was
+drawn under the filter, so it placed nothing in the view's record (it did not
+draw the whole view), and clearing a filter ran no layout, so nothing ever
+did. Worse, what was on screen after the clear was two layouts: the boxes the
+filter had hidden still sat where an earlier picture (for example "All
+subjects") had put them, beside the boxes the filtered layout placed.
+
+- **Clearing the filter now lays the view out, once, when this editor has not
+  yet laid it out** and the picture is the view's own. The layout runs with the
+  record's pins, so a box dragged under the filter stays where it was put and
+  the rest is laid out around it; a save of that drag still waiting, sent or
+  unanswered, still names it where it was put. The view is re-fitted as any
+  layout does. After it, `saveLayout()` answers `true` and writes every box.
+- **A view that already has a layout is never moved by a filter**, typed or
+  cleared (#307 is unchanged): nothing is laid out and nothing is written.
+- **While a box is held** nothing changes (#667): a filter cleared meanwhile
+  reaches the canvas with the first draw after the release, by which time the
+  drop is in the record.
+- **A filter that is only blank** (spaces) hides nothing and is no longer
+  counted as one: a layout drawn under it is the whole view and fills the
+  record.
+- A query still edited, or a panel or chat picture, is not the view's own and
+  is not laid out on a clear, as before.
+
+For a host: the one rule is unchanged (`false` until a layout over the view's
+whole own picture has landed). What changes is that clearing the filter is now
+such a layout for a view opened under one. No new call, frame or file field; a
+session that never uses the quick filter writes the same sidecars as before.
+
 ### The session server stops overwriting layouts, and a fold survives a refused save (#693, #691)
 
 **fix:** the session server wrote a layout sidecar with no check, so a change
