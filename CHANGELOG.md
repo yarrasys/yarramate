@@ -47,7 +47,9 @@ after the proposal, which applies in order.
 Known, and the same shape as #702: when the reviewer REWRITES (removes or
 retypes, not only adds to) a list that a kept proposal also sets, the rewritten
 list states the proposal's entries again, so discarding the proposal's row
-afterwards takes its other fields but not those entries.
+afterwards takes its other fields but not those entries. The same happens to a
+reviewer who only adds, when the proposal arrives between two of their
+additions: the second addition is then a rewrite (#710).
 
 **fix (#704):** editing a Constraints row in the inspector no longer crashes
 the editor. A constraint staged without an expectation was shown as a row whose
@@ -58,8 +60,8 @@ expectation, as the model's own are.
 
 Not fixed here (#702): an agent that proposes an append onto a list the
 reviewer has already edited still replaces the reviewer's edit. The field then
-commits as exactly what the agent appended, so the reviewer's other entries go
-with their addition; it does the same after a reviewer's plain append, and is
+commits as exactly what the agent appended, so the reviewer's other entries, and any
+an earlier proposal added, go with their addition; it does the same after a reviewer's plain append, and is
 the same on 1.48.0.
 
 ### The session server stops overwriting layouts, and a fold survives a refused save (#693, #691)
