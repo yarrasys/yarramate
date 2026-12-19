@@ -9,6 +9,11 @@ import { describe, expect, it } from 'vitest'
 // also bundled into the chunk the page loads first. The library bundle, whose
 // host's policy is unknown, ships no worker of its own. This reads the built
 // output, so it runs after `pnpm build`, as the browser-safety scan does.
+//
+// With nothing built there is ONE failure, the guard below, whose message says
+// what to do; the tests that read the output skip rather than fail four times
+// for the one cause. (The browser-safety scan fails on purpose when nothing is
+// built: there the absence is itself the finding.)
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
 const servedAssets = resolve(repositoryRoot, 'dist/visual-app/assets')
 const libDir = resolve(repositoryRoot, 'dist/visual-app-lib')
@@ -30,16 +35,19 @@ describe('the served page and its layout worker', () => {
   // Vite names the entry after `index.html`, not after `main.tsx`.
   const entries = served.filter((name) => /^index-[A-Za-z0-9_-]+\.js$/.test(name))
 
+  const lib = listOr(libDir)
+
   it('has something built to check', () => {
     expect(served.length, 'run `pnpm build` first').toBeGreaterThan(0)
+    expect(lib.length, 'run `pnpm build` first').toBeGreaterThan(0)
   })
 
-  it('emits exactly one worker file, flat under assets, that the asset route will serve', () => {
+  it.skipIf(served.length === 0)('emits exactly one worker file, flat under assets, that the asset route will serve', () => {
     expect(workers).toHaveLength(1)
     expect(ASSET_NAME.test(workers[0] ?? '')).toBe(true)
   })
 
-  it('has the page construct that worker as a same-origin script and load the engine nowhere else first', () => {
+  it.skipIf(served.length === 0)('has the page construct that worker as a same-origin script and load the engine nowhere else first', () => {
     expect(entries).toHaveLength(1)
     const entry = readFileSync(resolve(servedAssets, entries[0] ?? ''), 'utf8')
     expect(entry.includes('new Worker(')).toBe(true)
@@ -51,9 +59,7 @@ describe('the served page and its layout worker', () => {
     expect(readFileSync(resolve(servedAssets, workers[0] ?? ''), 'utf8').includes('org.eclipse.elk')).toBe(true)
   })
 
-  it('gives the library no worker of its own', () => {
-    const lib = listOr(libDir)
-    expect(lib.length, 'run `pnpm build` first').toBeGreaterThan(0)
+  it.skipIf(lib.length === 0)('gives the library no worker of its own', () => {
     expect(lib.filter((name) => name.startsWith('elk-worker'))).toEqual([])
     // One file: the bundled engine is inlined, not split beside it.
     expect(lib.filter((name) => name.endsWith('.js'))).toEqual(['editor.js'])

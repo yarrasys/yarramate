@@ -165,7 +165,7 @@
     "verify": "pnpm typecheck && pnpm build && pnpm test && pnpm self:check && pnpm validate",
     "changelog:check": "node scripts/check-changelog.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.visual.json"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.visual.json && node scripts/check-test-programs.mjs"
   },
   "dependencies": {
     "ajv": "^8.17.1",
