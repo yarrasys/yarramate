@@ -1,5 +1,58 @@
 # Changelog
 
+## Unreleased
+
+### Attestation claim ids changed: each sign-off now has its own identity (#679)
+
+**fix:** an attestation's claim id was `<subject>~attestation-<topic>`, so two
+authorities who each signed off one topic of one concept got the same id, and
+anything matching claims by id kept one and lost the other. The id is now
+`<subject>~attestation-<topic>-<hex of the authority>`: a sign-off is its
+subject, its topic and its authority. This is a compiler defect fix under the
+Compatibility clause of `docs/SEMANTIC-GRAPH.md` (ADR 0172), and it changes
+every attestation claim id in every graph.
+
+- **What did not change:** the predicate `yarramate/attestation/<topic>`, the
+  packed value (`<authority> <day>[ <recorder>]`), the claim's subject and where
+  it was written. Every other claim id is unchanged, and so is every report
+  (RTM, governance, responsibility, markdown, briefs, `ask`, `interrogate`,
+  `reconcile`) wherever it does not print an attestation claim id; `ask` prints
+  one when its answer cites an attestation. One ordering can move: claims are
+  sorted by id, so when one topic of a concept is the other plus a hyphen and
+  more (`review` and `review-2`), the order of their two claims can depend on
+  the authority's id. It moves the claim order in `export graph`, the order of
+  an `ask <subject>` answer, and the order of a cell's sources in
+  `responsibility --json`. It does not move RTM, governance, markdown, briefs,
+  `reconcile`, `ask --open` or `ask --next`.
+- **What must be read again:** anything that stored or targeted an attestation
+  claim id. An evidence observation with `claim: <subject>~attestation-<topic>`
+  now fails with `YM802` (the claim does not exist): point it at the new id,
+  which ends in `-<hex>`. A ledger keyed by claim id, or a graph snapshot taken
+  before this change, holds the old form, and so does anything else that
+  matches by claim id: read it again. `compareWorkspaces` is the exception: it
+  reads a sign-off by its subject, topic and authority, so a graph from before
+  this change against one from after shows no attestation fact that is not a
+  real change, with or without moves.
+- **How to tell the new form:** the id ends in `-` and the lowercase hex of the
+  authority's id (`pm` is `706d`).
+- **`YM317`, new:** a second entry by the same authority on the same topic of
+  one concept is refused, whatever its day or recorder, anchored at the repeat's
+  `by` and naming the first. Before, the compiler wrote both under one id. To
+  change the day, change the entry that is there. A document with such a repeat
+  compiled before and does not now.
+- **Two authorities on one topic** compile to two claims. `missing-attestation`
+  stays satisfied by one authority; that is the rule. `stale-attestation` and
+  `unconfirmed-attestation` report one finding per entry, ordered by topic, then
+  authority, then day. The governance log's latest review is the latest day,
+  and on one day the authority that sorts first.
+- `compareWorkspaces` identifies every attestation claim by its subject, topic
+  and authority, whatever id its graph held and with or without moves: an
+  authority renamed with its move passed costs no fact, a changed day by one
+  authority is one changed fact, and the fact's `claim` is the derived id (the
+  `from` side still shows the id its graph held where that differs). A graph from
+  before this change in which two authorities shared one id is comparable; the
+  same authority twice is still `YMW108`.
+
 ## 1.47.0
 
 ### `compareWorkspaces` compares two compiled graphs claim by claim (#677)

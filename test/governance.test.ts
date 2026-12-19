@@ -51,6 +51,9 @@ concepts:
   - id: pm
     kind: businessRole
     name: Project manager
+  - id: sponsor
+    kind: businessRole
+    name: Sponsor
   - id: g1
     kind: goal
     name: Go live in Q4
@@ -81,7 +84,7 @@ concepts:
         by: pm
         on: "2026-09-01"
       - topic: risk-reviewed
-        by: pm
+        by: sponsor
         on: "2026-09-10"
   - id: r-data
     kind: delivery-risk
@@ -235,6 +238,29 @@ describe('readings the endpoints decide', () => {
 })
 
 describe('the governance log (yarramate/governance/v1)', () => {
+  it('reports the latest review whichever authority gave it, and on one day the authority that sorts first, whatever the claim order (#679)', () => {
+    const { graph, profileContext } = compileFixture()
+    const reviews = graph.claims.filter(
+      (claim) => claim.subject === 'r-vendor' && claim.predicate === 'yarramate/attestation/risk-reviewed',
+    )
+    // Two authorities, one topic: two claims, two ids.
+    expect(reviews.map(({ id }) => id)).toHaveLength(2)
+    expect(new Set(reviews.map(({ id }) => id)).size).toBe(2)
+    const sameDay = {
+      ...graph,
+      claims: graph.claims.map((claim) =>
+        claim.id === reviews.find((review) => 'value' in review.object && review.object.value.startsWith('sponsor'))!.id
+          ? { ...claim, object: { value: 'sponsor 2026-09-01' } }
+          : claim,
+      ),
+    }
+    const reviewOf = (g: typeof graph) =>
+      buildGovernanceLog('fixture', g, profileContext).rows.find(({ subject }) => subject === 'r-vendor')!.review
+    expect(reviewOf(sameDay)).toMatchObject({ on: '2026-09-01', by: 'pm' })
+    expect(reviewOf({ ...sameDay, claims: [...sameDay.claims].reverse() })).toMatchObject({ by: 'pm' })
+    expect(reviewOf(graph)).toMatchObject({ on: '2026-09-10', by: 'sponsor' })
+  })
+
   it('derives every row with its edges, its latest review, its gaps and its groupings', () => {
     const { graph, profileContext } = compileFixture()
     const log = buildGovernanceLog('fixture', graph, profileContext)
@@ -254,7 +280,7 @@ describe('the governance log (yarramate/governance/v1)', () => {
         { id: 'd1', name: 'Dual-source the feed' },
         { id: 'wp1', name: 'Vendor onboarding' },
       ],
-      review: { topic: 'risk-reviewed', on: '2026-09-10', by: 'pm', source: { path: 'main.yaml', line: expect.any(Number) } },
+      review: { topic: 'risk-reviewed', on: '2026-09-10', by: 'sponsor', source: { path: 'main.yaml', line: expect.any(Number) } },
       supersedes: ['r-old'],
       groupedBy: [{ id: 'sev-high', name: 'Severity high' }],
     })
@@ -299,7 +325,7 @@ describe('the governance log (yarramate/governance/v1)', () => {
     const markdown = renderGovernanceMarkdown(buildGovernanceLog('fixture', graph, profileContext))
     expect(markdown).toContain('| Subject | Type | Status | Owner | Threatens / bears on | Mitigated by | Review | Grouped by |')
     expect(markdown).toContain(
-      '| Vendor slips (`r-vendor`) | risk | current | Project manager | Go live in Q4 | Dual-source the feed, Vendor onboarding | risk-reviewed 2026-09-10 by pm | Severity high |',
+      '| Vendor slips (`r-vendor`) | risk | current | Project manager | Go live in Q4 | Dual-source the feed, Vendor onboarding | risk-reviewed 2026-09-10 by sponsor | Severity high |',
     )
     expect(markdown).toContain('| Budget holds (`a-budget`) | assumption | planned |  |  |  |  |  |')
     expect(markdown).toContain('- Unmitigated risks: `r-data`, `r-fresh`, `r-idea`')

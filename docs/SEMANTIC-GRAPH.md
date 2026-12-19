@@ -114,6 +114,10 @@ Implementations may fix a compiler defect when existing output violates the
 documented v2 contract. New source-language features may emit additional
 claims using the existing v2 claim structure. Consumers must interpret
 predicates by identity and may ignore predicates they do not understand.
+Attestation claim ids moved from `<subject>~attestation-<topic>` to
+`<subject>~attestation-<topic>-<hex of the authority>` as an instance of that
+clause, because the old id gave two authorities on one topic the same id (ADR
+0172).
 
 Graph v2 remains declared-only. Provider observations are evaluated through
 the separate evidence overlay described in `docs/EVIDENCE.md`; they do not
