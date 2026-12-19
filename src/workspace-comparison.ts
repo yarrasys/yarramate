@@ -1,6 +1,7 @@
 import type { GraphClaim, SemanticGraph } from './compiler.js'
 import {
   ATTESTATION_PREDICATE_PREFIX,
+  attestationClaimId,
   distinctFromClaimId,
   parseAttestationClaimValue,
   presenceClaimId,
@@ -166,12 +167,40 @@ const ownerOf = (claimId: string): string => {
   return at === -1 ? claimId : claimId.slice(0, at)
 }
 
+// A sign-off is its subject, its topic and its authority (ADR 0172), whatever
+// id its graph gave it: a graph compiled before the id carried the authority
+// holds `<subject>~attestation-<topic>`, and one compiled since holds the
+// authority too. The comparison therefore names every attestation claim by the
+// id derived from what it says, on both sides, with or without moves, and the
+// claim id a graph holds is reported only where it differs. A claim whose
+// packed value does not parse has nothing to derive from and keeps its own id.
+const attestationIdOf = (
+  claim: GraphClaim,
+  through: (id: string) => string,
+): string | undefined => {
+  if (!claim.predicate.startsWith(ATTESTATION_PREDICATE_PREFIX)) return undefined
+  if (!('value' in claim.object)) return undefined
+  const parsed = parseAttestationClaimValue(claim.object.value)
+  if (parsed === undefined) return undefined
+  return attestationClaimId(
+    through(ownerOf(claim.id)),
+    claim.predicate.slice(ATTESTATION_PREDICATE_PREFIX.length),
+    through(parsed.by),
+  )
+}
+
 const repeatedClaims = (
   graph: SemanticGraph,
   which: 'from' | 'to',
 ): readonly WorkspaceRepeatedClaimIssue[] => {
   const counts = new Map<string, number>()
-  for (const { id } of graph.claims) counts.set(id, (counts.get(id) ?? 0) + 1)
+  for (const claim of graph.claims) {
+    // The id the comparison matches on: an attestation's is derived (above), so
+    // two authorities who shared one id in an old graph are two claims here, and
+    // the same authority twice is still a repeat.
+    const id = attestationIdOf(claim, (subject) => subject) ?? claim.id
+    counts.set(id, (counts.get(id) ?? 0) + 1)
+  }
   return [...counts]
     .filter(([, count]) => count > 1)
     .sort(([left], [right]) => order(left, right))
@@ -292,6 +321,9 @@ const factsOf = (
     }
   }
   const idOf = (claim: GraphClaim): string => {
+    // Whatever the moves, an attestation is read by its content (ADR 0172).
+    const attestation = attestationIdOf(claim, through)
+    if (attestation !== undefined) return attestation
     if (rename.size === 0) return claim.id
     const owner = through(ownerOf(claim.id))
     if ('ref' in claim.object) {

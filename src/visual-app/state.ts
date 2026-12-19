@@ -251,6 +251,12 @@ export type VisualAppAction =
       readonly showResponsibility?: boolean;
       /** Set where the answer could not be tied to a single ask (see `settleAsk`). */
       readonly tie?: AskTie;
+      /**
+       * The view that was open when this answer was asked for, `""` for none,
+       * where the ask was a view's query or an edit of it (#670). Absent where
+       * the answer is tied to no such ask.
+       */
+      readonly askedFor?: string;
     }
   | {
       readonly type: "filter.cleared";
@@ -734,6 +740,8 @@ const transition = (
         closedMessage: action.message ?? null,
       };
     case "filter.applied":
+      // An answer for a view that is not the open one is not drawn (#670).
+      if (answersAViewLeft(state, action)) return state;
       return {
         ...state,
         // Entering focus from anywhere else records where to come back to.
@@ -1357,6 +1365,7 @@ export const visualAppActionsForFrame = (
   asked?: {
     readonly showResponsibility?: boolean | undefined;
     readonly tie?: AskTie | undefined;
+    readonly view?: string | undefined;
   },
 ): readonly VisualAppAction[] => {
   switch (frame.kind) {
@@ -1402,6 +1411,7 @@ export const visualAppActionsForFrame = (
             ? {}
             : { showResponsibility: asked.showResponsibility }),
           ...(asked?.tie === undefined ? {} : { tie: asked.tie }),
+          ...(asked?.view === undefined ? {} : { askedFor: asked.view }),
         },
       ];
     case "response":
@@ -1495,10 +1505,11 @@ export const visualAppActionsForFrame = (
  * more than one view asks the same query, the answer belongs to the OPEN one
  * (rule 2); otherwise it belongs to the view whose query it repeats, which is
  * not the open one when the reviewer has already moved on. An `editor` answer
- * is the open view's, with a query it does not yet have, so it is never the
- * view's own picture. The picture is the view's OWN only when the query is
- * equal AND the Responsibility setting the answer was asked with is the one the
- * view declares (rule 1).
+ * is the open view's, whatever query it carries. The picture is the view's OWN
+ * only when the query is equal AND the Responsibility setting the answer was
+ * asked with is the one the view declares (rule 1), whatever asked (#662): a
+ * query the panel has put back to the view's own draws the view's own picture,
+ * and one it has edited does not.
  */
 export const pictureOf = (
   state: Pick<VisualAppState, "views" | "activeView">,
@@ -1515,21 +1526,41 @@ export const pictureOf = (
   const asks = (view: VisualViewSummary): boolean =>
     sameQuery(view.query, answer.query);
   const open = state.views.find(({ id }) => id === state.activeView);
+  // A setting nobody stated is the off one, as the server reads it.
+  const asUnder = (view: VisualViewSummary): boolean =>
+    answer.tie !== "ambiguous" &&
+    (answer.showResponsibility ?? false) ===
+      (view.presentation?.showResponsibility ?? false);
   if (answer.source === "editor") {
-    return open === undefined ? NO_PICTURE : { viewId: open.id, own: false };
+    return open === undefined
+      ? NO_PICTURE
+      : { viewId: open.id, own: asks(open) && asUnder(open) };
   }
-  const ambiguous = answer.tie === "ambiguous";
   const view = open !== undefined && asks(open) ? open : state.views.find(asks);
   if (view === undefined) return NO_PICTURE;
-  return {
-    viewId: view.id,
-    // A setting nobody stated is the off one, as the server reads it.
-    own:
-      !ambiguous &&
-      (answer.showResponsibility ?? false) ===
-        (view.presentation?.showResponsibility ?? false),
-  };
+  return { viewId: view.id, own: asUnder(view) };
 };
+
+/**
+ * Whether a filter answer is for a view the reviewer has already left, and so
+ * must not be drawn (#670). A host may answer late or out of order: the answer
+ * to the view left then lands after the open view's own, and drawing it puts
+ * one view's boxes on the canvas while the tree marks another (or "All
+ * subjects", when the view left was removed).
+ *
+ * An answer tied to an ask that was a view's query, or an edit of it, names the
+ * view that was open when it was asked (`askedFor`): it is drawn only while
+ * that view is still the open one. The tie is made by `settleAsk`, which also
+ * recognises the late answer to an ask it had already passed over (it
+ * remembers a few). An answer tied to no ask at all is a push nobody asked
+ * for: whatever views ask its query, nothing says it is a view's, and it is
+ * drawn.
+ */
+export const answersAViewLeft = (
+  state: Pick<VisualAppState, "views" | "activeView">,
+  answer: { readonly askedFor?: string },
+): boolean =>
+  answer.askedFor !== undefined && answer.askedFor !== state.activeView;
 
 // Two queries are the same query when they say the same thing, whatever order
 // a host wrote the keys in.
@@ -1544,39 +1575,87 @@ const sameQuery = (a: ProjectionQuery, b: ProjectionQuery): boolean =>
  * repeats, never by its place in a queue: a host that drops an answer, answers
  * twice, answers after a reconnect or pushes a result nobody asked for would
  * otherwise leave every later picture tied to the wrong ask. The newest ask
- * with that query is the one answered, and every older ask is forgotten (its
- * answer, if it ever comes, is an unasked one). Every doubt fails towards "not
- * the view's own picture, nothing placed":
+ * with that query is the one answered, and every older ask is passed over. A
+ * passed-over ask is not forgotten outright (#670): the last few are
+ * remembered, with the query, the Responsibility setting and the view each was
+ * made for, so that its answer, if it comes late, is recognised as that ask's
+ * and not mistaken for a push. Every doubt fails towards "not the view's own
+ * picture, nothing placed":
  *
- * - no ask carries the query: the answer was never asked for (`unasked`), so
- *   its picture belongs to no view and nothing is recorded against it;
+ * - no live ask and no remembered one carries the query: the answer was never
+ *   asked for, a push (`unasked`), so its picture belongs to no view and
+ *   nothing is recorded against it;
  * - asks with that query were in flight with different Responsibility settings:
- *   the answers cannot be told apart (`ambiguous`), so neither is the view's
- *   own, and the second of them finds no ask and is unasked.
+ *   the answers cannot be told apart (`ambiguous`), and neither is the view's
+ *   own; the second of them is the remembered ask's, also `ambiguous`.
+ *
+ * Known and accepted: a push identical to an ask that was just passed over
+ * reads as that ask's late answer, once.
  */
 export interface Ask {
   readonly query: ProjectionQuery;
   readonly showResponsibility: boolean | undefined;
+  /**
+   * The view open when a view's query, or an edit of it, was asked (`""` for
+   * none), so its answer is not drawn once that view has been left (#670).
+   * Absent for every other ask.
+   */
+  readonly view?: string;
 }
 export type AskTie = "unasked" | "ambiguous";
+/**
+ * An ask `settleAsk` passed over, kept so its late answer is recognised (#670).
+ * `ambiguous` marks one that was in flight beside another ask of the same query
+ * under another Responsibility setting: which of the two an answer is stays
+ * unknown.
+ */
+export interface RememberedAsk extends Ask {
+  readonly ambiguous?: boolean;
+}
+/** How many passed-over asks are remembered; the oldest is let go first. */
+export const REMEMBERED_ASKS = 8;
 export const settleAsk = (
   asks: readonly Ask[],
   answered: ProjectionQuery,
+  remembered: readonly RememberedAsk[] = [],
 ): {
   readonly showResponsibility: boolean | undefined;
   readonly tie?: AskTie;
+  /** The view the settled ask was made for, where it was made for one (#670). */
+  readonly view?: string;
   readonly rest: readonly Ask[];
+  /** The asks remembered after this answer. */
+  readonly remembered: readonly RememberedAsk[];
 } => {
   const matching = asks.filter((ask) => sameQuery(ask.query, answered));
   if (matching.length === 0) {
-    return { showResponsibility: undefined, tie: "unasked", rest: asks };
+    // No live ask: the late answer to one passed over earlier, the oldest first
+    // (a host answers in the order it was asked), or a push.
+    const at = remembered.findIndex((ask) => sameQuery(ask.query, answered));
+    if (at === -1) {
+      return { showResponsibility: undefined, tie: "unasked", rest: asks, remembered };
+    }
+    const late = remembered[at]!;
+    const left = [...remembered.slice(0, at), ...remembered.slice(at + 1)];
+    const lateView = late.view === undefined ? {} : { view: late.view };
+    return late.ambiguous === true
+      ? { showResponsibility: undefined, tie: "ambiguous", ...lateView, rest: asks, remembered: left }
+      : { showResponsibility: late.showResponsibility, ...lateView, rest: asks, remembered: left };
   }
-  const newest = asks.lastIndexOf(matching[matching.length - 1]!);
+  const settled = matching[matching.length - 1]!;
+  const newest = asks.lastIndexOf(settled);
   const rest = asks.slice(newest + 1);
+  const view = settled.view === undefined ? {} : { view: settled.view };
   // A setting nobody stated is the off one, as the server reads it.
   const settings = new Set(matching.map((ask) => ask.showResponsibility ?? false));
-  if (settings.size > 1) {
-    return { showResponsibility: undefined, tie: "ambiguous", rest };
+  const ambiguous = settings.size > 1;
+  const passedOver = asks.slice(0, newest).map(
+    (ask): RememberedAsk =>
+      ambiguous && sameQuery(ask.query, answered) ? { ...ask, ambiguous: true } : ask,
+  );
+  const kept = [...remembered, ...passedOver].slice(-REMEMBERED_ASKS);
+  if (ambiguous) {
+    return { showResponsibility: undefined, tie: "ambiguous", ...view, rest, remembered: kept };
   }
-  return { showResponsibility: matching[matching.length - 1]!.showResponsibility, rest };
+  return { showResponsibility: settled.showResponsibility, ...view, rest, remembered: kept };
 };

@@ -11,17 +11,22 @@ import {
   registerDragSave,
   saveRecordNow,
   sendDragSave,
+  watchHold,
+  drawnWhileHeld,
   relayoutVisible,
   type DragSaveHandle,
 } from '../src/visual-app/graph-canvas.js'
 import {
   createArrangements,
   layoutPayload,
+  settleLayoutSave,
   NO_PICTURE,
   type Picture,
 } from '../src/visual-app/arrangements.js'
 import type { VisualLayoutSavePayload } from '../src/adapters/visual/protocol-contract.js'
 import { installLayoutEngine } from '../src/visual-app/elk-layout.js'
+import { initialVisualAppState, visualAppReducer, type VisualAppState } from '../src/visual-app/state.js'
+import type { ProjectionQuery } from '../src/projection.js'
 import type { LayoutDirection } from '../src/layout-direction.js'
 import type { CanvasEdge, CanvasGraph, CanvasNode } from '../src/graph-projection.js'
 
@@ -947,6 +952,94 @@ describe('saveLayout through the record (#642)', () => {
     w.handle.dispose()
   })
 
+  // #662: the query was edited before the view's first layout landed, so no
+  // layout over the view's own picture had finished. Putting the query back
+  // draws the view's own picture again, and the layout over it counts, without
+  // the view being opened again. The picture is the reducer's, from the answer
+  // the query panel got (`editor`), so the test fails where `pictureOf` does
+  // not call that answer the view's own.
+  describe('a query edited before the first layout, then put back (#662)', () => {
+    const OWN: ProjectionQuery = { layers: ['application'] }
+    const NARROWED: ProjectionQuery = { layers: ['application'], kinds: ['node'] }
+    const open: VisualAppState = {
+      ...initialVisualAppState,
+      activeView: 'A',
+      views: [
+        {
+          id: 'A',
+          title: 'A',
+          description: '',
+          query: OWN,
+          presentation: { title: 'A', description: '' },
+          path: '.yarramate/projections/A.yaml',
+          subjectCount: 5,
+        },
+      ],
+    }
+    /** The picture the canvas is handed when the query panel's answer lands. */
+    const pictureAfter = (query: ProjectionQuery, showResponsibility = false): Picture =>
+      visualAppReducer(open, {
+        type: 'filter.applied',
+        query,
+        matchedIds: [],
+        excluded: [],
+        source: 'editor',
+        showResponsibility,
+        askedFor: 'A',
+      }).activeFilter!.picture
+
+    it('saves once the layout over the query put back has landed, with every box', async () => {
+      gridEngine()
+      const cy = canvas()
+      const w = world(cy, pictureAfter(NARROWED))
+      const s = asking(w)
+      // The edit landed first: the only layout so far is over the narrowed query.
+      applyFilter(cy, ['a', 'b'], '')
+      await w.lay()
+      expect(s.ask()).toBe(false)
+      // Direction changes nothing: the picture is still not the view's own.
+      w.state.direction = 'left-right'
+      await w.lay()
+      expect(s.ask()).toBe(false)
+      // What was added is removed: the query equals the view's own.
+      w.state.picture = pictureAfter(OWN)
+      applyFilter(cy, null, '')
+      await w.lay()
+      expect(s.ask()).toBe(true)
+      expect(Object.keys(s.calls[0]!.positions).sort()).toEqual(IDS)
+      expect(s.calls[0]!.positions).toEqual(positionsOf(cy.nodes()))
+      w.handle.dispose()
+    })
+
+    it('and after Discard, the layout Discard asks for counts too', async () => {
+      gridEngine()
+      const cy = canvas()
+      const w = world(cy, pictureAfter(OWN))
+      const s = asking(w)
+      await w.lay()
+      expect(s.ask()).toBe(true)
+      w.arrangements.discard('A')
+      expect(s.ask()).toBe(false)
+      await w.lay()
+      expect(s.ask()).toBe(true)
+      w.handle.dispose()
+    })
+
+    it('a query still edited, or put back under another Responsibility setting, is not the view\'s own', async () => {
+      gridEngine()
+      const cy = canvas()
+      const w = world(cy, pictureAfter(NARROWED))
+      const s = asking(w)
+      await w.lay()
+      expect(s.ask()).toBe(false)
+      w.state.picture = pictureAfter(OWN, true)
+      await w.lay()
+      expect(s.ask()).toBe(false)
+      expect(w.arrangements.pins('A')).toBeNull()
+      w.handle.dispose()
+    })
+  })
+
   it('a quick filter on saves every box where it was', async () => {
     gridEngine()
     const cy = canvas()
@@ -1518,6 +1611,58 @@ describe('a drag save that goes nowhere (#660)', () => {
     s.host.connected = true
     expect(sendDragSave(s.arrangements, 'A', s.onSaveLayout)).toBe(true)
     expect(s.arrangements.flying()).toEqual(['A'])
+  })
+
+  it('an answer and a host copy that arrive while a box is held: the record settles at once, the copy is taken at the release, and both drops stay (#660 with #667)', async () => {
+    const cy = canvas()
+    const s = shell()
+    const w = wired(cy, s)
+    s.arrangements.hosted('A', copyOf(laid), () => false)
+    s.arrangements.placed('A', laid, null, {}, PLAIN)
+    w.drop('c', 777, 888)
+    w.handle.flush()
+    expect(s.sent).toHaveLength(1)
+    // The canvas as the shell gives it the host's copy: through props, which
+    // `drawnWhileHeld` keeps as they were while a box is held, and the record
+    // takes the copy from what is drawn.
+    type Props = { hosted: Record<string, { x: number; y: number }>; onSave: () => void }
+    let latest: Props = { hosted: laid, onSave: () => undefined }
+    let drawn = latest
+    let held = false
+    let taken = latest.hosted
+    const stop = watchHold(cy, (next) => { held = next }, new EventTarget())
+    const render = () => {
+      drawn = drawnWhileHeld(held, latest, drawn)
+      if (drawn.hosted === taken) return
+      taken = drawn.hosted
+      s.arrangements.hosted('A', copyOf(taken), () => false)
+    }
+    cy.getElementById('a').emit('grab')
+    expect(held).toBe(true)
+    // The save is refused, and another writer's copy arrives, mid-hold.
+    settleLayoutSave(s.arrangements, { ok: false, projectionId: 'A' })
+    expect(s.arrangements.flying()).toEqual([])
+    const other = { ...laid, c: { x: 1, y: 1 }, d: { x: 400, y: 400 } }
+    latest = { ...latest, hosted: other }
+    render()
+    // Settled at once; nothing taken and nothing rebuilt while held.
+    expect(s.arrangements.pins('A')?.positions.d).toEqual(laid.d)
+    // The person lets go of the box they held: the drop under the pointer is recorded.
+    cy.getElementById('a').position({ x: 3, y: 4 })
+    // The release as the canvas says it: `free`, then `dragfree`, in one go.
+    cy.getElementById('a').emit('free')
+    cy.getElementById('a').emit('dragfree')
+    await Promise.resolve()
+    expect(held).toBe(false)
+    render()
+    expect(s.arrangements.pins('A')?.positions.d).toEqual({ x: 400, y: 400 })
+    expect(s.arrangements.pins('A')?.positions.c).toEqual({ x: 777, y: 888 })
+    expect(s.arrangements.pins('A')?.positions.a).toEqual({ x: 3, y: 4 })
+    w.handle.flush()
+    expect(s.sent).toHaveLength(2)
+    expect(s.sent[1]!.positions).toEqual({ ...other, a: { x: 3, y: 4 }, c: { x: 777, y: 888 } })
+    stop()
+    w.handle.dispose()
   })
 
   it('a save the host refuses after taking it keeps the drop over the copy that follows', () => {

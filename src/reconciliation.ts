@@ -569,6 +569,12 @@ export function reconcileEvidenceReports(
     ('attestation' in left ? left.attestation.topic : '').localeCompare(
       'attestation' in right ? right.attestation.topic : '',
     ) ||
+    ('attestation' in left ? left.attestation.by : '').localeCompare(
+      'attestation' in right ? right.attestation.by : '',
+    ) ||
+    ('attestation' in left ? left.attestation.on : '').localeCompare(
+      'attestation' in right ? right.attestation.on : '',
+    ) ||
     (expectationOf(left)?.key ?? '').localeCompare(
       expectationOf(right)?.key ?? '',
     ) ||

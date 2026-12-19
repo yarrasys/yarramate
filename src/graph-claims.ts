@@ -36,6 +36,18 @@ export const distinctFromClaimId = (subject: string, other: string) =>
 export const supersedesClaimId = (subject: string, predecessor: string) =>
   `${subject}~supersedes-${utf8Hex(predecessor)}`
 
+// A sign-off is its subject, its topic and its authority (ADR 0172): two
+// authorities on one topic are two claims, and one authority signing again is
+// the same claim with a new day. The authority is the qualified reference the
+// packed value carries. Hex has no hyphen, so the last segment is always the
+// authority and everything between `attestation-` and it is the topic, which
+// may hold hyphens itself.
+export const attestationClaimId = (
+  subject: string,
+  topic: string,
+  authority: string,
+) => `${subject}~attestation-${topic}-${utf8Hex(authority)}`
+
 // A succession's respect is a claim beside it whose id is the succession's,
 // suffixed, so the two correlate (see the compiler).
 export const SUPERSEDES_RESPECT_SUFFIX = '~respect'

@@ -26,19 +26,20 @@ reads no clock, and has no idea which of the two graphs is newer: `from` and
 ## What is compared
 
 - **A fact is a claim.** In a graph whose claim ids are unique, two claims are
-  the same fact when their ids are equal. `changed` is the same id with a
+  the same fact when their ids are equal (an attestation is the exception: its
+  identity is its subject, topic and authority, whatever id its graph held, ADR
+  0172). `changed` is the same id with a
   different subject, predicate or object. `added` and `removed` are an id on one
   side only. A graph that holds one claim id more than once is refused
   (`YMW108`, below), because there an id is not a key.
-- **A claim id can repeat in a graph the compiler wrote.** Two attestations on
-  one topic compile, and both get `<subject>~attestation-<topic>`. Matching them
-  by id would keep one and drop the other, report a sign-off change that never
+- **A claim id can repeat in a graph that was not compiled.** Matching two
+  claims of one id would keep one and drop the other, report a change that never
   happened, and answer differently for another claim order. The comparison
   refuses such a graph with a typed issue that carries the id, the graph (`from`
-  or `to`) and how many times it repeats, for every repeated id. Whether the
-  compiler should refuse the second attestation, or give it an id that includes
-  its authority, is the owner's decision and is filed as #679; nothing here
-  decides it.
+  or `to`) and how many times it repeats, for every repeated id. The compiler no
+  longer writes one: when this ADR was accepted it did, for two attestations on
+  one topic, and ADR 0172 gave an attestation's id its authority (#679). The
+  refusal stays for a graph built by hand.
 - **Provenance is never compared.** `source` (document, path, pointer, line,
   column) says where a claim was written, not what it says. A subject moved to
   another document, or a workspace compiled from another folder, reports

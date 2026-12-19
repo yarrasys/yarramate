@@ -422,7 +422,7 @@ marked anywhere.
 | --- | --- | --- |
 | `YM1xx` | YAML parsing | `YM101` malformed YAML |
 | `YM2xx` | Document structure | `YM201` JSON Schema violation |
-| `YM3xx` | Identity and references | `YM301` duplicate local ID; `YM302` unresolved concept reference; `YM303` duplicate document ID; `YM304` unresolved owner or attestation authority; `YM305` unresolved constraint; `YM306` duplicate constraint ID; `YM307` unresolved architecture state; `YM308` unresolved subject reference; `YM309` duplicate reference ID; `YM310` unresolved distinct-from reference; `YM311` self-referential distinct-from; `YM312` unresolved succession reference; `YM313` self-referential succession; `YM314` cross-document duplicate ID; `YM315` unresolved or doubly-bound pattern part; `YM316` predecessor named twice in one `supersedes` list |
+| `YM3xx` | Identity and references | `YM301` duplicate local ID; `YM302` unresolved concept reference; `YM303` duplicate document ID; `YM304` unresolved owner or attestation authority; `YM305` unresolved constraint; `YM306` duplicate constraint ID; `YM307` unresolved architecture state; `YM308` unresolved subject reference; `YM309` duplicate reference ID; `YM310` unresolved distinct-from reference; `YM311` self-referential distinct-from; `YM312` unresolved succession reference; `YM313` self-referential succession; `YM314` cross-document duplicate ID; `YM315` unresolved or doubly-bound pattern part; `YM316` predecessor named twice in one `supersedes` list; `YM317` authority named twice on one topic of one concept |
 | `YM4xx` | Profile conformance | `YM401` unknown concept kind; `YM402` unknown relationship kind; `YM403` unavailable profile; `YM404` incompatible endpoint; `YM405` misplaced controlled field; `YM406` unavailable parent profile; `YM407`/`YM408` unavailable semantic parent, or one in a parent cycle; `YM409`/`YM410` inherited-name collision; `YM411` duplicate profile; `YM412` broadened constraint; `YM413` rigid kind specializing an anti-rigid one; `YM414` mixed relationship kinds on one junction; `YM415` relationship forbidden by a declared constraint; `YM416` unbound required part; `YM417` part of the wrong kind; `YM418` relationship contradicting a pattern's wiring; `YM419` parts on a kind with no pattern, or an undeclared slot; `YM420` derived wiring or expansion id already taken; `YM421` macro edge with an unbound landing slot |
 | `YM5xx` | Claim consistency | `YM501` competing whole-part claims; `YM502` cyclic state ordering; `YM503` relationship present without an endpoint; `YM504` cyclic succession |
 | `YM6xx` | Adapter mapping integrity | `YM601` unknown native subject; `YM602` subject type mismatch; `YM603` duplicate native mapping; `YM604` duplicate external mapping; `YM605` duplicate versioned mapping |
@@ -596,6 +596,24 @@ An `attestations` entry an operation writes must carry `recordedBy`, even
 though a hand-authored document may omit it: a batch is a machine's
 transcription of someone's judgment, so the operations contract names the
 hand that held the pen where git already names the committer (ADR 0082).
+
+An attestation is identified by its concept, its `topic` and its authority
+(`by`), and its claim id is
+`<concept>~attestation-<topic>-<hex of the authority's qualified id>` (ADR
+0172). Two authorities may each stand behind one topic of one concept: they are
+two claims, and the first keeps its id when the second arrives. One authority
+stands behind a topic once: a second entry by the same authority on the same
+topic, whatever its day or recorder, is `YM317`. To change the day, change the
+entry that is there. Over operations, `attestations` appends and `remove:
+["attestations"]` clears the list, so changing one entry is a clear followed by
+the whole list again in one batch. The operations schema requires `recordedBy`
+on every entry, so an entry written by hand without a recorder cannot be written
+back as it was: it must gain a recorder, which changes its packed value. A
+per-entry operation that avoids this is #681.
+
+`missing-attestation` is satisfied by one authority: a topic one authority has
+stood behind is attested, and a second authority adds a claim without changing
+that answer. That is the rule, not an accident of the first entry winning.
 
 The workspace manifest supplies the extension profiles and documents needed
 for qualified references. This explicit input contract matches

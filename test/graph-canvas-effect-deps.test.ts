@@ -32,7 +32,7 @@ const SOURCE = readFileSync(
 const propNames = (): readonly string[] => {
   const start = SOURCE.indexOf('}: GraphCanvasProps): React.ReactElement {')
   expect(start).toBeGreaterThan(-1)
-  const open = SOURCE.lastIndexOf('export function GraphCanvas({', start)
+  const open = SOURCE.lastIndexOf('function GraphCanvasDrawing({', start)
   expect(open).toBeGreaterThan(-1)
   return SOURCE.slice(open, start)
     .split('\n')
@@ -332,7 +332,12 @@ describe('a filter answer is settled against the ask that carried its Responsibi
   const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
 
   it('records every ask, the re-ask a model frame causes included', () => {
-    expect(SESSION).toContain('asksRef.current = [...asksRef.current, { query, showResponsibility }]')
+    // The hook's `filter` asks through `askFilter` with its own refs (#670),
+    // and `askFilter` records the ask: its setting, and the view it is for.
+    // visual-session-frames.test.ts drives `askFilter` itself.
+    expect(SESSION).toContain('{ origin: filterOriginRef, asks: asksRef, extras: filterExtrasRef, send }')
+    expect(SESSION).toContain('stateRef.current.activeView,')
+    expect(SESSION).toContain('{ query, showResponsibility, ...askedForView(origin, activeView) }')
     // The re-ask moved into `handleServerFrame` (#656); a behavioural test in
     // visual-session-frames.test.ts pins that it is recorded as well.
     expect(SESSION).toContain(
@@ -341,7 +346,11 @@ describe('a filter answer is settled against the ask that carried its Responsibi
   })
 
   it('settles the answer against its own ask, not against whatever was asked last', () => {
-    expect(SESSION).toContain('const settled = settleAsk(env.asks.current, frame.result.query)')
+    expect(SESSION).toContain(
+      'const settled = settleAsk(env.asks.current, frame.result.query, env.remembered.current)',
+    )
+    // The asks it passes over are kept for their late answers (#670).
+    expect(SESSION).toContain('env.remembered.current = settled.remembered')
     expect(SESSION).toContain('showResponsibility: settled.showResponsibility')
     expect(SESSION).toContain('tie: settled.tie')
     expect(SESSION).toMatch(/visualAppActionsForFrame\(frame, env\.origin\.current, asked\)/)
@@ -352,10 +361,14 @@ describe('a filter answer is settled against the ask that carried its Responsibi
     expect(call.slice(0, call.indexOf('})'))).toContain('memberships,')
   })
 
-  it('forgets every waiting ask when the connection goes, so a late answer is unasked', () => {
+  it('forgets every waiting and every remembered ask when the connection goes, so a late answer is unasked', () => {
     const connected = SESSION.slice(SESSION.indexOf('connected: (up) => {'), SESSION.indexOf('session: () => ({'))
-    expect(connected).toContain('if (!up) {\n          asksRef.current = []\n          layoutSavesRef.current?.gone()\n        }')
-    expect(connected).toContain('lost: () => {\n        asksRef.current = []\n        layoutSavesRef.current?.gone()')
+    expect(connected).toContain(
+      'if (!up) {\n          asksRef.current = []\n          rememberedRef.current = []\n          layoutSavesRef.current?.gone()\n        }',
+    )
+    expect(connected).toContain(
+      'lost: () => {\n        asksRef.current = []\n        rememberedRef.current = []\n        layoutSavesRef.current?.gone()',
+    )
   })
 
   it('hands the canvas the picture the answer drew, and nothing before there is one', () => {
@@ -547,5 +560,34 @@ describe('a save that cannot reach the host leaves the record alone (#660)', () 
     expect(CLIENT).toContain('layoutSavesRef.current?.declared()')
     expect(CLIENT).toContain('layoutSavesRef.current?.gone()')
     expect(APP).not.toContain('arrangements.unanswered();')
+  })
+})
+
+// #666: the band the "Saved layout in force" notice holds is measured from the
+// notice itself and handed to the canvas when the notice comes or goes, as the
+// toolbar's band is. The suite has no DOM to measure in, so the wiring is pinned
+// here from the source; what a fit does with the band is in
+// `visual-canvas-fit.test.ts`, and the browser pass is the proof of both.
+describe('the saved-layout notice reserves its band (#666)', () => {
+  const effect = (): string => {
+    const close = SOURCE.indexOf('}, [savedLayoutShown])')
+    expect(close, 'no effect depends on savedLayoutShown').toBeGreaterThan(-1)
+    return SOURCE.slice(SOURCE.lastIndexOf('useEffect(() => {', close), close)
+  }
+
+  it('measures the notice it renders, not an assumed height', () => {
+    expect(SOURCE).toContain('className="saved-layout-pill" role="status" ref={savedLayoutPillRef}')
+    expect(effect()).toContain('savedLayoutPillRef.current')
+    const hold = SOURCE.slice(SOURCE.indexOf('export function holdNoticeBand('))
+    expect(hold.slice(0, hold.indexOf('\n}\n'))).toContain('noticeBand(container.bottom')
+  })
+
+  it('hands the band and the framing to holdNoticeBand, which decides whether anything is refitted', () => {
+    const body = effect()
+    expect(body).toContain('holdNoticeBand(')
+    expect(body).toContain('framingRef.current')
+    // The refit is not the effect's to make: only the function that knows what is under the notice makes it.
+    expect(body).not.toContain('refitIfOurs')
+    expect(body).toContain('pill === null ? null : pill.getBoundingClientRect()')
   })
 })

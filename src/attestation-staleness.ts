@@ -188,7 +188,9 @@ export function deriveAttestationStaleness(
     findings: [...findings].sort(
       (left, right) =>
         left.target.id.localeCompare(right.target.id) ||
-        left.attestation.topic.localeCompare(right.attestation.topic),
+        left.attestation.topic.localeCompare(right.attestation.topic) ||
+        left.attestation.by.localeCompare(right.attestation.by) ||
+        left.attestation.on.localeCompare(right.attestation.on),
     ),
     notes: [...notes].sort((left, right) => left.localeCompare(right)),
   })

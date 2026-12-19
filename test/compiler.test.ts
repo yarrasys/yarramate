@@ -6,6 +6,7 @@ import {
   compileWorkspaceWithProfileContext,
   withDiagnosticSubjects,
 } from '../src/compiler.js'
+import { attestationClaimId } from '../src/graph-claims.js'
 
 const fixture = (path: string): string =>
   readFileSync(
@@ -521,7 +522,7 @@ relationships:
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.graph.claims).toContainEqual({
-      id: 'payments-api~attestation-adequacy',
+      id: attestationClaimId('payments-api', 'adequacy', 'review-board'),
       subject: 'payments-api',
       predicate: 'yarramate/attestation/adequacy',
       object: {
