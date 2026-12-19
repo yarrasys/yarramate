@@ -9,12 +9,16 @@ open, and no longer has to read the title off the screen (which cannot tell two
 views with the same title apart). Pass `onViewChange(view)` at mount, or ask the
 handle with `view()`; both give `{ viewId: string | null, title: string }`.
 
-- `viewId` is a saved view's id, or `null` when no saved view is open: the
-  unfiltered "All subjects", a filter that is not a view (the panel's or the
-  chat's), and a view the new model no longer lists. A focus ("Focus on this")
-  is not such a filter: `viewId` keeps naming the view it came from, and nothing
-  is told for the focus or for clearing it. `title` is what the tree shows (the
-  id for a view with no title), and `"All subjects"` for `null`.
+- `viewId` is a saved view's id, or `null` when no saved view is open: "All
+  subjects", a query an agent applied from the chat, and a view the new model no
+  longer lists. A focus ("Focus on this") does not change it: `viewId` keeps
+  naming the view it came from, and nothing is told for the focus or for
+  clearing it. Editing the query in the Query tab does not change it either:
+  the view is still the open one, though the canvas then draws the edited query,
+  not the saved one, and nothing is told. A filter answer your host pushes that
+  the editor did not ask for is not reported, and `view()` keeps its value.
+  `title` is what the tree shows (the id for a view with no title), and `"All
+  subjects"` for `null`.
 - It is told when the view is shown, not when it is asked for: its boxes are on
   the canvas, though their positions may still be settling. One call after mount
   with the first view shown, then one call per change, none when nothing changed

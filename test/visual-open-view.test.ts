@@ -5,6 +5,7 @@ import type {
 } from "../src/adapters/visual/wire.js";
 import type { VisualViewSummary } from "../src/adapters/visual/protocol-contract.js";
 import {
+  holdOpening,
   initialVisualAppState,
   openViewOf,
   visualAppReducer,
@@ -189,7 +190,104 @@ describe("openViewOf: which view is shown", () => {
   });
 });
 
+/**
+ * Drives the reporter the way the shell does. In one commit the effect that
+ * applies the host's opening view runs first (once, when the first model has
+ * landed, and only for a view the model lists), then the reporting effect.
+ */
+const shell = (initialView?: string) => {
+  const told: OpenView[] = [];
+  const reporter = viewReporter((v) => told.push(v), () => undefined);
+  let applied = false;
+  return {
+    told,
+    reporter,
+    commit: (state: VisualAppState): VisualAppState => {
+      if (!applied && initialView !== undefined && state.model !== null) {
+        applied = true;
+        holdOpening(reporter, state, initialView);
+      }
+      reporter.see(openViewOf(state));
+      return state;
+    },
+    navigate: (state: VisualAppState, id: string): VisualAppState => visualAppReducer(state, go(id)),
+  };
+};
+
+describe("the host's opening view, driven as the shell drives it (#655)", () => {
+  it("the option moves the open view: the commit that still shows the old one says nothing, then the first view shown is told once", () => {
+    const s = shell("a");
+    // The model lands on the server's opening, All subjects; the shell then navigates.
+    const c0 = s.commit(loaded(""));
+    expect(s.told).toEqual([]);
+    const c1 = s.commit(s.navigate(c0, "a"));
+    expect(s.told).toEqual([]);
+    s.commit(run(c1, answered(A)));
+    expect(s.told).toEqual([{ viewId: "a", title: "Alpha" }]);
+  });
+
+  it("a filter frame that arrived with the model does not tell All subjects before the option's view", () => {
+    const s = shell("a");
+    // The host's own filter answer lands in the same tick as the model.
+    const c0 = s.commit(run(loaded(""), answered(B, "panel")));
+    expect(openViewOf(c0)).toEqual(ALL);
+    s.commit(run(s.navigate(c0, "a"), answered(A)));
+    expect(s.told).toEqual([{ viewId: "a", title: "Alpha" }]);
+  });
+
+  it("the hold is given back whatever the held commit carried, so a later change is never swallowed", () => {
+    const s = shell("a");
+    const c0 = s.commit(loaded(""));
+    const c1 = s.commit(s.navigate(c0, "a"));
+    // Nothing to say yet (a's picture has not landed): still nothing told, and the hold is gone.
+    s.commit(c1);
+    const c2 = s.commit(run(c1, answered(A)));
+    s.commit(run(s.navigate(c2, "b"), answered(B)));
+    expect(s.told.map((v) => v.viewId)).toEqual(["a", "b"]);
+  });
+
+  it("no navigation to make: the server's opening view is told at once, and not twice", () => {
+    const s = shell("a");
+    // The view is already open and its picture already drawn when the shell first looks.
+    const c0 = s.commit(run(loaded("a"), answered(A)));
+    expect(s.told).toEqual([{ viewId: "a", title: "Alpha" }]);
+    s.commit(c0);
+    expect(s.told).toHaveLength(1);
+  });
+
+  it("an option naming a view the model does not list holds nothing: whatever shows is told at once", () => {
+    const s = shell("nope");
+    s.commit(loaded(""));
+    expect(s.told).toEqual([ALL]);
+  });
+
+  it("no option holds nothing", () => {
+    const s = shell(undefined);
+    s.commit(loaded(""));
+    expect(s.told).toEqual([ALL]);
+  });
+
+  it("a view already gone from the model with no filter answer pending is told at once, not waited for", () => {
+    expect(openViewOf(loaded("a", [B, C]))).toEqual(ALL);
+  });
+});
+
 describe("viewReporter", () => {
+  it("hold() skips exactly the next see, whatever it carries, then lets go", () => {
+    const told: OpenView[] = [];
+    const reporter = viewReporter((v) => told.push(v), () => undefined);
+    reporter.hold();
+    reporter.see({ viewId: "a", title: "Alpha" });
+    expect(told).toEqual([]);
+    expect(reporter.current()).toBeNull();
+    reporter.see({ viewId: "a", title: "Alpha" });
+    expect(told).toHaveLength(1);
+    reporter.hold();
+    reporter.see(null);
+    reporter.see({ viewId: "b", title: "Beta" });
+    expect(told.map((v) => v.viewId)).toEqual(["a", "b"]);
+  });
+
   it("tells a change once, never the same value twice, and keeps what it told", () => {
     const told = vi.fn();
     const reporter = viewReporter(told, () => undefined);

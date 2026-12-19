@@ -116,11 +116,14 @@ export interface MountOptions extends LocalHostOptions {
   /**
    * Told which view is open (#655): once, with the first view shown, then once
    * per change. `viewId` is a saved view's id, or `null` when no saved view is
-   * open: the unfiltered "All subjects", a filter that is not a view (the
-   * panel's or the chat's), or a view the model no longer lists. A focus ("Focus
-   * on this") is not such a filter: `viewId` keeps naming the view it came from
-   * and nothing is told for the focus or for clearing it. `title` is the title
-   * the tree shows (the id for a view with none), `"All subjects"` for `null`.
+   * open: "All subjects", a query an agent applied from the chat, or a view the
+   * model no longer lists. A focus ("Focus on this") does not change it:
+   * `viewId` keeps naming the view it came from and nothing is told for the
+   * focus or for clearing it. Nor does editing the query in the Query tab: the
+   * view is still the open one, though the canvas then draws the edited query,
+   * and nothing is told. A filter answer the host pushes that the editor did
+   * not ask for is not reported. `title` is the title the tree shows (the id
+   * for a view with none), `"All subjects"` for `null`.
    *
    * Told when the view is SHOWN (its boxes are on the canvas; their positions
    * may still be settling), not when it is asked for: a view the host opened

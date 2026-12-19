@@ -73,6 +73,7 @@ import type { VisualQuestionDelegatePayload } from "../adapters/visual/protocol-
 import {
   activeViewMembership,
   focusReturnLabelOf,
+  holdOpening,
   openViewOf,
   viewReporter,
 } from "./state.js";
@@ -1730,16 +1731,13 @@ export const App = ({
   // lands, and only if the model lists it. The same navigation the rail runs,
   // so the host is told where the reviewer starts as it is told where they go.
   const initialViewApplied = useRef(false);
-  // Set only when the opening navigation will change the open view, so the
-  // first report waits the one commit it takes (#655). A navigation that
-  // changes nothing sets nothing, so the hold can never be left on.
-  const openingNavigates = useRef(false);
   useEffect(() => {
     if (initialViewApplied.current || initialView === undefined) return;
     if (state.model === null) return;
     initialViewApplied.current = true;
     if (state.views.some((view) => view.id === initialView)) {
-      openingNavigates.current = state.activeView !== initialView;
+      // The first report waits the one commit this navigation takes (#655).
+      holdOpening(viewReport, state, initialView);
       navigate(initialView);
     }
   }, [initialView, state.model, state.views, state.activeView, navigate]);
@@ -1748,13 +1746,10 @@ export const App = ({
   // state (`openViewOf`: what is SHOWN, never what is asked for), compared with
   // what was last told, and told once per change; the handle's `view()` reads
   // the same last value. Declared after the opening-view effect, which runs
-  // first in the same commit: when it is about to move the open view, this
-  // commit says nothing, and the next one tells the first view shown.
+  // first in the same commit: when it is about to move the open view, the
+  // reporter drops this commit's value, and the next one tells the first view
+  // shown.
   useEffect(() => {
-    if (openingNavigates.current) {
-      openingNavigates.current = false;
-      return;
-    }
     viewReport.see(openViewOf(state));
   });
 

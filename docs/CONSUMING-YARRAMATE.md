@@ -768,12 +768,16 @@ editor.view() // { viewId: 'current-state', title: 'Current state' }, or null be
 ```
 
 - `viewId: null` means no saved view is open. That covers "All subjects", a
-  filter that is not a view (the panel's or the chat's), and a view the model
-  no longer lists (the editor still draws its last picture; you are told
-  `null`). A focus is not such a filter: while "Focus on this" narrows the
-  canvas, `viewId` still names the view it came from, and the callback is
-  silent for the focus and for clearing it. `title` is the one the tree shows,
-  the id for a view with no title, and `"All subjects"` for `null`.
+  query an agent applied from the chat, and a view the model no longer lists
+  (the editor still draws its last picture; you are told `null`). A focus does
+  not change it: while "Focus on this" narrows the canvas, `viewId` still names
+  the view it came from, and the callback is silent for the focus and for
+  clearing it. Editing the query in the Query tab does not change it either:
+  the view is still the open one, though the canvas then draws the edited
+  query, not the saved one, and nothing is told. A filter answer your host
+  pushes that the editor did not ask for is not reported: `view()` keeps its
+  value. `title` is the one the tree shows, the id for a view with no title,
+  and `"All subjects"` for `null`.
 - You are told when the view is shown, not when it is asked for: its boxes are
   on the canvas, though their positions may still be settling. The first call
   comes once, with the first view shown, and it waits for the `view` option

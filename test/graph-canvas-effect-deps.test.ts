@@ -424,20 +424,21 @@ describe('a filter answer is settled against the ask that carried its Responsibi
     expect(fn.indexOf('arrangements.restore(view, before)')).toBeLessThan(fn.indexOf('handle.forget(view)'))
     expect(fn.indexOf('arrangements.snapshot(view)')).toBeLessThan(fn.indexOf('arrangements.pinWhole(view)'))
   })
+})
 
-  // #655: the host is told which view is open. The pure pieces are tested
-  // through the reducer; these pin the seams around them.
-  it('tells the host about the open view from one effect, after the opening-view effect, never in a render', () => {
-    const opening = APP.indexOf('openingNavigates.current = state.activeView !== initialView;')
+// #655: the hold, the reporter and the open-view rules are tested by behaviour
+// in visual-open-view.test.ts. What cannot be had that way is the ORDER of two
+// effects in the shell, which nothing mounts, so it is pinned here.
+describe('the host is told which view is open from one effect, after the opening-view effect (#655)', () => {
+  const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+
+  it('declares the reporting effect after the effect that applies the host\'s opening view, and runs it every render', () => {
+    const opening = APP.indexOf('holdOpening(viewReport, state, initialView);')
     const reporting = APP.indexOf('viewReport.see(openViewOf(state));')
     expect(opening).toBeGreaterThan(-1)
     expect(reporting).toBeGreaterThan(opening)
-    // The hold is taken only when the opening navigation moves the open view,
-    // and given back by the first run of the reporting effect: it cannot stay on.
-    const effect = APP.slice(APP.lastIndexOf('useEffect(() => {', reporting), reporting + 40)
-    expect(effect).toContain('if (openingNavigates.current) {\n      openingNavigates.current = false;\n      return;\n    }')
-    // Every render, not a dependency list: a title that changed under the same
-    // id must reach the comparison too.
+    // No dependency list: a title that changed under the same id must reach the
+    // comparison too.
     expect(APP.slice(reporting, reporting + 80)).toContain('});')
     expect(APP).toContain('(error) => reportHostFailure(error)')
   })
