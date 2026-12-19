@@ -567,42 +567,22 @@ const isEditOf = (operation: YarramateOperation, scope: ListEditScope): boolean 
 };
 
 /**
- * An operation with one list field taken out of it, for the list edit that is
- * about to say that field whole (#697): null when nothing else is left in it. An
- * agent's proposal can set the list beside other fields, or retract it beside
- * another retraction; the list edit is stated against the committed list, so
- * what the proposal contributed to the field is already in it, and left in the
- * operation it would be applied twice.
+ * The staged operations a list edit leaves where they are (#697, #703): every
+ * one that is not an edit of exactly this field. A reviewer's earlier edit of
+ * the field is replaced by the new one, but an operation that says more (an
+ * agent's proposal setting the list beside another field) stays whole, in its
+ * place, and is the reviewer's to discard as its own row.
+ *
+ * The one rule, for the two that need it: the reducer drops what this does not
+ * return, and the form states its edit against the list the model holds with
+ * exactly these operations applied (the BASE), so the new edit is the
+ * difference from what will still be staged when it lands and restates nothing
+ * a kept operation already says.
  */
-const withoutField = (
-  operation: YarramateOperation,
+export const operationsKeptForListEdit = (
+  operations: readonly YarramateOperation[],
   scope: ListEditScope,
-): YarramateOperation | null => {
-  const about = touched(operation);
-  if (
-    about === undefined ||
-    operation.document !== scope.document ||
-    about.kind !== scope.kind ||
-    about.id !== scope.id ||
-    (!about.set.includes(scope.field) && !about.removed.includes(scope.field))
-  ) {
-    return operation;
-  }
-  const key = about.kind === "concept" ? "concept" : "relationship";
-  const { remove: _removed, ...rest } = operation as YarramateOperation & {
-    readonly remove?: readonly string[];
-  };
-  const { [scope.field]: _field, ...payload } = (
-    operation as unknown as Record<string, Record<string, unknown>>
-  )[key]!;
-  const remove = about.removed.filter((field) => field !== scope.field);
-  if (Object.keys(payload).length === 1 && remove.length === 0) return null;
-  return {
-    ...rest,
-    [key]: payload,
-    ...(remove.length > 0 ? { remove } : {}),
-  } as unknown as YarramateOperation;
-};
+): readonly YarramateOperation[] => operations.filter((op) => !isEditOf(op, scope));
 
 /**
  * The staged operations as the rows the tray shows (#697, #698): indexes into
@@ -1073,14 +1053,9 @@ const transition = (
     }
     case "changeset.listStaged": {
       const pending = state.pendingChangeset.operations;
-      // What is staged about the field comes out: the operations that are only
-      // that edit, and the field itself from an operation that says more (an
-      // agent's proposal setting it beside another field).
-      const rest = pending.filter((op) => !isEditOf(op, action.scope));
-      const kept = rest.flatMap((op) => {
-        const left = withoutField(op, action.scope);
-        return left === null ? [] : [left];
-      });
+      // What is staged about the field, and only that, comes out. An operation
+      // that says more stays whole and in place (see `operationsKeptForListEdit`).
+      const kept = operationsKeptForListEdit(pending, action.scope);
       // Said again, word for word: a form that commits on blur says it every
       // time a half-filled row loses focus, and an answer that changes
       // nothing must not hand the form a new value to redraw itself from. That
@@ -1088,8 +1063,6 @@ const transition = (
       // which is not a step to undo.
       const already = pending.filter((op) => isEditOf(op, action.scope));
       if (
-        kept.length === rest.length &&
-        kept.every((op, at) => op === rest[at]) &&
         already.length === action.operations.length &&
         already.every(
           (op, at) => JSON.stringify(op) === JSON.stringify(action.operations[at]),

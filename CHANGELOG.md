@@ -34,10 +34,20 @@ a session that edits no list sends the bytes it sent before. A diagnostic
 still points at `/operations/N`, and the row carries the diagnostics of both
 halves.
 
-An agent's proposal that sets a list beside other fields (or retracts it beside
-another retraction) and is then followed by a list edit of that field keeps
-its other fields: the list edit says the field whole, so the field is taken out
-of the proposal and the rest stays.
+**An agent's proposal that also sets a list stays whole and is its own row.** A
+proposal that sets a list beside other fields (or retracts it beside another
+retraction) is not touched by the reviewer's list edit of that field. The
+edit is stated against the list as it stands with the proposal applied, so
+adding to the list after the proposal is one append of the reviewer's entries
+only, and Discard takes one row or the other as on 1.48.0: the proposal's
+entries go with the proposal's row, and the reviewer's addition with the
+reviewer's. Removing or retyping an entry is the retraction plus the whole list
+after the proposal, which applies in order.
+
+Known, and the same shape as #702: when the reviewer REWRITES (removes or
+retypes, not only adds to) a list that a kept proposal also sets, the rewritten
+list states the proposal's entries again, so discarding the proposal's row
+afterwards takes its other fields but not those entries.
 
 **fix (#704):** editing a Constraints row in the inspector no longer crashes
 the editor. A constraint staged without an expectation was shown as a row whose
@@ -51,6 +61,65 @@ reviewer has already edited still replaces the reviewer's edit. The field then
 commits as exactly what the agent appended, so the reviewer's other entries go
 with their addition; it does the same after a reviewer's plain append, and is
 the same on 1.48.0.
+
+### The session server stops overwriting layouts, and a fold survives a refused save (#693, #691)
+
+**fix:** the session server wrote a layout sidecar with no check, so a change
+another writer made to the file was replaced without a word, and it served a
+browser that reconnected the copy it read at start. It now does what the local
+host does (#665):
+
+- A save names the revision the browsers were last shown for that file. A file
+  that moved since is **refused**: nothing is written, the save is answered
+  `layout-save-result { ok: false }` with the same notice the local host uses,
+  the file is read again, and every attached browser is sent a `model` frame
+  carrying it. A file that did not exist is create-only. Two saves from one
+  editor in a row never conflict.
+- The sidecars are read again before every recompile and before every `ready`.
+  A reconnecting browser is handed what is on disk, a commit's `model` frame
+  carries it, and when that read finds a file another writer changed, the
+  browsers already attached are sent a `model` frame too, so a save sent after
+  that frame names what each of them has been shown.
+- The bytes a save writes are unchanged.
+- Not covered, two ways (#699). The server holds one revision per file and the
+  save frame does not say which one the browser drew, so a save the browser
+  sent **before** it was shown a re-read can still land over another writer's
+  change: a commit that lands while a save is on the wire, or a second browser
+  connecting then. It is answered `ok: true` with no notice, and the browser's
+  next save puts the change back. And two browsers on one session: each is told
+  about a change a different writer makes, but a save one browser lands is not
+  sent to the other, so a browser that was not shown it can still replace it
+  with its next save. Closing both takes the revision in the `model` and `ready`
+  frames and in `layout.save`; that is not in this change.
+
+**What a host sees differently.** A browser on the session server now receives
+refusals and the layout notice it never received, and `ready` after a reconnect
+carries the layouts on disk. A host that embeds the library over its own
+socket host is not affected by the server change; the fold rule below is in the
+library, so any host that answers layout saves gets it.
+
+**fix:** a fold made with a layout save that is refused is kept (#691). The
+editor marked folds as settled when the save was sent, so a refusal let the
+other writer's folds replace the reviewer's, and the next save carried theirs;
+the 1.48.0 note that "a fold made with the refused save is still not kept" is
+retired by this. The folds are now settled when the save **lands**, only if
+nothing has changed them since and no later save of the view is still
+unanswered; a refused save leaves them as the reviewer's latest word, over the
+other writer's, as it leaves their boxes. A host that is not known to answer
+saves (no `layoutSaveResults` declared and none answered) keeps the old rule and
+has them settled when the save is sent. A fold made with a save that a view
+switch flushed, and that was then refused (or lost with the connection), is kept
+too: the view's record holds the folds the reviewer **changed** in that save
+until a later save carries them, and they win over the other writer's when the
+view is opened again. A refused save that carried no fold change hands none
+back: those folds were the view's own, and the other writer's stay theirs, as
+on 1.48.0. A fold changed after the hand-back replaces it, so the reviewer's
+latest word is the one kept and written; a fold change alone still sends no
+save. **The refusal notice changes** for a
+file that was changed or created elsewhere: `The layout of "<id>" was changed
+elsewhere. The other arrangement is shown. The boxes and folds you changed stay
+as you left them and are not saved yet; the next change saves them.` A host
+that shows the message verbatim shows the new text.
 
 ### A staged new view no longer replaces a file another writer created since (#692, #701)
 

@@ -4,6 +4,7 @@ import {
   isLayoutSidecarPath,
   layoutSidecarPath,
   readLayoutSidecars,
+  refusedLayoutSave,
   withReadSidecar,
   withSavedSidecar,
 } from '../src/adapters/visual/layout-sidecar.js'
@@ -179,5 +180,35 @@ describe('withReadSidecar', () => {
     const next = withReadSidecar(only, 'apps', { layouts: {}, folds: {}, routes: {} })
     expect(next).not.toHaveProperty('routes')
     expect(next).not.toHaveProperty('folds')
+  })
+})
+
+// What both hosts say, and read, when a layout save is refused because the file
+// moved (#665, #693). One function, so the wording cannot drift between them.
+describe('refusedLayoutSave', () => {
+  it('says the other arrangement is shown and that boxes and folds stay, for a file that changed', () => {
+    const refused = refusedLayoutSave('apps', { source: sidecar(), revision: 'r2' })
+    expect(refused.message).toBe(
+      'The layout of "apps" was changed elsewhere. The other arrangement is shown. The boxes and folds you changed stay as you left them and are not saved yet; the next change saves them.',
+    )
+    expect(refused.reread.layouts.apps).toEqual({ checkout: { x: 1, y: 2 }, ledger: { x: 300, y: 60 } })
+    expect(refused.revision).toBe('r2')
+  })
+
+  it('says a removed file was removed, and reads nothing', () => {
+    const refused = refusedLayoutSave('apps', undefined)
+    expect(refused.message).toBe(
+      'The saved layout of "apps" was removed elsewhere. Your last changes are not saved yet; the next change saves them.',
+    )
+    expect(refused.reread).toEqual({ layouts: {}, folds: {}, routes: {} })
+    expect(refused.revision).toBeUndefined()
+  })
+
+  it('says a file with no arrangement for the view replaced it', () => {
+    const refused = refusedLayoutSave('apps', { source: 'not: a layout', revision: 'r3' })
+    expect(refused.message).toBe(
+      'The saved layout of "apps" was replaced elsewhere by a file with no arrangement in it. Your last changes are not saved yet; the next change saves them.',
+    )
+    expect(refused.revision).toBe('r3')
   })
 })

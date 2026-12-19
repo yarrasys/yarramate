@@ -214,6 +214,12 @@ the adapter, never by Core, never routed through `apply`, and never
 hand-arranged layout cannot be regenerated from the model, so it is a
 reviewable input rather than a reproducible artifact
 ([ADR 0085](adr/0085-a-dragged-position-is-presentation-the-repository-keeps.md)).
+Both hosts write a sidecar only if it still holds what the browsers were last
+shown, and refuse a save otherwise (#665, #693): the server names the revision
+it last read or wrote for the file, answers `layout-save-result` with
+`ok: false`, reads the file again and tells every attached browser. It reads
+the sidecars again before every recompile and every `ready`, so a reconnecting
+browser is handed what is on disk.
 An unreadable or invalid sidecar is skipped: presentation must never fail a
 session. Both hosts read the sidecars back through one reader
 (`src/adapters/visual/layout-sidecar.ts`, #503): the session server hands it
@@ -628,6 +634,16 @@ for them, so what the browser may send and what the file may hold are one
 shape). Two lists rather than one,
 because a view's `fold` is a DEFAULT: a reader who opened a box must not have it
 shut again the moment that default is read back on the next view switch.
+
+A fold the reader made is theirs until the save that carried it **lands**, not
+until it is sent (#691): a host that answers saves says whether it landed, and a
+refused one leaves the folds as the reader's latest word, over the other
+writer's, as it leaves the boxes they moved. The view's record keeps the folds
+the reader changed in a refused save (or one the connection lost) until a later
+save carries them, so a view switch that flushed the save does not hand them to
+the other writer. A fold the reader changes after that replaces them, and a
+refused save that carried no fold change keeps none: the other writer's folds
+stand, as they did before #691.
 
 Members of a folded box are **hidden, never removed**. They keep their
 positions, so opening a box has nothing to rebuild and a layout save still names

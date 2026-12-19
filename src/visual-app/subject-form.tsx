@@ -11,7 +11,7 @@ import type {
   RelationshipFields,
   YarramateOperation,
 } from '../operations.js'
-import type { ListEditScope } from './state.js'
+import { operationsKeptForListEdit, type ListEditScope } from './state.js'
 import type { ConceptFields, NativeSuccession } from '../operations.js'
 
 /**
@@ -310,6 +310,90 @@ export const stageAttestationsChange = (
     ops.push(conceptListOperation(document, id, 'attestations', diff.next.map(toAttestationEntry)))
   }
   return ops
+}
+
+// ---------------------------------------------------------------------------
+// A list edit as the form states it (#697, #703). The form and the tests call
+// these, so what the form stages is what the tests stage.
+//
+// The edit is the whole difference between the list as it will stand once the
+// operations that STAY staged are applied (the base) and the list on screen:
+// the base is the committed field overlaid with every pending operation that
+// is not an edit of exactly this field (`operationsKeptForListEdit`, the rule
+// the reducer drops by). A pure addition is one append of the new entries, and
+// anything else is the retraction plus the whole list, which lands after
+// everything kept. So an agent's proposal that also sets the list stays whole
+// and is discarded as its own row, and the reviewer's row holds only what the
+// reviewer changed.
+
+/** What a form hands the reducer for one list edit. */
+export interface ListEdit {
+  readonly scope: ListEditScope
+  readonly operations: readonly YarramateOperation[]
+}
+
+export type ConceptListEditField =
+  | 'aka'
+  | 'distinctFrom'
+  | 'supersedes'
+  | 'presentIn'
+  | 'references'
+  | 'constraints'
+  | 'attestations'
+
+type ConceptListValues = { readonly [F in ConceptListEditField]: CanvasNode[F] }
+
+export const conceptListEdit = <F extends ConceptListEditField>(
+  node: CanvasNode,
+  operations: readonly YarramateOperation[],
+  field: F,
+  next: ConceptListValues[F],
+): ListEdit => {
+  const document = node.document
+  const id = node.localId
+  const scope: ListEditScope = { document, kind: 'concept', id, field }
+  const base = overlayConceptFields(node, operationsKeptForListEdit(operations, scope))
+  const ops = ((): readonly YarramateOperation[] => {
+    switch (field) {
+      case 'supersedes': {
+        // What was pending says what each predecessor was superseded in respect
+        // of, and an entry that stays keeps it.
+        const pending = overlayConceptFields(node, operations)
+        return stageSuccessionChange(
+          document,
+          id,
+          base.supersedes,
+          carriedRespect(base.supersedesRespect, pending.supersedesRespect),
+          next as ConceptListValues['supersedes'],
+        )
+      }
+      case 'constraints':
+        return stageConstraintsChange(document, id, base.constraints, next as ConceptListValues['constraints'])
+      case 'attestations':
+        return stageAttestationsChange(document, id, base.attestations, next as ConceptListValues['attestations'])
+      default:
+        return stageConceptListChange(document, id, field, base[field], next as readonly unknown[])
+    }
+  })()
+  return { scope, operations: ops }
+}
+
+export type RelationshipListEditField = 'references' | 'presentIn'
+
+export const relationshipListEdit = <F extends RelationshipListEditField>(
+  edge: CanvasEdge,
+  operations: readonly YarramateOperation[],
+  field: F,
+  next: CanvasEdge[F],
+): ListEdit => {
+  const document = edge.document
+  const id = edge.localId
+  const scope: ListEditScope = { document, kind: 'relationship', id, field }
+  const base = overlayRelationshipFields(edge, operationsKeptForListEdit(operations, scope))
+  return {
+    scope,
+    operations: stageRelationshipListChange(document, id, field, base[field], next as readonly unknown[]),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -851,12 +935,13 @@ export const ConceptForm = ({ node, model, operations, onStageChange, onStageLis
   // compile derived - which is the one the canvas and the inspector show.
   const id = node.localId
   const stage = (ops: readonly YarramateOperation[]) => ops.forEach(onStageChange)
-  // A list is edited against what the model holds, not against what is pending
-  // (#697): the edit is the whole difference, one action, replacing whatever
-  // was staged for the field, so a removal followed by an addition keeps the
-  // rest and Undo and Discard take the whole edit.
-  const stageList = (field: string, ops: readonly YarramateOperation[]) =>
-    onStageList({ document, kind: 'concept', id, field }, ops)
+  // A list is edited by `conceptListEdit` (#697, #703): the whole difference
+  // from the list as it stands with the operations that stay staged applied,
+  // one action, replacing whatever was staged for the field.
+  const stageList = <F extends ConceptListEditField>(field: F, next: ConceptListValues[F]) => {
+    const edit = conceptListEdit(node, operations, field, next)
+    onStageList(edit.scope, edit.operations)
+  }
   const kindOptions = model.vocabulary.conceptKinds.map((option) => ({ value: option.label, label: kindOptionText(option) }))
   const currentKind = kindLabelFor(effective.kind, model.vocabulary.conceptKinds)
 
@@ -900,48 +985,37 @@ export const ConceptForm = ({ node, model, operations, onStageChange, onStageLis
       <StringRows
         label="Aka"
         values={effective.aka}
-        onCommit={(next) => stageList('aka', stageConceptListChange(document, id, 'aka', node.aka, next))}
+        onCommit={(next) => stageList('aka', next)}
       />
       <StringRows
         label="Distinct from"
         values={effective.distinctFrom}
-        onCommit={(next) => stageList('distinctFrom', stageConceptListChange(document, id, 'distinctFrom', node.distinctFrom, next))}
+        onCommit={(next) => stageList('distinctFrom', next)}
       />
       <StringRows
         label="Supersedes"
         values={effective.supersedes}
-        onCommit={(next) =>
-          stageList(
-            'supersedes',
-            stageSuccessionChange(
-              document,
-              id,
-              node.supersedes,
-              carriedRespect(node.supersedesRespect, effective.supersedesRespect),
-              next,
-            ),
-          )
-        }
+        onCommit={(next) => stageList('supersedes', next)}
       />
       <StringRows
         label="Present in"
         values={effective.presentIn}
-        onCommit={(next) => stageList('presentIn', stageConceptListChange(document, id, 'presentIn', node.presentIn, next))}
+        onCommit={(next) => stageList('presentIn', next)}
       />
       <ReferenceRows
         label="References"
         values={effective.references}
-        onCommit={(next) => stageList('references', stageConceptListChange(document, id, 'references', node.references, next))}
+        onCommit={(next) => stageList('references', next)}
       />
       <ConstraintRows
         label="Constraints"
         values={effective.constraints}
-        onCommit={(next) => stageList('constraints', stageConstraintsChange(document, id, node.constraints, next))}
+        onCommit={(next) => stageList('constraints', next)}
       />
       <AttestationRows
         label="Attestations"
         values={effective.attestations}
-        onCommit={(next) => stageList('attestations', stageAttestationsChange(document, id, node.attestations, next))}
+        onCommit={(next) => stageList('attestations', next)}
       />
     </div>
   )
@@ -1055,8 +1129,11 @@ export const RelationshipForm = ({ edge, model, operations, onStageChange, onSta
   const document = edge.document
   const id = edge.localId
   const stage = (ops: readonly YarramateOperation[]) => ops.forEach(onStageChange)
-  const stageList = (field: string, ops: readonly YarramateOperation[]) =>
-    onStageList({ document, kind: 'relationship', id, field }, ops)
+  // The same list edit as the concept form's (#703).
+  const stageList = <F extends RelationshipListEditField>(field: F, next: CanvasEdge[F]) => {
+    const edit = relationshipListEdit(edge, operations, field, next)
+    onStageList(edit.scope, edit.operations)
+  }
   const currentKind = kindLabelFor(effective.kind, model.vocabulary.relationshipKinds)
   // The same guarantee `connectableKinds` gives the connection tool, given to
   // the edge that already exists: this select offered the whole vocabulary, so
@@ -1134,12 +1211,12 @@ export const RelationshipForm = ({ edge, model, operations, onStageChange, onSta
       <ReferenceRows
         label="References"
         values={effective.references}
-        onCommit={(next) => stageList('references', stageRelationshipListChange(document, id, 'references', edge.references, next))}
+        onCommit={(next) => stageList('references', next)}
       />
       <StringRows
         label="Present in"
         values={effective.presentIn}
-        onCommit={(next) => stageList('presentIn', stageRelationshipListChange(document, id, 'presentIn', edge.presentIn, next))}
+        onCommit={(next) => stageList('presentIn', next)}
       />
     </div>
   )

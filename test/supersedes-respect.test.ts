@@ -291,7 +291,8 @@ describe('through apply, the edit leaves the respects in the file', () => {
 
   it('the form writes the row back through carriedRespect', () => {
     const source = readFileSync(new URL('../src/visual-app/subject-form.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('carriedRespect(node.supersedesRespect, effective.supersedesRespect)')
+    // The respect of what stays staged (the base) and of everything pending (#703).
+    expect(source).toContain('carriedRespect(base.supersedesRespect, pending.supersedesRespect)')
   })
 
   it('two edits staged before one commit land with the respects of what is left', () => {
