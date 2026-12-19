@@ -15,7 +15,11 @@ Two guards now stand in front of that write.
   nothing else in the changeset is written while that row is staged. Discarding
   the row frees the commit, and staging the view again pins the file it was
   shown. A view this session has just written itself is not flagged: the next
-  model frame pins it. Staging, discarding or undoing other rows never pins a
+  model frame pins it. That frame pins whatever file is then at the path, so if
+  another writer replaces the file before it arrives the view is pinned to
+  theirs, and if a reconnect comes first the view is flagged until the next
+  model frame; neither can happen on the local host, which answers a commit and
+  sends its model frame together. Staging, discarding or undoing other rows never pins a
   view that was staged as new to a file the reviewer has not seen.
 - **The local host refuses it too, as a backstop.** The whole batch is refused
   with `YMVS312` (`View "<path>" was created elsewhere after this view was
