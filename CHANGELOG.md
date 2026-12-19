@@ -10,9 +10,15 @@ drawn) cleared the boxes and built them again under the pointer. The held box
 snapped back, and letting go recorded a box that was no longer there, or
 nothing.
 
-- While a box is held the canvas draws nothing new. When it is let go the drop
-  is recorded first, where the person left it, and then the newest state is
-  drawn, once. Several changes during one hold draw as one.
+- While a box is held, changes to the model wait: no box is added, removed or
+  rebuilt. The viewport is not held, so Fit still moves it. When the box is let
+  go the drop is recorded first, where the person left it, and then the newest
+  state is drawn, once. Several changes during one hold draw as one.
+- A hold also ends when the release is never heard: the window loses focus,
+  the page is hidden, or a touch is cancelled. The waiting changes are drawn
+  then, so a lost release cannot leave the canvas behind the model.
+- `onViewChange` is not held back. During a hold it can name a view whose
+  boxes are drawn only when the box is let go.
 - The rest of the editor (panels, the view list, the staged changes) follows
   the change at once, as before. Only the drawing waits, and only for the hold.
 - A host that held back its `refresh()` while a pointer was down on the canvas

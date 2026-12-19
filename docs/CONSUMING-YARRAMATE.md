@@ -890,6 +890,9 @@ editor.view() // { viewId: 'current-state', title: 'Current state' }, or null be
   changed. A view you open with `showView`, one the reviewer picks, a new view
   saved from the editor and shown, and a rename of the open view are all told.
   A view asked for and then another before the first is drawn is told once.
+  One exception: while a person is holding a box, the call can come before the
+  boxes. The canvas keeps what it showed when the hold began and draws the new
+  view when the box is let go.
 - `view()` answers what the callback last said, so the two never disagree, and
   `null` before the first view is shown and after `unmount`. The callback is
   never called after `unmount`. Each call gives you a new object to keep.
@@ -1107,9 +1110,16 @@ editor reads through it, so this asks for a re-read rather than opening a
 second way in.
 
 It can be called at any moment, a person holding a box on the canvas included.
-The drawing waits for the box to be let go, records the drop where it was left,
-and then draws the newest state once. A host that held its `refresh()` back
-while a pointer was down on the canvas no longer needs to.
+The drawing waits for the box to be let go, records the drop where it was left
+(as long as the held subject still has the same id after the change), and then
+draws the newest state once. A host that held its `refresh()` back while a
+pointer was down on the canvas no longer needs to.
+
+The same wait applies to everything else that changes what is drawn during a
+hold: `showView`, `setDecorations`, `select`. `onViewChange` is not held back,
+so during a hold it can name a view whose boxes are drawn only on release. A
+hold also ends when the release is never heard: the window loses focus, the
+page is hidden, or a touch is cancelled. The waiting changes are drawn then.
 
 It answers with what happened, not a boolean, because a host has to be able to
 explain the outcome to a person:

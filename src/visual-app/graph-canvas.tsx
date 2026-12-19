@@ -1813,29 +1813,76 @@ export function saveRecordNow(
   return true
 }
 
+/** Where `watchHold` listens for a release the canvas itself never hears. */
+export type HoldEnds = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
+
+/**
+ * What ends a hold besides the canvas saying `free`, and whether it is heard
+ * on the way down (capture). The pointer ones are heard on the way down so
+ * nothing on the page can swallow them. `blur` is not: heard on the way down,
+ * the window would also be told of every field inside it losing focus.
+ */
+const HOLD_ENDS: ReadonlyArray<readonly [type: string, capture: boolean]> = [
+  ['pointerup', true],
+  ['pointercancel', true],
+  ['blur', false],
+  ['visibilitychange', false],
+]
+
 /**
  * Reports when a box is taken hold of and when it is let go (#667). Held is
  * reported at once. Let go is reported after the release has finished: the
  * canvas says `free` first and `dragfree` after it, in one go, and the drop is
  * recorded on `dragfree`, so whatever waited for the release finds the drop
  * already in the record. Answers a function that stops the watching.
+ *
+ * A release the canvas never hears (a cancelled touch, the window losing focus
+ * with the button still down, the page hidden) would leave the hold on for
+ * good and nothing would be drawn again, so `ends` (the window) ends it too.
+ * Those are reported one task later, not one microtask: a real release reaches
+ * the window as `pointerup` before the canvas has said `free` and `dragfree`,
+ * in the same task, and a microtask would run between the two and draw before
+ * the drop was recorded.
  */
-export function watchHold(cy: Core, report: (held: boolean) => void): () => void {
+export function watchHold(
+  cy: Core,
+  report: (held: boolean) => void,
+  ends: HoldEnds | undefined = typeof window === 'undefined' ? undefined : window,
+): () => void {
   let held = false
   let stopped = false
+  let ending: ReturnType<typeof setTimeout> | undefined
   const say = (next: boolean): void => {
     if (stopped || next === held) return
     held = next
     report(next)
   }
-  const grab = (): void => say(true)
+  const notEnding = (): void => {
+    if (ending !== undefined) clearTimeout(ending)
+    ending = undefined
+  }
+  // A hold taken before the last one's end was reported is not ended by it.
+  const grab = (): void => {
+    notEnding()
+    say(true)
+  }
   const free = (): void => queueMicrotask(() => say(false))
+  const end = (): void => {
+    if (!held || ending !== undefined) return
+    ending = setTimeout(() => {
+      ending = undefined
+      say(false)
+    }, 0)
+  }
   cy.on('grab', 'node', grab)
   cy.on('free', 'node', free)
+  for (const [type, capture] of HOLD_ENDS) ends?.addEventListener(type, end, capture)
   return () => {
     stopped = true
+    notEnding()
     cy.off('grab', 'node', grab)
     cy.off('free', 'node', free)
+    for (const [type, capture] of HOLD_ENDS) ends?.removeEventListener(type, end, capture)
   }
 }
 

@@ -45,6 +45,40 @@ const release = (cy: cytoscape.Core, id: string): void => {
 
 const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
+/**
+ * A browser runs the waiting microtasks each time one listener of an event has
+ * returned, before the next listener is called. A real release reaches the
+ * window as `pointerup` first and the canvas's own listener after it, so this
+ * stands between the two in the tests below.
+ */
+const betweenListeners = (): Promise<void> => Promise.resolve()
+
+/**
+ * The window, as far as `watchHold` uses it: a real `EventTarget` that also
+ * keeps count of the listeners on it, by kind and by whether they hear the
+ * event on the way down.
+ */
+class Win extends EventTarget {
+  readonly on = new Map<string, number>()
+  private count(type: string, options: unknown, by: number): void {
+    const key = `${type}${options === true ? ' capture' : ''}`
+    const next = (this.on.get(key) ?? 0) + by
+    if (next === 0) this.on.delete(key)
+    else this.on.set(key, next)
+  }
+  override addEventListener(...args: Parameters<EventTarget['addEventListener']>): void {
+    this.count(args[0], args[2], 1)
+    super.addEventListener(...args)
+  }
+  override removeEventListener(...args: Parameters<EventTarget['removeEventListener']>): void {
+    this.count(args[0], args[2], -1)
+    super.removeEventListener(...args)
+  }
+  hears(type: string): void {
+    this.dispatchEvent(new Event(type))
+  }
+}
+
 interface Props {
   readonly graph: { readonly rev: number }
   readonly counts: ReadonlyMap<string, number>
@@ -57,7 +91,7 @@ interface Props {
  * drawn, and the elements effect clears and rebuilds when the graph it is
  * handed is another one. `rebuilds` counts those.
  */
-const mounted = (first: Props) => {
+const mounted = (first: Props, win?: Win) => {
   const cy = canvas()
   const arrangements = createArrangements()
   const log: string[] = []
@@ -84,11 +118,15 @@ const mounted = (first: Props) => {
     },
     () => {},
   )
-  const stop = watchHold(cy, (next) => {
-    held = next
-    log.push(next ? 'held' : 'let go')
-    render()
-  })
+  const stop = watchHold(
+    cy,
+    (next) => {
+      held = next
+      log.push(next ? 'held' : 'let go')
+      render()
+    },
+    win,
+  )
   return {
     cy,
     arrangements,
@@ -204,6 +242,165 @@ describe('watchHold', () => {
   })
 })
 
+describe('a release the canvas never hears still ends the hold (#667)', () => {
+  // Without these the hold stayed on for good and no model change was drawn
+  // again: a cancelled touch, the window losing focus with the button still
+  // down, the page hidden, and a button let go where the canvas cannot hear it.
+  for (const lost of ['pointercancel', 'blur', 'visibilitychange', 'pointerup']) {
+    it(`${lost} on the window ends it, and the change that waited is drawn once`, async () => {
+      const win = new Win()
+      const m = mounted(props(1), win)
+      m.cy.getElementById('c').emit('grab')
+      m.send(props(2))
+      expect(m.rebuilds()).toBe(0)
+
+      win.hears(lost)
+      // Not inside the event, and not in a microtask after it.
+      expect(m.log).toEqual(['held'])
+      await betweenListeners()
+      expect(m.log).toEqual(['held'])
+      await settled()
+      expect(m.log).toEqual(['held', 'let go', 'rebuilt for 2'])
+
+      // The canvas is drawing again: the next change does not wait.
+      m.send(props(3))
+      expect(m.rebuilds()).toBe(2)
+      m.dispose()
+    })
+  }
+
+  it('a real release, heard by the window first, still records the drop before anything is drawn', async () => {
+    const win = new Win()
+    const m = mounted(props(1), win)
+    const box = m.cy.getElementById('c')
+    box.emit('grab')
+    m.send(props(2))
+    box.position({ x: 777, y: 888 })
+
+    // One task: the window hears `pointerup` on the way down, then the canvas's
+    // own listener says `dragfree`. Here the canvas never says `free`, so the
+    // window is all that ends the hold.
+    win.hears('pointerup')
+    await betweenListeners()
+    box.emit('dragfree')
+    await settled()
+
+    expect(m.log).toEqual(['held', 'dropped c', 'let go', 'rebuilt for 2'])
+    expect(m.arrangements.pins('A')?.positions.c).toEqual({ x: 777, y: 888 })
+    m.dispose()
+  })
+
+  it('a real release says let go once, though the canvas and the window both heard it', async () => {
+    const win = new Win()
+    const log: string[] = []
+    const cy = canvas()
+    cy.on('dragfree', 'node', () => log.push('dragfree'))
+    const stop = watchHold(cy, (held) => log.push(held ? 'held' : 'let go'), win)
+    cy.getElementById('a').emit('grab')
+    win.hears('pointerup')
+    await betweenListeners()
+    release(cy, 'a')
+    await settled()
+    await settled()
+    expect(log).toEqual(['held', 'dragfree', 'let go'])
+    stop()
+    cy.destroy()
+  })
+
+  it('the end of one hold does not end the next, taken before that end was reported', async () => {
+    const win = new Win()
+    const log: boolean[] = []
+    const cy = canvas()
+    const stop = watchHold(cy, (held) => log.push(held), win)
+    cy.getElementById('a').emit('grab')
+    win.hears('pointerup')
+    await betweenListeners()
+    release(cy, 'a')
+    await betweenListeners()
+    expect(log).toEqual([true, false])
+    cy.getElementById('b').emit('grab')
+    await settled()
+    await settled()
+    expect(log).toEqual([true, false, true])
+    stop()
+    cy.destroy()
+  })
+
+  it('a set of boxes held together is ended once, and a second grab while held says nothing', async () => {
+    const win = new Win()
+    const log: boolean[] = []
+    const cy = canvas()
+    const stop = watchHold(cy, (held) => log.push(held), win)
+    cy.nodes().emit('grab')
+    cy.getElementById('a').emit('grab')
+    expect(log).toEqual([true])
+    win.hears('blur')
+    win.hears('pointercancel')
+    await settled()
+    await settled()
+    expect(log).toEqual([true, false])
+    // The person comes back still holding and lets go: nothing more is said,
+    // and the next hold is heard as usual.
+    cy.nodes().emit('free')
+    await settled()
+    expect(log).toEqual([true, false])
+    cy.getElementById('b').emit('grab')
+    expect(log).toEqual([true, false, true])
+    stop()
+    cy.destroy()
+  })
+
+  it('with nothing held the window says nothing, and a later hold is not cut short', async () => {
+    const win = new Win()
+    const log: boolean[] = []
+    const cy = canvas()
+    const stop = watchHold(cy, (held) => log.push(held), win)
+    win.hears('pointerup')
+    win.hears('blur')
+    cy.getElementById('a').emit('grab')
+    await settled()
+    await settled()
+    expect(log).toEqual([true])
+    stop()
+    cy.destroy()
+  })
+
+  it('listens on the window only while it watches, and says nothing once stopped', async () => {
+    const win = new Win()
+    const log: boolean[] = []
+    const cy = canvas()
+    const stop = watchHold(cy, (held) => log.push(held), win)
+    // `blur` is not heard on the way down: there the window is also told of
+    // every field inside it losing focus.
+    expect([...win.on].sort()).toEqual([
+      ['blur', 1],
+      ['pointercancel capture', 1],
+      ['pointerup capture', 1],
+      ['visibilitychange', 1],
+    ])
+    cy.getElementById('a').emit('grab')
+    win.hears('blur')
+    stop()
+    expect([...win.on]).toEqual([])
+    await settled()
+    expect(log).toEqual([true])
+    cy.destroy()
+  })
+
+  it('watches the canvas alone where there is no window', async () => {
+    expect(typeof window).toBe('undefined')
+    const log: boolean[] = []
+    const cy = canvas()
+    const stop = watchHold(cy, (held) => log.push(held))
+    cy.getElementById('a').emit('grab')
+    release(cy, 'a')
+    await settled()
+    expect(log).toEqual([true, false])
+    stop()
+    cy.destroy()
+  })
+})
+
 describe('drawnWhileHeld', () => {
   it('hands the newest props through untouched when nothing is held', () => {
     const before = props(1)
@@ -240,5 +437,7 @@ describe('the component is wired to both (#667)', () => {
     expect(SOURCE).toContain('const disposeHold = watchHold(cy, (held) => onHoldRef.current?.(held))')
     const cleanup = SOURCE.slice(SOURCE.indexOf('disposeRoutes()\n'), SOURCE.indexOf('cy.destroy()'))
     expect(cleanup).toContain('disposeHold()')
+    // In the editor the window is what ends a hold whose release is lost.
+    expect(SOURCE).toContain("ends: HoldEnds | undefined = typeof window === 'undefined' ? undefined : window,")
   })
 })
