@@ -237,6 +237,40 @@ describe('evidence overlays', () => {
     })
   })
 
+  it('does not know the id an attestation had before it carried its authority (#679)', () => {
+    const compilation = compileWorkspace([
+      {
+        path: 'checkout.yaml',
+        source:
+          'format: yarramate/v1\nid: checkout\nprofile: yarramate/core@0.1\nconcepts:\n' +
+          '  - id: pm\n    kind: stakeholder\n    name: PM\n' +
+          '  - id: api\n    kind: applicationComponent\n    name: API\n    attestations:\n' +
+          '      - topic: adequacy\n        by: pm\n        on: "2026-08-01"\n' +
+          'relationships: []\n',
+      },
+    ])
+    expect(compilation.ok).toBe(true)
+    if (!compilation.ok) return
+    const observe = (claim: string) =>
+      loadEvidence({
+        path: 'attest.evidence.yaml',
+        source:
+          'format: yarramate/evidence/v1\nid: attest\nversion: "1.0"\nprovider: repository-audit\nobservations:\n' +
+          `  - claim: ${claim}\n    result: not-observed\n    evidence:\n      uri: repo:src/x.ts\n`,
+      })
+    const evaluate = (claim: string) => {
+      const loaded = observe(claim)
+      expect(loaded.ok).toBe(true)
+      if (!loaded.ok) throw new Error('evidence did not load')
+      return evaluateEvidence(compilation.graph, loaded.evidence)
+    }
+    expect(evaluate('api~attestation-adequacy-706d').ok).toBe(true)
+    const old = evaluate('api~attestation-adequacy')
+    expect(old.ok).toBe(false)
+    if (old.ok) return
+    expect(old.diagnostics.map(({ code }) => code)).toEqual(['YM802'])
+  })
+
   it('rejects evaluating the same target more than once', () => {
     const compilation = compileWorkspace([
       {

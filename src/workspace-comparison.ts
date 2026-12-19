@@ -1,6 +1,7 @@
 import type { GraphClaim, SemanticGraph } from './compiler.js'
 import {
   ATTESTATION_PREDICATE_PREFIX,
+  attestationClaimId,
   distinctFromClaimId,
   parseAttestationClaimValue,
   presenceClaimId,
@@ -299,6 +300,21 @@ const factsOf = (
       if (claim.predicate === PRESENT_IN_PREDICATE) return presenceClaimId(owner, ref)
       if (claim.predicate === DISTINCT_FROM_PREDICATE) return distinctFromClaimId(owner, ref)
       if (claim.predicate === SUPERSEDES_PREDICATE) return supersedesClaimId(owner, ref)
+    }
+    if (
+      claim.predicate.startsWith(ATTESTATION_PREDICATE_PREFIX) &&
+      'value' in claim.object
+    ) {
+      // A sign-off's id carries its authority (ADR 0172), so an authority that
+      // was renamed renames the id.
+      const parsed = parseAttestationClaimValue(claim.object.value)
+      if (parsed !== undefined) {
+        return attestationClaimId(
+          owner,
+          claim.predicate.slice(ATTESTATION_PREDICATE_PREFIX.length),
+          through(parsed.by),
+        )
+      }
     }
     if (claim.predicate === SUPERSEDES_RESPECT_PREDICATE) {
       const base = claim.id.endsWith(SUPERSEDES_RESPECT_SUFFIX)

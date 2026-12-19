@@ -209,7 +209,15 @@ export function buildGovernanceLog(
       if (!('value' in claim.object)) continue
       const parts = parseAttestationClaimValue(claim.object.value)
       if (parts === undefined) continue
-      if (latest === null || parts.on >= latest.on) {
+      // The latest day wins, whichever authority gave it. On one day the
+      // authority that sorts first wins, so the answer never depends on the
+      // order two claims happen to be listed in; the very same entry twice
+      // (only a graph built by hand has that) keeps the later claim, as before.
+      if (
+        latest === null ||
+        parts.on > latest.on ||
+        (parts.on === latest.on && parts.by <= latest.by)
+      ) {
         latest = { topic, on: parts.on, by: parts.by, source: citation(claim) }
       }
     }

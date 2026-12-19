@@ -28,6 +28,7 @@ import patternSchema from '../schema/yarramate-pattern.schema.json' with {
 }
 import {
   ATTESTATION_PREDICATE_PREFIX,
+  attestationClaimId,
   attestationClaimValue,
   distinctFromClaimId,
   presenceClaimId,
@@ -2916,6 +2917,8 @@ function compileWorkspaceResolved(
       // An attestation is a recorded judgment, not content the engine
       // evaluates: the claim's existence is what triggers can see, and
       // revocation is deletion, reviewed at the Git boundary.
+      // Who has already stood behind which topic on this concept (YM317).
+      const attestedBy = new Map<string, string>()
       for (const [attestationIndex, attestation] of (
         concept.attestations ?? []
       ).entries()) {
@@ -2939,8 +2942,33 @@ function compileWorkspaceResolved(
             column: source.column,
           })
         }
+        if (conceptByQualifiedId.has(authority)) {
+          // An authority stands behind a topic once; signing again changes the
+          // day of the entry that is there. Anchored at the repeat and naming
+          // the first, as YM314 and YM316 are. Whatever the day or recorder.
+          const byPointer = `/concepts/${index}/attestations/${attestationIndex}/by`
+          const byLocation = location(
+            ['concepts', index, 'attestations', attestationIndex, 'by'],
+            byPointer,
+          )
+          const identity = `${attestation.topic} ${authority}`
+          const first = attestedBy.get(identity)
+          if (first !== undefined) {
+            diagnostics.push({
+              severity: 'error',
+              code: 'YM317',
+              message: `Concept "${concept.id}" records topic "${attestation.topic}" by "${attestation.by}" more than once in attestations (first at ${first}); an authority stands behind a topic once, so change the day of the entry that is there`,
+              path: input.path,
+              pointer: byPointer,
+              line: byLocation.line,
+              column: byLocation.column,
+            })
+            continue
+          }
+          attestedBy.set(identity, `${byLocation.line}:${byLocation.column}`)
+        }
         claims.push({
-          id: `${subject}~attestation-${attestation.topic}`,
+          id: attestationClaimId(subject, attestation.topic, authority),
           subject,
           predicate: `${ATTESTATION_PREDICATE_PREFIX}${attestation.topic}`,
           object: {

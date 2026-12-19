@@ -148,6 +148,65 @@ describe('apply command', () => {
     expect(check.exitCode).toBe(0)
   })
 
+  describe('attestations from two authorities on one topic (#679)', () => {
+    const operation = (extra: string) =>
+      'format: yarramate/operations/v1\noperations:\n' +
+      '  - op: update-concept\n    document: architecture/main.yaml\n    concept:\n      id: user\n' +
+      extra
+    const entryOf = (by: string, on: string) =>
+      `        - topic: adequacy\n          by: ${by}\n          recordedBy: agent-under-test\n          on: "${on}"\n`
+    const run = (source: string) => {
+      writeFileSync(join(workspace, 'operations.yaml'), source, 'utf8')
+      return runCli(['apply', 'operations.yaml', 'workspace.yaml'], workspace)
+    }
+    const main = () => readFileSync(join(workspace, 'architecture/main.yaml'), 'utf8')
+
+    it('appends a second authority beside the first; both stay', () => {
+      expect(run(operation('      attestations:\n' + entryOf('reviewer', '2026-08-01'))).exitCode).toBe(0)
+      expect(run(operation('      attestations:\n' + entryOf('user', '2026-08-02'))).exitCode).toBe(0)
+      expect(main()).toContain('by: reviewer')
+      expect(main()).toContain('by: user')
+      expect(runCli(['check', 'workspace.yaml'], workspace).exitCode).toBe(0)
+    })
+
+    it('refuses a repeat by the same authority and applies nothing, whatever the day', () => {
+      expect(run(operation('      attestations:\n' + entryOf('reviewer', '2026-08-01'))).exitCode).toBe(0)
+      const before = main()
+      const repeated = run(operation('      attestations:\n' + entryOf('reviewer', '2026-09-09')))
+      expect(repeated.exitCode).toBe(1)
+      expect(repeated.stdout).toContain('YM317')
+      expect(main()).toBe(before)
+      // One batch that carries the repeat refuses as a whole, the valid operation in it included.
+      const batchRepeat = run(
+        operation(
+          '      description: Changed in the same batch.\n      attestations:\n' +
+            entryOf('user', '2026-08-03') +
+            entryOf('user', '2026-08-04'),
+        ),
+      )
+      expect(batchRepeat.exitCode).toBe(1)
+      expect(main()).toBe(before)
+    })
+
+    it('changes one authority\'s day by clearing and writing both again, and the other keeps its id', () => {
+      expect(
+        run(operation('      attestations:\n' + entryOf('reviewer', '2026-08-01') + entryOf('user', '2026-08-02'))).exitCode,
+      ).toBe(0)
+      const clear = run(
+        'format: yarramate/operations/v1\noperations:\n' +
+          '  - op: update-concept\n    document: architecture/main.yaml\n    concept:\n      id: user\n    remove:\n      - attestations\n' +
+          '  - op: update-concept\n    document: architecture/main.yaml\n    concept:\n      id: user\n      attestations:\n' +
+          entryOf('reviewer', '2026-08-01') +
+          entryOf('user', '2026-09-09'),
+      )
+      expect(clear.stderr + clear.stdout).not.toContain('YM317')
+      expect(clear.exitCode).toBe(0)
+      expect(main()).toContain('2026-09-09')
+      expect(main()).not.toContain('2026-08-02')
+      expect(runCli(['check', 'workspace.yaml'], workspace).exitCode).toBe(0)
+    })
+  })
+
   it('rejects the whole batch when any operation would not compile', () => {
     writeFileSync(
       join(workspace, 'operations.yaml'),

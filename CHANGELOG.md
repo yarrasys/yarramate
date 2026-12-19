@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+### Attestation claim ids changed: each sign-off now has its own identity (#679)
+
+**fix:** an attestation's claim id was `<subject>~attestation-<topic>`, so two
+authorities who each signed off one topic of one concept got the same id, and
+anything matching claims by id kept one and lost the other. The id is now
+`<subject>~attestation-<topic>-<hex of the authority>`: a sign-off is its
+subject, its topic and its authority. This is a compiler defect fix under the
+Compatibility clause of `docs/SEMANTIC-GRAPH.md` (ADR 0172), and it changes
+every attestation claim id in every graph.
+
+- **What did not change:** the predicate `yarramate/attestation/<topic>`, the
+  packed value (`<authority> <day>[ <recorder>]`), the claim's subject and where
+  it was written. Every other claim id is unchanged, and so is every report
+  (RTM, governance, responsibility, markdown, briefs, `ask`, `interrogate`,
+  `reconcile`) wherever it does not print an attestation claim id; `ask` prints
+  one when its answer cites an attestation. One ordering can move: claims are
+  sorted by id, so on a concept with two topics where one is the other plus a
+  hyphen and a digit below 6 or another hyphen (`review` and `review-2`), the
+  two attestations swap places wherever they are listed in claim order.
+- **What must be read again:** anything that stored or targeted an attestation
+  claim id. An evidence observation with `claim: <subject>~attestation-<topic>`
+  now fails with `YM802` (the claim does not exist): point it at the new id,
+  which ends in `-<hex>`. A ledger keyed by claim id, or a graph snapshot taken
+  before this change, holds the old form. Comparing a graph from before with one
+  from after reads every attestation as removed and added.
+- **How to tell the new form:** the id ends in `-` and the lowercase hex of the
+  authority's id (`pm` is `706d`).
+- **`YM317`, new:** a second entry by the same authority on the same topic of
+  one concept is refused, whatever its day or recorder, anchored at the repeat's
+  `by` and naming the first. Before, the compiler wrote both under one id. To
+  change the day, change the entry that is there. A document with such a repeat
+  compiled before and does not now.
+- **Two authorities on one topic** compile to two claims. `missing-attestation`
+  stays satisfied by one authority; that is the rule. `stale-attestation` and
+  `unconfirmed-attestation` report one finding per entry, ordered by topic, then
+  authority, then day. The governance log's latest review is the latest day,
+  and on one day the authority that sorts first.
+- `compareWorkspaces` re-derives the id under a move, so an authority renamed
+  with its move passed costs no fact, and a changed day by one authority is one
+  changed fact.
+
 ## 1.47.0
 
 ### `compareWorkspaces` compares two compiled graphs claim by claim (#677)
