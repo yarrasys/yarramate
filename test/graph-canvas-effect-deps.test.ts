@@ -425,3 +425,25 @@ describe('a filter answer is settled against the ask that carried its Responsibi
     expect(fn.indexOf('arrangements.snapshot(view)')).toBeLessThan(fn.indexOf('arrangements.pinWhole(view)'))
   })
 })
+
+// #655: the hold, the reporter and the open-view rules are tested by behaviour
+// in visual-open-view.test.ts. What cannot be had that way is the ORDER of two
+// effects in the shell, which nothing mounts, so it is pinned here.
+describe('the host is told which view is open from one effect, after the opening-view effect (#655)', () => {
+  const APP = readFileSync(new URL('../src/visual-app/App.tsx', import.meta.url), 'utf8')
+
+  it('declares the reporting effect after the effect that applies the host\'s opening view, and runs it every render', () => {
+    const opening = APP.indexOf('holdOpening(viewReport, state, initialView);')
+    const reporting = APP.indexOf('viewReport.see(openViewOf(state));')
+    expect(opening).toBeGreaterThan(-1)
+    expect(reporting).toBeGreaterThan(opening)
+    // No dependency list: a title that changed under the same id must reach the
+    // comparison too.
+    expect(APP.slice(reporting, reporting + 80)).toContain('});')
+    expect(APP).toContain('(error) => reportHostFailure(error)')
+  })
+
+  it('hands the handle the reporter\'s own last value, so view() and the callback cannot disagree', () => {
+    expect(APP).toContain('() => viewReport.current(),')
+  })
+})

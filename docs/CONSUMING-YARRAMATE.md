@@ -755,6 +755,43 @@ editor opens where it always has. A page that deep-links into the editor
 (`/editor?view=current-state`) passes what its URL says here rather than
 reaching for the rail.
 
+To know which view is open, pass `onViewChange(view)` at mount, or read
+`view()` from the handle (#655). Both give `{ viewId, title }`:
+
+```ts
+const editor = mountEditor(element, {
+  store,
+  workspace,
+  onViewChange: ({ viewId, title }) => markInMyMenu(viewId, title),
+})
+editor.view() // { viewId: 'current-state', title: 'Current state' }, or null before the first view is shown
+```
+
+- `viewId: null` means no saved view is open. That covers "All subjects", a
+  query an agent applied from the chat, and a view the model no longer lists
+  (the editor still draws its last picture; you are told `null`). A focus does
+  not change it: while "Focus on this" narrows the canvas, `viewId` still names
+  the view it came from, and the callback is silent for the focus and for
+  clearing it. Editing the query in the Query tab does not change it either:
+  the view is still the open one, though the canvas then draws the edited
+  query, not the saved one, and nothing is told. Once the editor has asked for
+  its first view, a filter answer your host pushes that the editor did not ask
+  for is not reported: `view()` keeps its value. `title` is the one the tree shows, the id for a view with no title,
+  and `"All subjects"` for `null`.
+- You are told when the view is shown, not when it is asked for: its boxes are
+  on the canvas, though their positions may still be settling. The first call
+  comes once, with the first view shown, and it waits for the `view` option
+  when you passed one. After that, one call per change and none when nothing
+  changed. A view you open with `showView`, one the reviewer picks, a new view
+  saved from the editor and shown, and a rename of the open view are all told.
+  A view asked for and then another before the first is drawn is told once.
+- `view()` answers what the callback last said, so the two never disagree, and
+  `null` before the first view is shown and after `unmount`. The callback is
+  never called after `unmount`. Each call gives you a new object to keep.
+- A callback that throws is reported with `reportError` (the console where the
+  page has none) and the editor carries on. Calling `showView` from inside the
+  callback is fine: it is told for the view it opened, once.
+
 The viewer also accepts per-subject marks
 (ADR 0119): pass
 `decorations: { [subjectId]: 'added' | 'removed' | 'changed' }` — concepts and

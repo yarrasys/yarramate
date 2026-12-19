@@ -170,6 +170,7 @@ describe('mountEditorWith', () => {
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
       saveLayout: vi.fn(() => true),
+      view: vi.fn(() => null),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -204,6 +205,7 @@ describe('mountEditorWith', () => {
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
       saveLayout: vi.fn(() => true),
+      view: vi.fn(() => null),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -231,6 +233,7 @@ describe('mountEditorWith', () => {
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
       saveLayout: vi.fn(() => true),
+      view: vi.fn(() => null),
     })
 
     // The named documents are what a host puts in front of a reviewer, so
@@ -252,6 +255,7 @@ describe('mountEditorWith', () => {
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
       saveLayout: vi.fn(() => true),
+      view: vi.fn(() => null),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -285,6 +289,7 @@ describe('mountEditorWith', () => {
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
       saveLayout: vi.fn(() => true),
+      view: vi.fn(() => null),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -313,6 +318,7 @@ describe('mountEditorWith', () => {
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(),
       saveLayout: vi.fn(() => true),
+      view: vi.fn(() => null),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
     expect(editor.saveLayout()).toBe(true)
@@ -342,6 +348,7 @@ describe('mountEditorWith', () => {
       stagedCount: vi.fn(() => 0),
       fit: vi.fn(() => 'leaked' as unknown as void),
       saveLayout: vi.fn(() => true),
+      view: vi.fn(() => null),
     }
     onReadyOf(root.render.mock.calls[0]!)(pointer)
 
@@ -447,6 +454,17 @@ describe('editorPointerFor', () => {
     const reading = editorPointerFor(() => viewer, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), save)
     expect(reading.saveLayout()).toBe(false)
     expect(save).toHaveBeenCalledOnce()
+  })
+
+  it('reads the open view from the shell, a viewer too, and answers null with none (#655)', () => {
+    const context: EditorPointerContext = {
+      graph, readOnly: true, stagedPins: {}, views: [],
+      workspace: createVisualWorkspaceState(1280, 800), stagedCount: 0,
+    }
+    const open = { viewId: 'apps', title: 'Applications' }
+    const pointer = editorPointerFor(() => context, vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), () => open)
+    expect(pointer.view()).toEqual(open)
+    expect(editorPointerFor(() => context, vi.fn(), vi.fn(), vi.fn(), vi.fn()).view()).toBeNull()
   })
 
   it("fits through the canvas's own fit, in a viewer too, and does nothing with none (#619)", () => {
@@ -1047,6 +1065,7 @@ describe('the pane and staged half of the handle (#619)', () => {
           initialPanes?: Partial<EditorPanes>
           onPanesChange?: (panes: EditorPanes) => void
           onStagedChange?: (count: number) => void
+          onViewChange?: (view: { viewId: string | null; title: string }) => void
         }
       }
     ).props
@@ -1063,6 +1082,7 @@ describe('the pane and staged half of the handle (#619)', () => {
     stagedCount: vi.fn(() => staged),
     fit: vi.fn(),
     saveLayout: vi.fn(() => true),
+    view: vi.fn(() => null),
   })
 
   it('threads the panes and both callbacks to the shell, from either options form', () => {
@@ -1082,6 +1102,45 @@ describe('the pane and staged half of the handle (#619)', () => {
       expect(appProps(index).onPanesChange).toBe(onPanesChange)
       expect(appProps(index).onStagedChange).toBe(onStagedChange)
     }
+  })
+
+  it('threads onViewChange to the shell, from either options form (#655)', () => {
+    const onViewChange = vi.fn()
+    mountEditorWith({} as Element, host, { onViewChange })
+    mountEditor({} as Element, {
+      store: { read: () => undefined, writeAll: () => ({ ok: true, revisions: new Map() }) } as unknown as SourceStore,
+      workspace: { id: 'w', documents: [], profiles: [], projections: [], adapterMappings: [], patterns: [], evidence: [], contracts: [] } as unknown as ResolvedWorkspace,
+      onViewChange,
+    })
+    for (const index of [0, 1]) {
+      expect(appProps(index).onViewChange).toBe(onViewChange)
+    }
+  })
+
+  it('reads the open view through the pointer, null before the shell and after unmount, a fresh object each time (#655)', () => {
+    const editor = mountEditorWith({} as Element, host, sections)
+    expect(editor.view()).toBeNull()
+    const open = { viewId: 'apps', title: 'Applications' }
+    const pointer = {
+      select: vi.fn(() => true),
+      openDraft: vi.fn(() => true),
+      startConnection: vi.fn(() => true),
+      showView: vi.fn(() => true),
+      setDecorations: vi.fn(() => true),
+      stagedPins: vi.fn(() => ({})),
+      panes: vi.fn(() => PANES),
+      setPanes: vi.fn(() => true),
+      stagedCount: vi.fn(() => 0),
+      fit: vi.fn(),
+      saveLayout: vi.fn(() => true),
+      view: vi.fn(() => ({ ...open })),
+    }
+    onReadyOf(root.render.mock.calls[0]!)(pointer)
+    expect(editor.view()).toEqual(open)
+    expect(editor.view()).not.toBe(editor.view())
+    editor.unmount()
+    expect(editor.view()).toBeNull()
+    expect(pointer.view).toHaveBeenCalledTimes(3)
   })
 
   it('answers the opening panes and nothing staged before the shell is ready', () => {

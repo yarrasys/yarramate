@@ -8,6 +8,7 @@ import {
   type RefreshOutcome,
 } from './local-host.js'
 import type { DecorationMap } from './graph-canvas.js'
+import type { OpenView } from './state.js'
 import type { EditorHost } from './editor-host.js'
 import {
   installLayoutEngine,
@@ -112,6 +113,28 @@ export interface MountOptions extends LocalHostOptions {
    * act as soon as it can waits on this rather than polling them.
    */
   readonly onFirstModel?: () => void
+  /**
+   * Told which view is open (#655): once, with the first view shown, then once
+   * per change. `viewId` is a saved view's id, or `null` when no saved view is
+   * open: "All subjects", a query an agent applied from the chat, or a view the
+   * model no longer lists. A focus ("Focus on this") does not change it:
+   * `viewId` keeps naming the view it came from and nothing is told for the
+   * focus or for clearing it. Nor does editing the query in the Query tab: the
+   * view is still the open one, though the canvas then draws the edited query,
+   * and nothing is told. Once the editor has asked for its first view, a
+   * filter answer the host pushes that the editor did not ask for is not
+   * reported. `title` is the title the tree shows (the id
+   * for a view with none), `"All subjects"` for `null`.
+   *
+   * Told when the view is SHOWN (its boxes are on the canvas; their positions
+   * may still be settling), not when it is asked for: a view the host opened
+   * with `showView` and one the reviewer picked are told alike, a view asked
+   * for and then another before the first is drawn is told once, for the
+   * second, and a rename of the open view is told. Never called after
+   * `unmount`. The object is yours to keep. A callback that throws is reported
+   * (`reportError`, else the console) and does not stop the editor.
+   */
+  readonly onViewChange?: (view: OpenView) => void
   /**
    * The view to open on once the model arrives (#523, ADR 0152): a projection
    * id from the workspace. Applied once, through the same navigation the rail
@@ -270,6 +293,13 @@ export interface MountedEditor {
    */
   readonly fit: () => void
   /**
+   * The view that is open, as `onViewChange` last told it (#655): the same
+   * shape, a fresh object each call, so the two never disagree. `null` before
+   * the first model is shown, and after `unmount`. Reading, so a viewer
+   * answers it.
+   */
+  readonly view: () => OpenView | null
+  /**
    * Saves the open view's arrangement (#642, ADR 0170), through the same
    * `layout.save` a drag's save goes through: the view's arrangement record,
    * every box in it, with the folds in force. A view nobody has dragged on is
@@ -425,6 +455,7 @@ const mountOver = (
       panesKey: options.panesKey,
       onPanesChange: options.onPanesChange,
       onStagedChange: options.onStagedChange,
+      onViewChange: options.onViewChange,
     },
   )
   if (engine === undefined) return mounted
@@ -450,7 +481,7 @@ const renderShell = (
   branding?: Branding,
   panes: Pick<
     MountOptions,
-    'panes' | 'panesKey' | 'onPanesChange' | 'onStagedChange'
+    'panes' | 'panesKey' | 'onPanesChange' | 'onStagedChange' | 'onViewChange'
   > = {},
 ): MountedEditor => {
   // What `panes()` answers before the shell has rendered: the state it opens
@@ -486,6 +517,7 @@ const renderShell = (
       onDelegateQuestion={onDelegateQuestion}
       initialView={view}
       onFirstModel={onFirstModel}
+      onViewChange={panes.onViewChange}
       branding={branding}
       initialPanes={panes.panes}
       panesKey={panes.panesKey}
@@ -510,6 +542,7 @@ const renderShell = (
       bridge.current?.fit()
     },
     saveLayout: () => bridge.current?.saveLayout() ?? false,
+    view: () => bridge.current?.view() ?? null,
     select: (subjectId) => bridge.current?.select(subjectId) ?? false,
     openDraft: (options) => bridge.current?.openDraft(options) ?? false,
     startConnection: (fromSubjectId) =>
@@ -536,6 +569,7 @@ const isLocalHost = (host: EditorHost): host is LocalEditorHost =>
 
 export type { EditorHost, EditorHostEvents } from './editor-host.js'
 export type { DecorationMap, DecorationMark } from './graph-canvas.js'
+export type { OpenView } from './state.js'
 export type {
   LocalEditorHost,
   LocalHostOptions,

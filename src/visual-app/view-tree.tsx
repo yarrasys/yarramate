@@ -14,6 +14,7 @@ import {
   type ViewTreeRow,
 } from "./view-tree-model.js";
 import { countMatchingSubjects } from "../subject-filter.js";
+import { ALL_SUBJECTS_TITLE } from "./state.js";
 
 /**
  * The rail: the saved views and the whole model, as one tree.
@@ -30,7 +31,7 @@ import { countMatchingSubjects } from "../subject-filter.js";
  * uses and what its tests can read.
  */
 
-const ALL_SUBJECTS_LABEL = "All subjects";
+const ALL_SUBJECTS_LABEL = ALL_SUBJECTS_TITLE;
 
 const CHEVRON_OPEN = "M2 3.5 5 6.5 8 3.5";
 const CHEVRON_CLOSED = "M3.5 2 6.5 5 3.5 8";
