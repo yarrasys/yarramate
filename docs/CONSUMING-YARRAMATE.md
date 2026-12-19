@@ -774,9 +774,9 @@ editor.view() // { viewId: 'current-state', title: 'Current state' }, or null be
   the view it came from, and the callback is silent for the focus and for
   clearing it. Editing the query in the Query tab does not change it either:
   the view is still the open one, though the canvas then draws the edited
-  query, not the saved one, and nothing is told. A filter answer your host
-  pushes that the editor did not ask for is not reported: `view()` keeps its
-  value. `title` is the one the tree shows, the id for a view with no title,
+  query, not the saved one, and nothing is told. Once the editor has asked for
+  its first view, a filter answer your host pushes that the editor did not ask
+  for is not reported: `view()` keeps its value. `title` is the one the tree shows, the id for a view with no title,
   and `"All subjects"` for `null`.
 - You are told when the view is shown, not when it is asked for: its boxes are
   on the canvas, though their positions may still be settling. The first call

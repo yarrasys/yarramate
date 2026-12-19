@@ -15,8 +15,9 @@ handle with `view()`; both give `{ viewId: string | null, title: string }`.
   naming the view it came from, and nothing is told for the focus or for
   clearing it. Editing the query in the Query tab does not change it either:
   the view is still the open one, though the canvas then draws the edited query,
-  not the saved one, and nothing is told. A filter answer your host pushes that
-  the editor did not ask for is not reported, and `view()` keeps its value.
+  not the saved one, and nothing is told. Once the editor has asked for its
+  first view, a filter answer your host pushes that the editor did not ask for
+  is not reported, and `view()` keeps its value.
   `title` is what the tree shows (the id for a view with no title), and `"All
   subjects"` for `null`.
 - It is told when the view is shown, not when it is asked for: its boxes are on

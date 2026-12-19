@@ -121,8 +121,9 @@ export interface MountOptions extends LocalHostOptions {
    * `viewId` keeps naming the view it came from and nothing is told for the
    * focus or for clearing it. Nor does editing the query in the Query tab: the
    * view is still the open one, though the canvas then draws the edited query,
-   * and nothing is told. A filter answer the host pushes that the editor did
-   * not ask for is not reported. `title` is the title the tree shows (the id
+   * and nothing is told. Once the editor has asked for its first view, a
+   * filter answer the host pushes that the editor did not ask for is not
+   * reported. `title` is the title the tree shows (the id
    * for a view with none), `"All subjects"` for `null`.
    *
    * Told when the view is SHOWN (its boxes are on the canvas; their positions
