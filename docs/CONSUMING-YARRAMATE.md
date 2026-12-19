@@ -650,6 +650,23 @@ through your store's `writeAll`, and the host reads it back on the next mount
 the path by name without listing it is enough; a store that refuses the path
 loses the drag, silently, since presentation never fails a session.
 
+On a store other writers share, the local host does not overwrite a layout file
+it has not read (#665). The save names the revision the host **last read or
+wrote** for that file (at mount, at a `refresh()` that applied, after its own
+save), and a file that did not exist is create-only; two saves from this editor
+in a row never conflict. If the file moved since, the store refuses and nothing
+is written: the host answers `layout-save-result` with `ok: false` and the
+message `The layout of "<id>" was changed elsewhere, so this save was not
+written. Nothing was overwritten.` (the editor shows it as its layout notice),
+reads that one file again and sends a `model` frame carrying it. The reviewer
+sees the other writer's arrangement, with the boxes they have dropped since
+that save still in place, and their next drag lands knowing what it replaces.
+The refused save is not tried again. A host that never calls `refresh()` is
+not left refusing: the re-read after a refusal is what brings it up to date.
+A `createLocalHost` you pass to `mountEditorWith` behaves the same. A host you
+write yourself decides this for itself, and the session server writes the file
+directly, so none of it applies there.
+
 The write follows the drop by half a second, so one drag move after another
 saves once. A drag still inside that half second when you call `unmount()`, or
 when the person opens another view, is written then and not dropped (#641): on
@@ -667,7 +684,8 @@ pinned, and a drop moves the boxes dropped. So a save no longer depends on what
 the canvas was doing when it was sent: a layout still running, a rebuild, a
 quick filter or another view's picture on screen make no difference to what is
 written. A drag that a host refused stays on screen and goes out again with the
-next save. The frames and the sidecar are unchanged, and a save of a view that
+next save, except where the refusal is a layout conflict on the local host (see
+above): there the other writer's arrangement is delivered and replaces it. The frames and the sidecar are unchanged, and a save of a view that
 drew no routes carries none, as before. A host may notice:
 
 - A save can name a view the person has just left. It is the view that was
@@ -894,7 +912,15 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
     or an edited query does not narrow it either: the whole view is saved.
   - A drag still waiting out its half second is sent by the call and does not
     send again. Calling it twice sends twice. A host that reads the file back
-    (`refresh()` right after, or after every save) changes nothing it holds.
+    (`refresh()` right after, or after every save) changes nothing it holds:
+    the local host's own `refresh()` does exactly that, and what it reads is
+    what was saved.
+  - It answers `true` when the save was handed to a connected host, not when the
+    file was written. On a store other writers share, the local host can refuse
+    a save whose file moved since it last read it (see above): the answer was
+    still `true`, and the refusal arrives after it as the editor's layout notice
+    and a `model` frame with the other writer's arrangement. A host that needs
+    to know the save landed has no frame to wait on beyond that; read the store.
   - The folds in force go out with it. So it is also a way to save a fold made
     without a drag, which a drag alone does not (#658).
 - `panes()` reports the state, not what is drawn. Below 900px (the window's
@@ -1010,9 +1036,12 @@ silently would be worse still, since those pins are the precondition that stops
 one author overwriting another. Refusing at the moment of divergence is the
 earliest honest answer.
 
-After `{ applied: true }` the canvas follows the store: documents, profiles and
-the list of views. A view another writer changed (its title, its query) or
-deleted is taken in by every refresh, with nothing to configure; the open view's
+After `{ applied: true }` the canvas follows the store: documents, profiles, the
+list of views and each view's saved layout (#665). A layout file another writer
+changed is shown, under the boxes the reviewer has dropped and not yet saved,
+which stay; one they deleted is gone from the host's copy; and a refresh right
+after your own save changes nothing on screen. A view another writer changed
+(its title, its query) or deleted is taken in by every refresh, with nothing to configure; the open view's
 changed query is asked again. A view or document another writer ADDED is found
 only if the host says where to look, with `resolveWorkspace`, called at the start
 of each refresh and replacing the workspace for the rest of the session:
@@ -1035,10 +1064,10 @@ mutated: a refused refresh leaves the host holding what it held, and an object
 changed in place would stand anyway. A resolver that throws, or returns
 something that is not a workspace, refuses the refresh (`refused`, diagnostic
 `YMVS320`). One whose answer no longer names a document or view that staged work
-pins is refused as `staged-against-changed-documents`, naming it. Layout files
-are not re-read by `refresh()` yet (#665). A
-view the editor created itself stays even where the manifest's patterns do not
-reach it, and a view file that exists but does not load (a writer caught
+pins is refused as `staged-against-changed-documents`, naming it. A view that
+leaves takes its held layout with it; its layout file, if another writer left
+one, stays. A view you delete through the editor takes its layout file with it. A view the
+editor created itself stays even where the manifest's patterns do not reach it, and a view file that exists but does not load (a writer caught
 mid-save) keeps its last good summary. If the view that is open is gone, the
 editor falls back to "All subjects" and `onViewChange` says `viewId: null`.
 A refresh is all or nothing: one that is refused, or that finds staged work

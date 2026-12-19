@@ -1,0 +1,454 @@
+import { parse } from 'yaml'
+import { describe, expect, it } from 'vitest'
+import { createLocalHost } from '../src/host/local-host.js'
+import type {
+  PendingWrite,
+  SourceStore,
+  StoredSource,
+  WriteOutcome,
+} from '../src/source-store.js'
+import type { ResolvedWorkspace } from '../src/workspace.js'
+import type { VisualServerFrame } from '../src/adapters/visual/wire.js'
+import type { VisualBrowserInput } from '../src/adapters/visual/protocol-contract.js'
+
+/**
+ * The local host and the layout files it shares with other writers (#665).
+ * `refresh()` reads them again with the views; a save names the revision the
+ * host LAST read or wrote, so another writer's arrangement is never replaced
+ * without the reviewer being shown it; a view deleted through the editor takes
+ * its layout file with it.
+ */
+
+const MAIN = `format: yarramate/v1
+id: main
+profile: yarramate/core@0.1
+concepts:
+  - id: checkout
+    kind: applicationComponent
+    name: Checkout
+  - id: ledger
+    kind: applicationComponent
+    name: Ledger
+  - id: teller
+    kind: businessActor
+    name: Teller
+relationships:
+  - id: checkout-serves-teller
+    kind: serving
+    from: checkout
+    to: teller
+`
+const proj = (id: string, title: string, kinds: string): string =>
+  `format: yarramate/projection/v1\nid: ${id}\nversion: "1.0"\nquery:\n  kinds: [${kinds}]\npresentation:\n  title: ${title}\n`
+const APPS = proj('apps', 'Applications', 'yarramate/core@0.1#applicationComponent')
+const ACTORS = proj('actors', 'Actors', 'yarramate/core@0.1#businessActor')
+const SIDECAR = (id: string): string => `.yarramate/visual-layout/${id}.yaml`
+const sidecar = (id: string, positions: Record<string, { x: number; y: number }>): string =>
+  [
+    'format: yarramate/visual-layout/v1',
+    `projectionId: ${id}`,
+    'positions:',
+    ...Object.entries(positions).map(([box, { x, y }]) => `  ${box}: { x: ${x}, y: ${y} }`),
+    '',
+  ].join('\n')
+
+const FILES: Readonly<Record<string, string>> = {
+  'architecture/main.yaml': MAIN,
+  'projections/apps.yaml': APPS,
+  'projections/actors.yaml': ACTORS,
+}
+const WORKSPACE: ResolvedWorkspace = {
+  id: 'embedded',
+  documents: ['architecture/main.yaml'],
+  profiles: [],
+  projections: ['projections/apps.yaml', 'projections/actors.yaml'],
+  adapterMappings: [],
+  patterns: [],
+  evidence: [],
+  contracts: [],
+}
+
+/** A store over a Map whose revisions are counters, and which keeps every batch it was asked. */
+const memoryStore = (files: Readonly<Record<string, string>>) => {
+  const held = new Map(Object.entries(files))
+  const revisions = new Map<string, string>([...held.keys()].map((path) => [path, '1']))
+  const batches: PendingWrite[][] = []
+  const store: SourceStore = {
+    list: () => [...held.keys()],
+    read: (path: string): StoredSource | undefined => {
+      const source = held.get(path)
+      return source === undefined ? undefined : { source, revision: revisions.get(path) ?? '1' }
+    },
+    writeAll: (writes): WriteOutcome => {
+      batches.push([...writes])
+      for (const write of writes) {
+        const current = held.has(write.path) ? (revisions.get(write.path) ?? '1') : null
+        if (current !== write.expected) {
+          return { ok: false, conflicts: [{ path: write.path, reason: 'changed' }] }
+        }
+      }
+      const landed = new Map<string, string>()
+      for (const write of writes) {
+        if (write.source === null) {
+          held.delete(write.path)
+          revisions.delete(write.path)
+          continue
+        }
+        const next = String(Number(revisions.get(write.path) ?? '0') + 1)
+        held.set(write.path, write.source)
+        revisions.set(write.path, next)
+        landed.set(write.path, next)
+      }
+      return { ok: true, revisions: landed }
+    },
+  }
+  /** Another writer: unconditional, as a person with an editor or a git checkout is. */
+  const elsewhere = (path: string, source: string | null): void => {
+    if (source === null) {
+      held.delete(path)
+      revisions.delete(path)
+      return
+    }
+    held.set(path, source)
+    revisions.set(path, String(Number(revisions.get(path) ?? '0') + 1))
+  }
+  return { store, held, batches, elsewhere }
+}
+
+const input = (type: VisualBrowserInput['type'], payload: unknown): VisualBrowserInput =>
+  ({ type, lastAcknowledgedSequence: 0, payload }) as VisualBrowserInput
+
+const start = (
+  files: Readonly<Record<string, string>> = FILES,
+  resolveWorkspace?: () => ResolvedWorkspace,
+) => {
+  const backing = memoryStore(files)
+  const host = createLocalHost({
+    store: backing.store,
+    workspace: WORKSPACE,
+    ...(resolveWorkspace === undefined ? {} : { resolveWorkspace }),
+  })
+  const frames: VisualServerFrame[] = []
+  host.open({
+    frame: (frame) => frames.push(frame),
+    connected: () => {},
+    lost: () => {},
+    session: () => ({ lastSequence: 0, closed: false }),
+  })
+  const save = (id: string, positions: Record<string, { x: number; y: number }>) => {
+    const before = frames.length
+    host.send(input('layout.save', { projectionId: id, positions }))
+    return frames.slice(before)
+  }
+  const models = () => frames.filter((f) => f.kind === 'model')
+  const lastModel = () => {
+    const frame = models().at(-1)
+    if (frame?.kind !== 'model') throw new Error('no model frame')
+    return frame.model
+  }
+  return { ...backing, host, frames, save, models, lastModel }
+}
+
+const result = (frames: readonly VisualServerFrame[]) => {
+  const frame = frames.find((f) => f.kind === 'layout-save-result')
+  if (frame?.kind !== 'layout-save-result') throw new Error('no layout-save-result')
+  return frame.result
+}
+const A = { checkout: { x: 10, y: 20 }, ledger: { x: 30, y: 40 } }
+const B = { checkout: { x: 111, y: 222 }, ledger: { x: 333, y: 444 } }
+const C = { checkout: { x: 5, y: 6 }, ledger: { x: 7, y: 8 } }
+const REFUSED = (id: string) =>
+  `The layout of "${id}" was changed elsewhere, so this save was not written. Nothing was overwritten.`
+
+describe('a save names the revision it last read (#665)', () => {
+  it('the first save of a view with no file is create-only', () => {
+    const { save, batches } = start()
+    expect(result(save('apps', A)).ok).toBe(true)
+    expect(batches.at(-1)?.[0]).toMatchObject({ path: SIDECAR('apps'), expected: null })
+  })
+
+  it('two saves in a row never conflict, and the second names what the first wrote', () => {
+    const { save, batches, held } = start()
+    expect(result(save('apps', A)).ok).toBe(true)
+    expect(result(save('apps', B)).ok).toBe(true)
+    expect(result(save('apps', C)).ok).toBe(true)
+    expect(batches.at(-2)?.[0]?.expected).toBe('1')
+    expect(batches.at(-1)?.[0]?.expected).toBe('2')
+    expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: C })
+  })
+
+  it('a file present at creation is named by the revision read then', () => {
+    const { save, batches } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
+    expect(result(save('apps', B)).ok).toBe(true)
+    expect(batches.at(-1)?.[0]).toMatchObject({ path: SIDECAR('apps'), expected: '1' })
+  })
+
+  it('another writer moving the file with no refresh refuses the save once, writes nothing, and says so', () => {
+    const { save, held, elsewhere, batches } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
+    elsewhere(SIDECAR('apps'), sidecar('apps', B))
+    const answered = save('apps', C)
+    expect(result(answered)).toEqual({ ok: false, message: REFUSED('apps') })
+    expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: B })
+    // The refused save is not tried again.
+    expect(batches.filter((batch) => batch[0]?.path === SIDECAR('apps'))).toHaveLength(1)
+  })
+
+  it('then re-reads that one file and delivers it, so the reviewer sees it and the next save lands', () => {
+    const { save, elsewhere, lastModel, held, frames } = start({
+      ...FILES,
+      [SIDECAR('apps')]: sidecar('apps', A),
+    })
+    elsewhere(SIDECAR('apps'), sidecar('apps', B))
+    const answered = save('apps', C)
+    // The result first, then the model frame carrying the other writer's arrangement.
+    expect(answered.map((frame) => frame.kind)).toEqual(['layout-save-result', 'model'])
+    expect(lastModel().layouts.apps).toEqual(B)
+    expect(frames.at(-1)?.kind).toBe('model')
+    expect(result(save('apps', C)).ok).toBe(true)
+    expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: C })
+  })
+
+  it('the re-read touches that one view only', () => {
+    const { save, elsewhere, lastModel } = start({
+      ...FILES,
+      [SIDECAR('apps')]: sidecar('apps', A),
+      [SIDECAR('actors')]: sidecar('actors', { teller: { x: 1, y: 1 } }),
+    })
+    elsewhere(SIDECAR('apps'), sidecar('apps', B))
+    elsewhere(SIDECAR('actors'), sidecar('actors', { teller: { x: 99, y: 99 } }))
+    save('apps', C)
+    expect(lastModel().layouts.apps).toEqual(B)
+    // The other writer's change to actors is not news until something reads it.
+    expect(lastModel().layouts.actors).toEqual({ teller: { x: 1, y: 1 } })
+  })
+
+  it('a file another writer deleted: refused once, the held copy goes, the next save creates it', () => {
+    const { save, elsewhere, lastModel, held, batches } = start({
+      ...FILES,
+      [SIDECAR('apps')]: sidecar('apps', A),
+    })
+    elsewhere(SIDECAR('apps'), null)
+    expect(result(save('apps', B))).toEqual({ ok: false, message: REFUSED('apps') })
+    expect(lastModel().layouts.apps).toBeUndefined()
+    expect(held.has(SIDECAR('apps'))).toBe(false)
+    expect(result(save('apps', B)).ok).toBe(true)
+    expect(batches.at(-1)?.[0]).toMatchObject({ expected: null })
+  })
+
+  it('a file another writer created where the host saw none: refused once, then lands', () => {
+    const { save, elsewhere, lastModel, held } = start()
+    elsewhere(SIDECAR('apps'), sidecar('apps', B))
+    expect(result(save('apps', A))).toEqual({ ok: false, message: REFUSED('apps') })
+    expect(lastModel().layouts.apps).toEqual(B)
+    expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: B })
+    expect(result(save('apps', A)).ok).toBe(true)
+  })
+
+  it('a file that exists but does not load is replaced knowingly, not refused for ever', () => {
+    const { save, elsewhere, held } = start({ ...FILES, [SIDECAR('apps')]: 'not: [valid' })
+    expect(result(save('apps', A)).ok).toBe(true)
+    elsewhere(SIDECAR('apps'), 'also: [broken')
+    expect(result(save('apps', B)).ok).toBe(false)
+    expect(result(save('apps', B)).ok).toBe(true)
+    expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: B })
+  })
+
+  it('a save for an unknown view is still refused as before, and reads nothing', () => {
+    const { save, frames } = start()
+    expect(result(save('nope', A))).toEqual({ ok: false, message: '"nope" is not a known view id' })
+    expect(frames.filter((f) => f.kind === 'model')).toHaveLength(0)
+  })
+})
+
+describe('refresh() reads the layout files again (#665)', () => {
+  it('shows another writer\'s arrangement, and the next save lands without a conflict', () => {
+    const { host, save, elsewhere, lastModel, held } = start({
+      ...FILES,
+      [SIDECAR('apps')]: sidecar('apps', A),
+    })
+    elsewhere(SIDECAR('apps'), sidecar('apps', B))
+    expect(host.refresh({})).toEqual({ applied: true })
+    expect(lastModel().layouts.apps).toEqual(B)
+    expect(result(save('apps', C)).ok).toBe(true)
+    expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: C })
+  })
+
+  it('a file that appeared is taken in', () => {
+    const { host, elsewhere, lastModel, save } = start()
+    elsewhere(SIDECAR('actors'), sidecar('actors', { teller: { x: 3, y: 4 } }))
+    host.refresh({})
+    expect(lastModel().layouts.actors).toEqual({ teller: { x: 3, y: 4 } })
+    expect(result(save('actors', { teller: { x: 9, y: 9 } })).ok).toBe(true)
+  })
+
+  it('a file another writer deleted disappears from the host\'s copy, and the next save creates it', () => {
+    const { host, save, elsewhere, lastModel, batches } = start({
+      ...FILES,
+      [SIDECAR('apps')]: sidecar('apps', A),
+    })
+    elsewhere(SIDECAR('apps'), null)
+    host.refresh({})
+    expect(lastModel().layouts.apps).toBeUndefined()
+    expect(result(save('apps', B)).ok).toBe(true)
+    expect(batches.at(-1)?.[0]).toMatchObject({ expected: null })
+  })
+
+  it('routes and folds are re-read with the positions', () => {
+    const withFolds = [
+      'format: yarramate/visual-layout/v1',
+      'projectionId: apps',
+      'positions:',
+      '  checkout: { x: 1, y: 2 }',
+      'folded: [checkout]',
+      'unfolded: []',
+      '',
+    ].join('\n')
+    const { host, elsewhere, lastModel } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
+    elsewhere(SIDECAR('apps'), withFolds)
+    host.refresh({})
+    expect(lastModel().folds?.apps).toEqual({ folded: ['checkout'], unfolded: [] })
+    elsewhere(SIDECAR('apps'), sidecar('apps', A))
+    host.refresh({})
+    expect(lastModel().folds?.apps).toBeUndefined()
+  })
+
+  it('its own save and then a refresh: the model says what was saved, and the next save lands', () => {
+    const { host, save, lastModel, batches } = start()
+    expect(result(save('apps', A)).ok).toBe(true)
+    host.refresh({})
+    expect(lastModel().layouts.apps).toEqual(A)
+    expect(result(save('apps', B)).ok).toBe(true)
+    expect(batches.at(-1)?.[0]?.expected).toBe('1')
+  })
+
+  it('a refresh that is refused changes no layout the host holds, nor the revision a save names', () => {
+    const { host, save, elsewhere, held, lastModel, models } = start({
+      ...FILES,
+      [SIDECAR('apps')]: sidecar('apps', A),
+    })
+    const before = models().length
+    elsewhere(SIDECAR('apps'), sidecar('apps', B))
+    elsewhere('architecture/main.yaml', 'format: yarramate/v1\nid: main\n')
+    expect(host.refresh({})).toMatchObject({ applied: false, reason: 'refused' })
+    expect(models()).toHaveLength(before)
+    // Nothing was adopted, so the save still names what was last read: a conflict.
+    expect(result(save('apps', C)).ok).toBe(false)
+    expect(lastModel().layouts.apps).toEqual(B)
+    expect(parse(held.get(SIDECAR('apps')) ?? '')).toMatchObject({ positions: B })
+  })
+
+  it('a view that left takes its held arrangement with it, and its file stays', () => {
+    const { host, elsewhere, lastModel, held } = start({
+      ...FILES,
+      [SIDECAR('actors')]: sidecar('actors', { teller: { x: 1, y: 1 } }),
+    })
+    elsewhere('projections/actors.yaml', null)
+    host.refresh({})
+    expect(lastModel().layouts.actors).toBeUndefined()
+    expect(held.get(SIDECAR('actors'))).toBe(sidecar('actors', { teller: { x: 1, y: 1 } }))
+  })
+
+  it('a layout file that names no view the host ever listed is still served, as at open', () => {
+    const { host, lastModel } = start({
+      ...FILES,
+      [SIDECAR('elsewhere')]: sidecar('elsewhere', { a: { x: 1, y: 2 } }),
+    })
+    host.refresh({})
+    expect(lastModel().layouts.elsewhere).toEqual({ a: { x: 1, y: 2 } })
+  })
+
+  it('without the option it still re-reads layout files of the views it knows', () => {
+    const { host, elsewhere, lastModel } = start({ ...FILES, [SIDECAR('apps')]: sidecar('apps', A) })
+    elsewhere(SIDECAR('apps'), sidecar('apps', B))
+    host.refresh({})
+    expect(lastModel().layouts.apps).toEqual(B)
+  })
+})
+
+describe('a view deleted through the editor takes its layout file with it (#665)', () => {
+  const deleteView = (path: string) =>
+    input('changeset.commit', {
+      operations: [],
+      viewOperations: [{ op: 'delete-view', path }],
+      sourceDigests: {},
+    })
+
+  it('removes the file in the same batch, and the host stops serving the arrangement', () => {
+    const { host, frames, batches, held, lastModel } = start({
+      ...FILES,
+      [SIDECAR('actors')]: sidecar('actors', { teller: { x: 1, y: 1 } }),
+      [SIDECAR('apps')]: sidecar('apps', A),
+    })
+    host.send(deleteView('projections/actors.yaml'))
+    const batch = batches.at(-1) ?? []
+    expect(batch.map(({ path, source }) => [path, source])).toEqual([
+      ['projections/actors.yaml', null],
+      [SIDECAR('actors'), null],
+    ])
+    expect(held.has(SIDECAR('actors'))).toBe(false)
+    expect(held.has(SIDECAR('apps'))).toBe(true)
+    expect(lastModel().layouts.actors).toBeUndefined()
+    expect(lastModel().layouts.apps).toEqual(A)
+    // The commit reports the documents it wrote, not the layout file it tidied.
+    const applied = frames.find((f) => f.kind === 'apply-result')
+    expect(applied?.kind === 'apply-result' && applied.result.ok).toBe(true)
+    if (applied?.kind === 'apply-result' && applied.result.ok) {
+      expect(applied.result.result.documents).toEqual(['projections/actors.yaml'])
+    }
+  })
+
+  it('a view with no layout file writes nothing but the view', () => {
+    const { host, batches } = start()
+    host.send(deleteView('projections/actors.yaml'))
+    expect(batches.at(-1)?.map(({ path }) => path)).toEqual(['projections/actors.yaml'])
+  })
+
+  it('a layout another writer changed since does not refuse the deletion of a view', () => {
+    const { host, elsewhere, held, frames } = start({
+      ...FILES,
+      [SIDECAR('actors')]: sidecar('actors', { teller: { x: 1, y: 1 } }),
+    })
+    elsewhere(SIDECAR('actors'), sidecar('actors', { teller: { x: 5, y: 5 } }))
+    host.send(deleteView('projections/actors.yaml'))
+    const applied = frames.find((f) => f.kind === 'apply-result')
+    expect(applied?.kind === 'apply-result' && applied.result.ok).toBe(true)
+    expect(held.has(SIDECAR('actors'))).toBe(false)
+  })
+
+  it('a view made again with the same id starts with no arrangement', () => {
+    const { host, lastModel, held } = start({
+      ...FILES,
+      [SIDECAR('actors')]: sidecar('actors', { teller: { x: 1, y: 1 } }),
+    })
+    host.send(deleteView('projections/actors.yaml'))
+    host.send(
+      input('changeset.commit', {
+        operations: [],
+        viewOperations: [
+          {
+            op: 'write-view',
+            path: 'projections/actors.yaml',
+            projection: parseProjection(ACTORS),
+          },
+        ],
+        sourceDigests: {},
+      }),
+    )
+    expect(lastModel().layouts.actors).toBeUndefined()
+    expect(held.has(SIDECAR('actors'))).toBe(false)
+  })
+
+  it('a deletion the store refuses removes no layout file', () => {
+    const { host, held, frames } = start({
+      ...FILES,
+      [SIDECAR('actors')]: sidecar('actors', { teller: { x: 1, y: 1 } }),
+    })
+    // A view that is not there is refused before anything is written.
+    host.send(deleteView('projections/nowhere.yaml'))
+    const applied = frames.find((f) => f.kind === 'apply-result')
+    expect(applied?.kind === 'apply-result' && applied.result.ok).toBe(false)
+    expect(held.has(SIDECAR('actors'))).toBe(true)
+  })
+})
+
+const parseProjection = (source: string): never => parse(source) as never
