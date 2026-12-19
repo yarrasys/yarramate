@@ -158,6 +158,74 @@ describe('a host that answers: folds are settled by the answer (#691)', () => {
   })
 })
 
+describe('a fold made with a save that a view switch flushes (#691)', () => {
+  const OTHER_FOLDS = { folded: ['theirs'], unfolded: [] as string[] }
+  /** Fold, send, switch to another view, the refusal and the other writer's copy arrive, come back. */
+  const switchedAway = (how: 'refused' | 'dropped') => {
+    const s = folded()
+    s.record.declared()
+    const sent = send(s)
+    // The view on screen is now another one: its answer settles nothing here.
+    s.workspace = reduce(s.workspace, { type: 'fold.set', mode: 'none' as never, folded: [], unfolded: [] })
+    if (how === 'refused') {
+      const settled = settleLayoutSave(s.record, { ok: false, projectionId: 'v' })
+      expect(foldActionAfterAnswer(s.workspace, 'w', { ok: false, settled, laterSaveStillOut: false })).toBeNull()
+    } else {
+      s.record.unanswered()
+    }
+    s.record.hosted('v', { positions: { a: { x: 1, y: 1 }, b: { x: 2, y: 2 } }, routes: {}, folds: OTHER_FOLDS }, () => false)
+    return { s, sent }
+  }
+
+  it('comes back as the reviewer left it, over the other writer\'s folds', () => {
+    const { s } = switchedAway('refused')
+    expect(s.record.foldsOf('v')).toEqual({ folded: ['box'], unfolded: [] })
+    // What the shell applies on arrival, and what the canvas reports for the copy it took.
+    const reported = s.record.foldsOf('v')!
+    s.workspace = reduce(s.workspace, { type: 'fold.set', mode: s.workspace.foldMode, folded: [...reported.folded], unfolded: [...reported.unfolded] })
+    expect(s.workspace.folded).toEqual(['box'])
+  })
+
+  it('and the next save carries them, which settles the hand-back', () => {
+    const { s } = switchedAway('refused')
+    const folds = s.record.foldsOf('v')!
+    expect(s.record.save('v', ORDER, folds)?.folds?.folded).toEqual(['box'])
+    // The save was sent with them; a later copy of another writer's is the host's again.
+    s.record.hosted('v', { positions: { a: { x: 5, y: 5 }, b: { x: 6, y: 6 } }, routes: {}, folds: OTHER_FOLDS }, () => false)
+    expect(s.record.foldsOf('v')).toEqual(OTHER_FOLDS)
+  })
+
+  it('a save that landed hands nothing back: the other writer\'s folds are the host\'s', () => {
+    const s = folded()
+    s.record.declared()
+    send(s)
+    settleLayoutSave(s.record, { ok: true, projectionId: 'v' })
+    s.record.hosted('v', { positions: { a: { x: 1, y: 1 }, b: { x: 2, y: 2 } }, routes: {}, folds: OTHER_FOLDS }, () => false)
+    expect(s.record.foldsOf('v')).toEqual(OTHER_FOLDS)
+  })
+
+  it('a save the connection lost is handed back the same way', () => {
+    const { s } = switchedAway('dropped')
+    expect(s.record.foldsOf('v')).toEqual({ folded: ['box'], unfolded: [] })
+  })
+
+  it('Discard empties the view\'s record, the handed-back folds included', () => {
+    const { s } = switchedAway('refused')
+    s.record.discard('v')
+    s.record.hosted('v', { positions: { a: { x: 9, y: 9 }, b: { x: 8, y: 8 } }, routes: {}, folds: OTHER_FOLDS }, () => false)
+    expect(s.record.foldsOf('v')).toEqual(OTHER_FOLDS)
+  })
+
+  it('a save with no folds in it hands none back', () => {
+    const s = folded()
+    s.record.declared()
+    s.record.save('v', ORDER, null)
+    settleLayoutSave(s.record, { ok: false, projectionId: 'v' })
+    s.record.hosted('v', { positions: { a: { x: 1, y: 1 }, b: { x: 2, y: 2 } }, routes: {}, folds: OTHER_FOLDS }, () => false)
+    expect(s.record.foldsOf('v')).toEqual(OTHER_FOLDS)
+  })
+})
+
 describe('a host not known to answer keeps today\'s behaviour (#691)', () => {
   it('settles the fold when the save is sent, so the host\'s next copy is taken', () => {
     const s = folded()
@@ -197,5 +265,14 @@ describe('the shell settles folds through these two decisions only (#691)', () =
     expect(listener).toContain('settleLayoutSave(arrangements, result)')
     expect(listener).toContain('foldActionAfterAnswer(')
     expect(listener).toContain('arrangements.flying().includes(')
+  })
+
+  // The answer's verdict is what keeps a refusal from settling the fold: with
+  // `ok: true` here a refused save settles it and the other writer's folds win.
+  it('tells foldActionAfterAnswer whether the save landed, not that it did', () => {
+    const at = APP.indexOf('} = useVisualSession(host, {')
+    const listener = APP.slice(at, APP.indexOf('declared:', at))
+    expect(listener).toContain('ok: result.ok,')
+    expect(listener).not.toMatch(/ok: true/)
   })
 })

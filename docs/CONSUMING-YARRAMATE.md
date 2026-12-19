@@ -779,7 +779,10 @@ with the next save, **and so do the folds they changed (#691)**: the editor
 settles a fold when the save that carried it lands, so a refusal leaves the
 reviewer's folds over the other writer's, as it leaves their boxes. (A host that
 has not declared `layoutSaveResults` and has not answered a save is not known to
-answer, and has the folds settled when the save is sent, as before.) If the
+answer, and has the folds settled when the save is sent, as before.) A fold made with a
+save that a view switch flushed is kept the same way: the view's record holds
+the folds of a refused save until a later one carries them, so they are the
+reviewer's when the view is opened again. If the
 other writer changed or created the file, the message is `The layout of "<id>"
 was changed elsewhere. The other arrangement is shown. The boxes and folds you
 changed stay as you left them and are not saved yet; the next change saves
@@ -807,12 +810,17 @@ attached browser), reads the sidecars again before every recompile and before a
 another writer changed. What a host sees differently: a browser on the session
 server gets refusals it never got, and the layout notice with them; a browser
 that reconnects sees what is on disk; and a file another writer changed is no
-longer replaced by the next save from a browser that was not shown it. The
-bytes of a save are the ones it always wrote. One thing is not covered: two
-browsers attached to one session are each told about a change a **different
-writer** makes (or a reconnect finds), but a save one browser lands is not sent
-to the other, so a second browser that was not shown it can still replace it
-with its own next save.
+longer replaced by a save from a browser that has been shown the change. The
+bytes of a save are the ones it always wrote. Two things are not covered
+(#699). The server holds one revision per file and the save does not say which
+one the browser drew, so a save sent **before** the browser was shown a re-read
+(a commit that lands while the save is on the wire, or a second browser
+connecting then) can still land over the other writer's change, answered
+`ok: true` with no notice; the browser's next save puts the change back. And
+two browsers attached to one session are each told about a **different
+writer's** change (or what a reconnect finds), but a save one browser lands is
+not sent to the other, so a second browser that was not shown it can still
+replace it with its own next save.
 
 The write follows the drop by half a second, so one drag move after another
 saves once. A drag still inside that half second when you call `unmount()`, or

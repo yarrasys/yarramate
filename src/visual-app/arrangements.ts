@@ -88,6 +88,15 @@ interface Entry {
    * back with does not take it away.
    */
   readonly pending: { readonly ids: Set<string>; readonly edges: Set<string> }
+  /**
+   * The folds of a save the host refused (or never answered), handed back with
+   * its drops (#691): the reviewer's latest word on the view's folds, not in
+   * any file. A copy the host comes back with does not take them away, as it
+   * does not take the unwritten boxes, and they go out with the next save,
+   * which clears them. Without this a fold made with a save that a view switch
+   * flushed was lost to the other writer's folds on the way back.
+   */
+  unsentFolds: Folds | null
 }
 /**
  * A save this editor has sent and not yet heard about, with the drops it
@@ -247,6 +256,7 @@ export function createArrangements() {
         partial: false,
         laid: false,
         pending: { ids: new Set(), edges: new Set() },
+        unsentFolds: null,
       }
       entries.set(view, entry)
     }
@@ -304,7 +314,7 @@ export function createArrangements() {
           : {
               positions,
               routes: without(copy.routes ?? {}, mineEdges),
-              folds: copy.folds ?? null,
+              folds: entry.unsentFolds ?? copy.folds ?? null,
             }
       entry.drawn = null
       entry.partial = false
@@ -429,6 +439,8 @@ export function createArrangements() {
       const sent = folds ?? entry.held.folds
       entry.held = { positions, routes, folds: sent }
       entry.drawn = null
+      // This save carries the folds the reviewer has now, whatever was handed back.
+      entry.unsentFolds = null
       const key = contentKey(positions, routes, sent)
       const hash = hashOf(key)
       if (answers) {
@@ -486,6 +498,7 @@ export function createArrangements() {
       if (entry === undefined || landed || flight!.landed) return answered
       for (const id of flight!.ids) entry.pending.ids.add(id)
       for (const id of flight!.edges) entry.pending.edges.add(id)
+      if (flight!.folds !== null) entry.unsentFolds = flight!.folds
       return answered
     },
 
@@ -522,6 +535,7 @@ export function createArrangements() {
         if (entry === undefined || flight.landed) continue
         for (const id of flight.ids) entry.pending.ids.add(id)
         for (const id of flight.edges) entry.pending.edges.add(id)
+        if (flight.folds !== null) entry.unsentFolds = flight.folds
       }
       answers = false
       owed = 0
@@ -582,6 +596,7 @@ export function createArrangements() {
         sent: new Set(entry.sent),
         ids: new Set(entry.pending.ids),
         edges: new Set(entry.pending.edges),
+        unsentFolds: entry.unsentFolds,
         queue: [...queue],
         owed,
       }
@@ -602,6 +617,7 @@ export function createArrangements() {
       for (const id of snapshot.ids) entry.pending.ids.add(id)
       entry.pending.edges.clear()
       for (const id of snapshot.edges) entry.pending.edges.add(id)
+      entry.unsentFolds = snapshot.unsentFolds
       queue = [...snapshot.queue]
       owed = snapshot.owed
     },
@@ -615,6 +631,7 @@ export function createArrangements() {
       entry.partial = false
       entry.pending.ids.clear()
       entry.pending.edges.clear()
+      entry.unsentFolds = null
       // A save still unanswered keeps its place in the queue, so the answers
       // stay in step, and carries nothing a refusal could hand back.
       queue = queue.map((flight) => (flight.view === view ? hollow(flight) : flight))
@@ -668,6 +685,7 @@ export interface RecordSnapshot {
   readonly sent: ReadonlySet<number>
   readonly ids: ReadonlySet<string>
   readonly edges: ReadonlySet<string>
+  readonly unsentFolds: Folds | null
   readonly queue: readonly Flight[]
   readonly owed: number
 }

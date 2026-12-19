@@ -3275,6 +3275,26 @@ presentation:
       again.close();
     });
 
+    it("shows the other arrangement to every browser when a save is refused, not only the one that saved", async () => {
+      await withWorkspace();
+      await writeSidecar({ user: { x: 120, y: 80 } });
+      const { server, cookie, socket: saver } = await opened();
+      const watcher = await openBrowserSocket(server, cookie);
+      await nextFrame(watcher, "ready");
+
+      await writeSidecar({ user: { x: 777, y: 777 } });
+      expect((await saveOn(saver, { user: { x: 300, y: 300 } })).result).toMatchObject({ ok: false });
+      // The browser that did not save is shown the file too, so a save of its own
+      // names what it replaces instead of overwriting the other writer's change.
+      expect((await nextFrame(watcher, "model")).model.layouts.seeded).toEqual({
+        user: { x: 777, y: 777 },
+      });
+      expect((await saveOn(watcher, { user: { x: 5, y: 5 } })).result).toMatchObject({ ok: true });
+      expect(await onDisk()).toContain("x: 5");
+      saver.close();
+      watcher.close();
+    });
+
     it("does not tell anyone when nothing on disk moved", async () => {
       await withWorkspace();
       await writeSidecar({ user: { x: 120, y: 80 } });

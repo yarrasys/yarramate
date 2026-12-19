@@ -18,17 +18,25 @@ host does (#665):
 - The sidecars are read again before every recompile and before every `ready`.
   A reconnecting browser is handed what is on disk, a commit's `model` frame
   carries it, and when that read finds a file another writer changed, the
-  browsers already attached are sent a `model` frame too, so the revision the
-  next save names is what each of them has seen.
+  browsers already attached are sent a `model` frame too, so a save sent after
+  that frame names what each of them has been shown.
 - The bytes a save writes are unchanged.
-- Not covered: two browsers on one session. Each is told about a change another
-  writer makes, but a save one browser lands is not sent to the other, so a
-  browser that was not shown it can still replace it with its next save.
+- Not covered, two ways (#699). The server holds one revision per file and the
+  save frame does not say which one the browser drew, so a save the browser
+  sent **before** it was shown a re-read can still land over another writer's
+  change: a commit that lands while a save is on the wire, or a second browser
+  connecting then. It is answered `ok: true` with no notice, and the browser's
+  next save puts the change back. And two browsers on one session: each is told
+  about a change a different writer makes, but a save one browser lands is not
+  sent to the other, so a browser that was not shown it can still replace it
+  with its next save. Closing both takes the revision in the `model` and `ready`
+  frames and in `layout.save`; that is not in this change.
 
 **What a host sees differently.** A browser on the session server now receives
 refusals and the layout notice it never received, and `ready` after a reconnect
 carries the layouts on disk. A host that embeds the library over its own
-socket host is not affected by this code.
+socket host is not affected by the server change; the fold rule below is in the
+library, so any host that answers layout saves gets it.
 
 **fix:** a fold made with a layout save that is refused is kept (#691). The
 editor marked folds as settled when the save was sent, so a refusal let the
@@ -39,7 +47,10 @@ nothing has changed them since and no later save of the view is still
 unanswered; a refused save leaves them as the reviewer's latest word, over the
 other writer's, as it leaves their boxes. A host that is not known to answer
 saves (no `layoutSaveResults` declared and none answered) keeps the old rule and
-has them settled when the save is sent. **The refusal notice changes** for a
+has them settled when the save is sent. A fold made with a save that a view
+switch flushed, and that was then refused (or lost with the connection), is kept
+too: the view's record holds those folds until a later save carries them, and
+they win over the other writer's when the view is opened again. **The refusal notice changes** for a
 file that was changed or created elsewhere: `The layout of "<id>" was changed
 elsewhere. The other arrangement is shown. The boxes and folds you changed stay
 as you left them and are not saved yet; the next change saves them.` A host
