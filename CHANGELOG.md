@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.49.0
 
 ### A list edited more than once before a commit keeps what it should, and Undo and Discard take a whole list edit (#697, #698)
 
