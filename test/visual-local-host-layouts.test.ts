@@ -703,10 +703,29 @@ describe('a staged new view is not committed over a file another writer created 
     const answered = send(w, commit([{ op: 'write-view', path: PATH, projection: MINE() }]))
     const outcome = applied(answered)
     expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    // Nothing can be shown, so it does not say so: it says what to do.
+    expect(outcome.diagnostics[0]).toMatchObject({
+      code: 'YMVS312',
+      message: `A file that is not a view is in the way of "${PATH}". Nothing was written. Discard the staged change and stage the view under another name.`,
+    })
+    expect(outcome.diagnostics[0]?.message).not.toContain('is shown')
     expect(w.held.get(PATH)).toBe('not: a view\n')
     const model = answered.find((f) => f.kind === 'model')
     if (model?.kind !== 'model') return
     expect(model.views.map((view) => view.path)).not.toContain(PATH)
+  })
+
+  it('a refresh lists a file created since, which is the premise the editor guard rests on (#701)', () => {
+    let listed = WORKSPACE
+    const w = start(FILES, () => listed)
+    expect(w.host.refresh({})).toEqual({ applied: true })
+    expect(w.lastModel().projectionDigests[PATH]).toBeUndefined()
+    // Another writer adds the file and the manifest that names it.
+    w.elsewhere(PATH, THEIRS)
+    listed = { ...WORKSPACE, projections: [...WORKSPACE.projections, PATH] }
+    expect(w.host.refresh({})).toEqual({ applied: true })
+    expect(w.lastModel().projectionDigests[PATH]).toBe('1')
   })
 
   it('a delete with no pin of a file that exists is left to its own rule and lands', () => {

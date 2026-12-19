@@ -528,18 +528,23 @@ export const createLocalHost = (options: LocalHostOptions): LocalEditorHost => {
       // revision read a moment ago, so it is refused here, as the session
       // server refuses it. A delete is left to its own rule.
       if (pinned === undefined) {
-        return operation.op === 'write-view' && !views.some(({ path }) => path === operation.path)
-          ? [
-              {
-                path: operation.path,
-                created: true,
-                diagnostic: serverDiagnostic(
-                  'YMVS312',
-                  `View "${operation.path}" was created elsewhere after this view was staged. Nothing was written, and the other version is shown. Discard the staged change, then make it again if you still want it.`,
-                ),
-              },
-            ]
-          : [];
+        if (operation.op !== 'write-view' || views.some(({ path }) => path === operation.path)) return [];
+        // What sits there either loads as a view, and is listed after this
+        // refusal so there is a version to look at, or does not, and nothing
+        // can be shown: the reviewer is told to name the view differently.
+        const loads = readViewSummary(operation.path) !== undefined;
+        return [
+          {
+            path: operation.path,
+            created: loads,
+            diagnostic: serverDiagnostic(
+              'YMVS312',
+              loads
+                ? `View "${operation.path}" was created elsewhere after this view was staged. Nothing was written, and the other version is shown. Discard the staged change, then make it again if you still want it.`
+                : `A file that is not a view is in the way of "${operation.path}". Nothing was written. Discard the staged change and stage the view under another name.`,
+            ),
+          },
+        ];
       }
       if (pinned === held.revision) return []
       return [
