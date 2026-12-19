@@ -22,6 +22,7 @@ import {
   visualAppReducer,
   visualBrowserInputFor,
   type FilterSource,
+  type ListEditScope,
   type VisualAppAction,
   type VisualAppIntent,
   type VisualAppState,
@@ -74,6 +75,8 @@ export interface VisualSession {
     membership: 'add' | 'remove',
   ) => void
   readonly stageChange: (operation: YarramateOperation) => void
+  /** One edit to a list field, stated whole (#697): replaces what was staged for it. */
+  readonly stageList: (scope: ListEditScope, operations: readonly YarramateOperation[]) => void
   readonly discardChange: (index: number) => void
   readonly clearChangeset: () => void
   readonly undoChangeset: () => void
@@ -378,6 +381,13 @@ export const useVisualSession = (
     dispatch({ type: 'changeset.staged', operation })
   }, [])
 
+  const stageList = useCallback(
+    (scope: ListEditScope, operations: readonly YarramateOperation[]) => {
+      dispatch({ type: 'changeset.listStaged', scope, operations })
+    },
+    [],
+  )
+
   const stageViewChange = useCallback((operation: VisualViewOperation) => {
     dispatch({ type: 'changeset.viewStaged', operation })
   }, [])
@@ -443,6 +453,7 @@ export const useVisualSession = (
     stageViewChange,
     stageViewMembership,
     stageChange,
+    stageList,
     discardChange,
     clearChangeset,
     undoChangeset,

@@ -272,6 +272,17 @@ export type VisualAppAction =
       readonly type: "changeset.staged";
       readonly operation: YarramateOperation;
     }
+  /**
+   * One edit to a list field, stated whole (#697, #698): what the field's pending
+   * operations now come to, replacing whatever was staged for that field. One
+   * undo step, however many operations it carries, and none at all when the
+   * list is back to what the model holds.
+   */
+  | {
+      readonly type: "changeset.listStaged";
+      readonly scope: ListEditScope;
+      readonly operations: readonly YarramateOperation[];
+    }
   | {
       readonly type: "changeset.viewStaged";
       readonly operation: VisualViewOperation;
@@ -460,20 +471,128 @@ const changesetTargetKey = (op: YarramateOperation): string => {
       .filter((k) => !address.includes(k))
       .sort()
       .join(":");
+  // What an operation retracts is part of what it says (#697): a removal in one
+  // field must not replace a removal in another.
+  const removedFields = (operation: YarramateOperation) =>
+    "remove" in operation &&
+    operation.remove !== undefined &&
+    operation.remove.length > 0
+      ? `:remove=${[...operation.remove].sort().join(":")}`
+      : "";
   if ("concept" in op) {
     const concept = op.concept;
-    return `${op.op}:${op.document}:concept:${concept.id}:${changedFields(concept, ["id"])}`;
+    return `${op.op}:${op.document}:concept:${concept.id}:${changedFields(concept, ["id"])}${removedFields(op)}`;
   }
   if ("relationship" in op) {
     const relationship = op.relationship;
-    return `${op.op}:${op.document}:relationship:${relationship.id}:${changedFields(relationship, ["id"])}`;
+    return `${op.op}:${op.document}:relationship:${relationship.id}:${changedFields(relationship, ["id"])}${removedFields(op)}`;
   }
   const observation = op.observation;
   const address = `${observation.subject ?? observation.claim}:${observation.key ?? ""}`;
   return `${op.op}:${op.document}:observation:${address}:${changedFields(
     observation,
     ["subject", "claim", "key"],
-  )}`;
+  )}${removedFields(op)}`;
+};
+
+/**
+ * The list field one edit is about (#697): the document and the subject it
+ * names, and the field. A list edit stages a retraction of the field and, unless
+ * the list is now empty, the list written again, so everything pending for the
+ * field is replaced together and not one operation at a time.
+ */
+export interface ListEditScope {
+  readonly document: string;
+  readonly kind: "concept" | "relationship";
+  readonly id: string;
+  readonly field: string;
+}
+
+/** What one update operation changes, as the lists of fields it sets and retracts. */
+const touched = (
+  operation: YarramateOperation,
+):
+  | {
+      readonly kind: "concept" | "relationship";
+      readonly id: string;
+      readonly set: readonly string[];
+      readonly lists: readonly string[];
+      readonly removed: readonly string[];
+    }
+  | undefined => {
+  const kind =
+    operation.op === "update-concept"
+      ? "concept"
+      : operation.op === "update-relationship"
+        ? "relationship"
+        : undefined;
+  if (kind === undefined) return undefined;
+  const payload = (
+    "concept" in operation ? operation.concept : (operation as { relationship: object }).relationship
+  ) as { readonly id: string } & Record<string, unknown>;
+  const set = Object.keys(payload).filter((key) => key !== "id");
+  return {
+    kind,
+    id: payload.id,
+    set,
+    lists: set.filter((key) => Array.isArray(payload[key])),
+    removed: "remove" in operation ? [...(operation.remove ?? [])] : [],
+  };
+};
+
+/** Whether an operation is about this one field and nothing else. */
+const isEditOf = (operation: YarramateOperation, scope: ListEditScope): boolean => {
+  const about = touched(operation);
+  if (
+    about === undefined ||
+    operation.document !== scope.document ||
+    about.kind !== scope.kind ||
+    about.id !== scope.id
+  ) {
+    return false;
+  }
+  const sets = about.set.length === 1 && about.set[0] === scope.field && about.removed.length === 0;
+  const retracts =
+    about.set.length === 0 && about.removed.length === 1 && about.removed[0] === scope.field;
+  return sets || retracts;
+};
+
+/**
+ * The staged operations as the rows the tray shows (#697, #698): indexes into
+ * the list, one group per row. A list edit that rewrote a field is staged as its
+ * retraction followed by the list written again, which is one edit to the
+ * reviewer, so those two adjacent operations are one row, discarded and counted
+ * together. Everything else is a row of its own. The list itself, and the
+ * operations a commit carries, are untouched.
+ */
+export const operationGroups = (
+  operations: readonly YarramateOperation[],
+): readonly (readonly number[])[] => {
+  const groups: number[][] = [];
+  for (let index = 0; index < operations.length; index += 1) {
+    const here = touched(operations[index]!);
+    const next = operations[index + 1];
+    const there = next === undefined ? undefined : touched(next);
+    if (
+      here !== undefined &&
+      there !== undefined &&
+      operations[index]!.document === next!.document &&
+      here.kind === there.kind &&
+      here.id === there.id &&
+      here.set.length === 0 &&
+      here.removed.length === 1 &&
+      there.removed.length === 0 &&
+      there.set.length === 1 &&
+      there.set[0] === here.removed[0] &&
+      there.lists.length === 1
+    ) {
+      groups.push([index, index + 1]);
+      index += 1;
+    } else {
+      groups.push([index]);
+    }
+  }
+  return groups;
 };
 
 /**
@@ -812,6 +931,36 @@ const transition = (
         commitNotice: null,
       };
     }
+    case "changeset.listStaged": {
+      const pending = state.pendingChangeset.operations;
+      const kept = pending.filter((op) => !isEditOf(op, action.scope));
+      // Nothing was staged for the field and nothing is: not a step to undo.
+      if (kept.length === pending.length && action.operations.length === 0) {
+        return state;
+      }
+      // Said again, word for word: a form that commits on blur says it every
+      // time a half-filled row loses focus, and an answer that changes
+      // nothing must not hand the form a new value to redraw itself from.
+      const already = pending.filter((op) => isEditOf(op, action.scope));
+      if (
+        already.length === action.operations.length &&
+        already.every(
+          (op, at) => JSON.stringify(op) === JSON.stringify(action.operations[at]),
+        )
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        pendingChangeset: restage(state.pendingChangeset, state.model, {
+          operations: [...kept, ...action.operations],
+        }),
+        undoStack: [...state.undoStack, state.pendingChangeset],
+        redoStack: [],
+        commitDiagnostics: null,
+        commitNotice: null,
+      };
+    }
     case "changeset.viewStaged": {
       // One row per document, the same rule the model's rows follow: saving
       // over a view already staged replaces that row rather than queueing a
@@ -880,14 +1029,17 @@ const transition = (
       // of the two underlying lists that row came from is arithmetic, done
       // where the ordering is defined rather than guessed at by the caller.
       const { index } = action;
-      const rows = state.pendingChangeset.operations.length;
+      // A list edit is one row though it is two operations (#698): the row's
+      // indexes are taken together, or Discard would leave half of it to commit.
+      const groups = operationGroups(state.pendingChangeset.operations);
+      const rows = groups.length;
       const total = rows + state.pendingChangeset.viewOperations.length;
       if (index < 0 || index >= total) return state;
       const next =
         index < rows
           ? {
               operations: state.pendingChangeset.operations.filter(
-                (_, i) => i !== index,
+                (_, i) => !groups[index]!.includes(i),
               ),
             }
           : {

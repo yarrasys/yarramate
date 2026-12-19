@@ -12,7 +12,8 @@ import {
 import { DEFAULT_LAYOUT, type LayoutMode } from "../layout-mode.js";
 import { readStoredStylePreset, type StylePresetId } from "./style-presets.js";
 import type { DecorationMap } from "./graph-canvas.js";
-import type { OpenView } from "./state.js";
+import { operationGroups, type OpenView } from "./state.js";
+import type { YarramateOperation } from "../operations.js";
 import type { ContextMenuTarget } from "./context-menu-model.js";
 import type { BottomPanelTabId } from "./query-panel.js";
 
@@ -1061,11 +1062,16 @@ export const openingWorkspaceState = (
     panesAction(panes),
   );
 
-/** What the Changes heading counts: model rows plus view rows (#619). */
+/**
+ * What the Changes heading counts: model rows plus view rows (#619). A list
+ * edit that rewrote a field is two operations and one row (#697), and is counted
+ * once, as the tray shows it.
+ */
 export const stagedCountOf = (changeset: {
-  readonly operations: readonly unknown[];
+  readonly operations: readonly YarramateOperation[];
   readonly viewOperations: readonly unknown[];
-}): number => changeset.operations.length + changeset.viewOperations.length;
+}): number =>
+  operationGroups(changeset.operations).length + changeset.viewOperations.length;
 
 /**
  * Tells a host about a value only when it settles on a new one (#619): never

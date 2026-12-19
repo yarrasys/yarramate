@@ -63,7 +63,9 @@ writes nothing and the browser is shown exactly the diagnostics that refused
 it, pointed at the changeset row that produced them
 ([ADR 0062](adr/0062-an-apply-diff-is-exactly-the-answer-it-landed.md)).
 
-Removing or changing a row restages the whole list, so the **Supersedes** row
+Removing or changing a row restages the whole list, stated once against the
+list the model holds, and the tray shows it as one row (`list replaced`) that
+Undo and Discard take whole. The **Supersedes** row
 keeps the respect (`inRespectOf`, [ADR 0109](adr/0109-a-succession-can-be-partial.md))
 of every entry the edit did not touch: the node carries it as
 `supersedesRespect`, keyed by predecessor, and the form writes it back. A row
