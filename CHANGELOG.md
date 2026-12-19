@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.46.0
 
 ### `showView(null)` opens "All subjects", and so does `view: null` at mount (#654)
 
