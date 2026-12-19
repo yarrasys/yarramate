@@ -445,6 +445,33 @@ describe('the host is told which view is open from one effect, after the opening
     expect(APP).toContain('(error) => reportHostFailure(error)')
   })
 
+  // #654: `view: null` skips the opening view's query for the one commit in
+  // which the shell clears to All subjects. The skip is read by the effect that
+  // applies a view, so the flag has to be set before the clear and read first.
+  it('view: null holds, flags the skip, then clears; the view-applying effect reads the flag first', () => {
+    const nullBranch = APP.slice(APP.indexOf('if (initialView === null) {'), APP.indexOf('if (state.views.some((view) => view.id === initialView)) {'))
+    expect(nullBranch).toContain('holdOpening(viewReport, state, initialView);')
+    expect(nullBranch).toContain('const opening = openingOnAllSubjects(state);')
+    expect(nullBranch).toContain('if (opening.skipViewQuery) skipOpeningView.current = true;')
+    expect(nullBranch).toContain('if (opening.clear) showAllSubjects();')
+    expect(nullBranch.indexOf('skipOpeningView.current = true;')).toBeLessThan(nullBranch.indexOf('showAllSubjects();'))
+    const applying = APP.slice(APP.indexOf('const appliedViewRef = useRef'))
+    expect(applying.indexOf('if (skipOpeningView.current) {')).toBeLessThan(applying.indexOf('if (state.activeView === "") {'))
+    expect(applying.slice(0, 260)).toContain('skipOpeningView.current = false;')
+    // The skip effect comes after the one that sets it.
+    expect(APP.indexOf('if (initialView === null) {')).toBeLessThan(APP.indexOf('const appliedViewRef = useRef'))
+  })
+
+  it('showView(null) reaches the reducer as the host\'s own clear, through the pointer the shell hands up', () => {
+    const SESSION = readFileSync(new URL('../src/visual-app/session-client.tsx', import.meta.url), 'utf8')
+    expect(SESSION).toContain("dispatch({ type: 'filter.cleared', toAll: true })")
+    expect(SESSION).toContain('showAllSubjects,')
+    const pointer = APP.slice(APP.indexOf('shellPointerFor('), APP.indexOf('}, [onReady, navigate, viewReport, showAllSubjects]);'))
+    expect(pointer).toContain('() => viewReport.current(),\n        showAllSubjects,\n')
+    // The row keeps the plain action: a focus's one escape.
+    expect(APP).toContain('onClearView={clearFilter}')
+  })
+
   it('hands the handle the reporter\'s own last value, so view() and the callback cannot disagree', () => {
     expect(APP).toContain('() => viewReport.current(),')
   })

@@ -176,8 +176,13 @@ export interface EditorPointer {
    * ADR 0152): the local navigation and the word to the host, together.
    * Reading, so a viewer accepts it. False for an id the model lists no view
    * under, and before the model arrives.
+   *
+   * `null` opens "All subjects" (#654), the value `view()` and `onViewChange`
+   * report for it: the rail's own row, except that a standing focus is cleared
+   * to the whole model rather than back to the view it narrowed, since the
+   * host asked for the whole model. `""` is no view and stays false.
    */
-  readonly showView: (viewId: string) => boolean;
+  readonly showView: (viewId: string | null) => boolean;
   /**
    * Replaces the host's per-subject marks wholesale (#314, ADR 0119) - the
    * map is the unit of exchange, never merged into what stood. Unlike its
@@ -234,6 +239,7 @@ export const editorPointerFor = (
   fit: () => void = () => undefined,
   saveNow: () => boolean = () => false,
   openView: () => OpenView | null = () => null,
+  showAll: () => void = () => undefined,
 ): EditorPointer => ({
   view: () => openView(),
   fit: () => {
@@ -245,7 +251,15 @@ export const editorPointerFor = (
     return saveNow();
   },
   showView: (viewId) => {
-    const { views } = context();
+    const { views, graph } = context();
+    if (viewId === null) {
+      // The rail's "All subjects" row, for a host (#654): nothing to show
+      // before the model arrives. Already on it, this is a no-op the way
+      // showing the view already open is, and the host hears nothing twice.
+      if (graph === null) return false;
+      showAll();
+      return true;
+    }
     // The rail offers only the views the model lists, so the twin does too.
     if (!views.some((view) => view.id === viewId)) return false;
     // The rail's own move: navigate locally and tell the host where the
@@ -1103,6 +1117,7 @@ export const shellPointerFor = (
   fit?: () => void,
   saveNow?: () => boolean,
   openView?: () => OpenView | null,
+  showAll?: () => void,
 ): EditorPointer =>
   editorPointerFor(
     () => context.current,
@@ -1119,6 +1134,7 @@ export const shellPointerFor = (
     fit,
     saveNow,
     openView,
+    showAll,
   );
 
 /** The two callbacks a host passes to hear the shell (#619). */

@@ -500,6 +500,64 @@ describe('editorPointerFor', () => {
     expect(navigated).toEqual(['landscape'])
   })
 
+  describe('showView(null) opens All subjects (#654)', () => {
+    const over = (given: Omit<EditorPointerContext, 'workspace' | 'stagedCount'>) => {
+      const context: EditorPointerContext = {
+        ...given,
+        workspace: createVisualWorkspaceState(1280, 800),
+        stagedCount: 0,
+      }
+      const shown: string[] = []
+      const navigated: string[] = []
+      const dispatched: unknown[] = []
+      const pointer = editorPointerFor(
+        () => context,
+        (action) => dispatched.push(action),
+        vi.fn(),
+        vi.fn(),
+        (id) => navigated.push(id),
+        vi.fn(),
+        () => false,
+        () => null,
+        () => shown.push('all'),
+      )
+      return { pointer, shown, navigated, dispatched }
+    }
+
+    it('does what the rail row does: one clear, no view navigation, and answers true', () => {
+      const { pointer, shown, navigated, dispatched } = over({ graph, readOnly: false, stagedPins: {}, views })
+      expect(pointer.showView(null)).toBe(true)
+      expect(shown).toEqual(['all'])
+      expect(navigated).toEqual([])
+      expect(dispatched).toEqual([])
+    })
+
+    it('a viewer accepts it', () => {
+      const { pointer, shown } = over({ graph, readOnly: true, stagedPins: {}, views })
+      expect(pointer.showView(null)).toBe(true)
+      expect(shown).toEqual(['all'])
+    })
+
+    it('says false and moves nothing before the model arrives', () => {
+      const { pointer, shown } = over({ graph: null, readOnly: false, stagedPins: {}, views: [] })
+      expect(pointer.showView(null)).toBe(false)
+      expect(shown).toEqual([])
+    })
+
+    it('the empty string is no view: still false, and not All subjects', () => {
+      const { pointer, shown, navigated } = over({ graph, readOnly: false, stagedPins: {}, views })
+      expect(pointer.showView('')).toBe(false)
+      expect(shown).toEqual([])
+      expect(navigated).toEqual([])
+    })
+
+    it('an unknown id is still false', () => {
+      const { pointer, shown } = over({ graph, readOnly: false, stagedPins: {}, views })
+      expect(pointer.showView('motivation')).toBe(false)
+      expect(shown).toEqual([])
+    })
+  })
+
   it('moves nothing for a view the model does not list, or before the model arrives (#523)', () => {
     const listed = pointerOver({ graph, readOnly: false, stagedPins: {}, views })
     expect(listed.pointer.showView('motivation')).toBe(false)

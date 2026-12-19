@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### `showView(null)` opens "All subjects", and so does `view: null` at mount (#654)
+
+**feat:** a host that lists the views in its own menu had no way to open the
+tree's "All subjects" row except pressing it through the DOM: `showView('')`
+is refused and the types named no id for it. Now `MountedEditor.showView(viewId:
+string | null)` takes `null`, the value `view()` and `onViewChange` already use
+for it (so a host can hand back what it was told), opens it as the row does and
+returns `true` when it did. The `view` mount option takes `null` too and opens
+on "All subjects": `onViewChange`'s first call is then `{ viewId: null, title:
+"All subjects" }`, once, never the view the session opened on, and a filter the
+host pushed right after `ready` is cleared with it. Omitted, `view` still means
+the host's own opening view, as before.
+
+- A saved layout waiting out its half second is written for the view left, and
+  staged work and a draft stay, exactly as clicking the row does.
+- One difference from the row: with a **focus** standing, the row goes back to
+  the view the focus narrowed (the focus's one escape). `showView(null)` clears
+  the focus to the whole model, because a host that asked for "All subjects"
+  should get it.
+- Already on "All subjects": `true`, and nothing is told twice (as for the view
+  already open). `showView('')` and an unknown id are still `false`. A viewer
+  accepts it; before the first model and after `unmount` it answers `false`.
+
 ### `refresh()` takes in the views the store now holds, and a deleted open view falls back to All subjects (#656, #668)
 
 **feat:** the local host built its list of views once, from the workspace it was

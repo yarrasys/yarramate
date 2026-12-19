@@ -6,6 +6,7 @@ import type {
 import type { VisualViewSummary } from "../src/adapters/visual/protocol-contract.js";
 import {
   holdOpening,
+  openingOnAllSubjects,
   initialVisualAppState,
   openViewOf,
   visualAppReducer,
@@ -195,7 +196,7 @@ describe("openViewOf: which view is shown", () => {
  * applies the host's opening view runs first (once, when the first model has
  * landed, and only for a view the model lists), then the reporting effect.
  */
-const shell = (initialView?: string) => {
+const shell = (initialView?: string | null) => {
   const told: OpenView[] = [];
   const reporter = viewReporter((v) => told.push(v), () => undefined);
   let applied = false;
@@ -206,11 +207,18 @@ const shell = (initialView?: string) => {
       if (!applied && initialView !== undefined && state.model !== null) {
         applied = true;
         holdOpening(reporter, state, initialView);
+        // The shell's own decision for `view: null` (#654), then its clear.
+        if (initialView === null && openingOnAllSubjects(state).clear) {
+          state = visualAppReducer(state, { type: "filter.cleared", toAll: true });
+        }
       }
       reporter.see(openViewOf(state));
       return state;
     },
     navigate: (state: VisualAppState, id: string): VisualAppState => visualAppReducer(state, go(id)),
+    /** What the host's `showView(null)` and the opening `view: null` dispatch (#654). */
+    showAll: (state: VisualAppState): VisualAppState =>
+      visualAppReducer(state, { type: "filter.cleared", toAll: true }),
   };
 };
 
@@ -269,6 +277,118 @@ describe("the host's opening view, driven as the shell drives it (#655)", () => 
 
   it("a view already gone from the model with no filter answer pending is told at once, not waited for", () => {
     expect(openViewOf(loaded("a", [B, C]))).toEqual(ALL);
+  });
+});
+
+describe("showView(null) and view: null open All subjects (#654)", () => {
+  const stagedRename: VisualAppAction = {
+    type: "changeset.staged",
+    operation: {
+      op: "update-concept",
+      document: "model.yaml",
+      concept: { id: "Q1", name: "Renamed" },
+    },
+  };
+
+  it("from a view: All subjects, no picture, told once as the value onViewChange uses", () => {
+    const s = shell();
+    const open = s.commit(run(loaded("a"), answered(A)));
+    const next = s.commit(s.showAll(open));
+    expect(next.activeView).toBe("");
+    expect(next.activeFilter).toBeNull();
+    expect(s.told).toEqual([{ viewId: "a", title: "Alpha" }, ALL]);
+  });
+
+  it("from a focus over a view: the whole model, not back to the view the row's escape returns to", () => {
+    const s = shell();
+    const focused = s.commit(run(loaded("a"), answered(A), answered(B, "focus")));
+    // The row's own action is the focus's one escape: it goes back to the view.
+    expect(visualAppReducer(focused, { type: "filter.cleared" }).activeView).toBe("a");
+    const next = s.commit(s.showAll(focused));
+    expect(next.activeView).toBe("");
+    expect(next.activeFilter).toBeNull();
+    expect(next.focusReturn).toBeNull();
+    expect(s.told).toEqual([{ viewId: "a", title: "Alpha" }, ALL]);
+  });
+
+  it("from a focus over All subjects, and from a panel filter: the whole model", () => {
+    const fromAllFocus = run(loaded(""), answered(B, "focus"));
+    expect(s_(fromAllFocus).activeFilter).toBeNull();
+    const fromPanel = run(loaded(""), answered(B, "panel"));
+    expect(s_(fromPanel).activeFilter).toBeNull();
+    expect(s_(fromPanel).activeView).toBe("");
+  });
+  const s_ = (state: VisualAppState) => shell().showAll(state);
+
+  it("already on All subjects: nothing changes and the host is told nothing more", () => {
+    const s = shell();
+    const all = s.commit(loaded(""));
+    expect(s.told).toEqual([ALL]);
+    const again = s.commit(s.showAll(all));
+    expect(again.activeView).toBe("");
+    expect(again.activeFilter).toBeNull();
+    expect(s.told).toEqual([ALL]);
+  });
+
+  it("touches no staged work, undo stack or pin, as the row does not", () => {
+    const before = run(loaded("a"), answered(A), stagedRename);
+    const after = s_(before);
+    expect(after.pendingChangeset).toEqual(before.pendingChangeset);
+    expect(after.undoStack).toEqual(before.undoStack);
+    expect(after.redoStack).toEqual(before.redoStack);
+  });
+
+  it("the tree row's own action is unchanged: with no focus it is the same result", () => {
+    const open = run(loaded("a"), answered(A));
+    expect(visualAppReducer(open, { type: "filter.cleared" })).toEqual(s_(open));
+  });
+
+  it("view: null over a server that opened on a view: the commit showing it says nothing, All subjects is told once", () => {
+    const s = shell(null);
+    const c0 = s.commit(run(loaded("a"), answered(A)));
+    expect(s.told).toEqual([]);
+    s.commit(s.showAll(c0));
+    expect(s.told).toEqual([ALL]);
+  });
+
+  it("view: null with a host filter pushed right after ready: cleared, not left narrowed under All subjects (#654 follow-up)", () => {
+    const s = shell(null);
+    // The pushed filter-result is a panel filter: it has already set `activeView` to "".
+    const pushed = run(loaded(""), answered(B, "panel"));
+    expect(pushed.activeView).toBe("");
+    expect(pushed.activeFilter).not.toBeNull();
+    expect(openingOnAllSubjects(pushed)).toEqual({ skipViewQuery: false, clear: true });
+    const c0 = s.commit(pushed);
+    expect(c0.activeFilter).toBeNull();
+    expect(c0.activeView).toBe("");
+    expect(s.told).toEqual([ALL]);
+  });
+
+  it("opening on All subjects needs nothing when no view is open and nothing is filtered, and skips the view's query only when a view is open", () => {
+    expect(openingOnAllSubjects(loaded(""))).toEqual({ skipViewQuery: false, clear: false });
+    expect(openingOnAllSubjects(loaded("a"))).toEqual({ skipViewQuery: true, clear: true });
+  });
+
+  it("view: null over a server that opened on All subjects holds nothing: told once, at once", () => {
+    const s = shell(null);
+    s.commit(loaded(""));
+    expect(s.told).toEqual([ALL]);
+  });
+
+  it("view: null with the view's own query not yet answered: still one call, never the view", () => {
+    const s = shell(null);
+    const c0 = s.commit(loaded("a"));
+    const c1 = s.commit(s.showAll(c0));
+    s.commit(c1);
+    expect(s.told).toEqual([ALL]);
+  });
+
+  it("then a view and back: each told once", () => {
+    const s = shell(null);
+    const c0 = s.commit(s.showAll(s.commit(loaded("a"))));
+    const c1 = s.commit(run(s.navigate(c0, "b"), answered(B)));
+    s.commit(s.showAll(c1));
+    expect(s.told).toEqual([ALL, { viewId: "b", title: "Beta" }, ALL]);
   });
 });
 

@@ -781,6 +781,26 @@ editor opens where it always has. A page that deep-links into the editor
 (`/editor?view=current-state`) passes what its URL says here rather than
 reaching for the rail.
 
+"All subjects" is `null` (#654). `showView(null)` opens it, as the rail's row of
+that name does, and returns `true` when it did; `view: null` at mount opens on
+it. `null` is the value `view()` and `onViewChange` report for it, so a host
+can hand back what it was told: `editor.showView(editor.view()?.viewId ?? null)`.
+Leaving a view for it behaves as clicking the row does (a layout save waiting
+out its half second is written for the view you leave, staged work and a draft
+stay). It differs in one thing: with a focus standing, the row's click is the
+focus's one escape and goes back to the view the focus narrowed, while
+`showView(null)` clears the focus to the whole model, since the host asked for
+the whole model. Already on "All subjects" it answers `true` and tells nothing
+twice, as for the view already open. `showView('')` is still no view and answers
+`false`, as does an id the model does not list. A viewer accepts it; before the
+first model, and after `unmount`, it answers `false`. Omitting `view` keeps the
+host's own opening view; `view: null` makes the first `onViewChange` call
+`{ viewId: null, title: 'All subjects' }`, once, and the view the session
+opened on is neither told nor asked for (a filter your host pushed right after
+`ready` is cleared too). The `view` option is applied after `onFirstModel`, so a
+`showView` call made inside `onFirstModel` is replaced by it; that holds for a
+view id as well.
+
 To know which view is open, pass `onViewChange(view)` at mount, or read
 `view()` from the handle (#655). Both give `{ viewId, title }`:
 
