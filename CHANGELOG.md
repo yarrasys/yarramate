@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.48.0
 
 ### A save never replaces what it should not: drops kept until they land, staged views checked at commit, a returning view reads its layout file (#660, #673, #674)
 
