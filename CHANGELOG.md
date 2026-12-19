@@ -2,6 +2,82 @@
 
 ## Unreleased
 
+### A late filter answer for a view already left is no longer drawn (#670)
+
+**fix:** a host may answer a view's query late, or out of the order it was asked
+in. The editor drew whatever came last, so the canvas could end on the boxes of
+a view the reviewer had left while the tree marked the view they were on. Two
+ways were measured: the host's opening `view` answered before the view the
+session opened on, and a view removed while its answer was on its way, whose
+boxes were then drawn under "All subjects". Now an answer for a view that is not
+the open one is not drawn, with no view open included.
+
+- Each ask of a view's query, or of an edit of it in the query panel, remembers
+  the view that was open when it was asked. Its answer is drawn only while that
+  view is still the open one.
+- When a newer ask is answered first, the asks it passes over are remembered,
+  the last 8, each with its query, Responsibility setting and view. A late
+  answer that matches no waiting ask but a remembered one is that ask's: it is
+  drawn only while the view it was asked for is the open one, and the ask is
+  used up by it, so it counts once. A late answer to a remembered panel or
+  focus ask is drawn, under the Responsibility setting that ask carried.
+- Not changed: a panel, chat or focus filter is drawn as before, and so is a
+  result a host pushes that nobody asked for: an answer that matches no waiting
+  ask and no remembered one is a push, drawn whatever views ask its query. Known
+  and accepted: a push identical to an ask that was just passed over reads as
+  that ask's late answer, once. An ask passed over more than 8 asks ago, or
+  before the connection dropped, is not remembered, so its answer reads as a
+  push. A host that answers in order never sees any of it.
+- `onViewChange` is unaffected: it already told only the view shown.
+
+### Fit keeps boxes clear of the "Saved layout in force" notice (#666)
+
+**fix:** the notice sits over the bottom-left corner of the canvas, above the
+boxes, and a fit took no account of it. A box fitted into that corner was under
+the notice: a press there landed on the notice, so the box could not be dragged
+or opened until the reviewer panned. Every fit (the "Fit diagram" button,
+`fit()`, a layout's own fit, a resize, a quick filter) now keeps the drawing
+above the notice while it shows, the way it keeps it below the toolbar.
+
+- The band is measured from the notice itself, and is there only while the
+  notice is.
+- When the notice appears (a first drag in a view, `saveLayout()`), the drawing
+  is refitted only if a box is under it: a box whose bounds on screen meet the
+  notice's rectangle, widened by 8 px (a group's frame around other boxes does
+  not count). A drawing with nothing under the notice does not move when the
+  notice appears, so the first drag in a view moves the box and nothing else.
+  Where a box is under it, a framing the reviewer has not panned or zoomed is
+  refitted once and the box is clear; a viewport the reviewer has changed is left
+  alone, so a box they pan under the notice stays there.
+- When the notice goes (Discard) nothing is refitted: the band is let go and the
+  next fit uses the whole canvas. Every later fit (Fit, `fit()`, a layout's own
+  fit, a resize) keeps clear of the notice for as long as it shows, so Fit
+  places the drawing a little higher than it would without the notice, whether
+  or not a box would have been under it.
+- The zoom buttons in the bottom-right corner are not accounted for; that is as
+  it was.
+
+### `saveLayout()` answers `true` once an edited query is put back (#662)
+
+**fix:** `saveLayout()` answers `false` until a layout over the view's own
+picture has landed. An answer that came from the query panel was never counted
+as the view's own picture, even when its query and Responsibility setting were
+the view's. So when the query was edited before the view's first layout landed,
+or just after Discard, nothing the reviewer did in the view made the call answer
+`true`, not even putting the query back: only leaving the view and returning
+did. Now the picture is the view's own whenever the query equals the view's and
+the Responsibility setting is the view's, whatever asked for it, and the layout
+that follows counts (ADR 0170, amended).
+
+- A query still edited, or the view's query under another Responsibility
+  setting, is not the view's own, as before.
+- A view first opened with a quick filter on still answers `false` until the
+  filter is cleared and Layout or Direction changed, or the view is opened
+  again. Clearing a quick filter runs no layout, and that is not changed here.
+- The same rule decides which layouts place boxes in the view's record, so a
+  layout over a query put back now places the boxes nobody has pinned, as the
+  layout on opening the view does.
+
 ### A model change waits while a box is held (#667)
 
 **fix:** a model change that reached the canvas while a person was still

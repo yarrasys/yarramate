@@ -16,6 +16,7 @@ import {
   settleAsk,
   type Ask,
   type AskTie,
+  type RememberedAsk,
   visualAppActionsForFrame,
   visualAppReducer,
   visualBrowserInputFor,
@@ -87,6 +88,8 @@ export interface FrameEnv {
   readonly latest: { current: VisualAppState }
   readonly origin: { current: FilterSource }
   readonly asks: { current: readonly Ask[] }
+  /** The asks `settleAsk` passed over, kept to recognise their late answers (#670). */
+  readonly remembered: { current: readonly RememberedAsk[] }
   readonly extras: {
     current: {
       readonly nesting?: readonly NestingKind[]
@@ -96,6 +99,14 @@ export interface FrameEnv {
   readonly dispatch: (action: VisualAppAction) => void
   readonly send: (intent: VisualAppIntent) => void
 }
+
+// The view an ask is made for (#670): a view's query and an edit of it belong
+// to the view open when they are asked. Any other filter belongs to none.
+const askedForView = (
+  origin: FilterSource,
+  activeView: string,
+): { readonly view?: string } =>
+  origin === 'view' || origin === 'editor' ? { view: activeView } : {}
 
 /**
  * One frame from the host, as the editor takes it: its actions, then the re-ask
@@ -115,16 +126,18 @@ export interface FrameEnv {
  * same way.
  */
 export const handleServerFrame = (frame: VisualServerFrame, env: FrameEnv): void => {
-  let asked: { showResponsibility?: boolean; tie?: AskTie } | undefined
+  let asked: { showResponsibility?: boolean; tie?: AskTie; view?: string } | undefined
   if (frame.kind === 'filter-result') {
-    const settled = settleAsk(env.asks.current, frame.result.query)
+    const settled = settleAsk(env.asks.current, frame.result.query, env.remembered.current)
     asked = {
       ...(settled.showResponsibility === undefined
         ? {}
         : { showResponsibility: settled.showResponsibility }),
       ...(settled.tie === undefined ? {} : { tie: settled.tie }),
+      ...(settled.view === undefined ? {} : { view: settled.view }),
     }
     env.asks.current = settled.rest
+    env.remembered.current = settled.remembered
   }
   const before = env.latest.current
   const actions = visualAppActionsForFrame(frame, env.origin.current, asked)
@@ -135,10 +148,39 @@ export const handleServerFrame = (frame: VisualServerFrame, env: FrameEnv): void
     env.origin.current = stale.source
     env.asks.current = [
       ...env.asks.current,
-      { query: stale.query, showResponsibility: env.extras.current.showResponsibility },
+      {
+        query: stale.query,
+        showResponsibility: env.extras.current.showResponsibility,
+        ...askedForView(stale.source, env.latest.current.activeView),
+      },
     ]
     env.send({ kind: 'filter', query: stale.query, ...env.extras.current })
   }
+}
+
+/**
+ * One filter asked of the host: why it was asked, what it carried beside its
+ * query, and the ask its answer will be tied to, which names the view open now
+ * where the filter is a view's query or an edit of it (#670).
+ */
+export const askFilter = (
+  env: Pick<FrameEnv, 'origin' | 'asks' | 'extras' | 'send'>,
+  activeView: string,
+  query: ProjectionQuery,
+  origin: FilterSource = 'panel',
+  nesting?: readonly NestingKind[],
+  showResponsibility?: boolean,
+): void => {
+  env.origin.current = origin
+  env.extras.current = {
+    ...(nesting === undefined ? {} : { nesting }),
+    ...(showResponsibility === undefined ? {} : { showResponsibility }),
+  }
+  env.asks.current = [
+    ...env.asks.current,
+    { query, showResponsibility, ...askedForView(origin, activeView) },
+  ]
+  env.send({ kind: 'filter', query, ...env.extras.current })
 }
 
 export const useVisualSession = (host: EditorHost): VisualSession => {
@@ -170,6 +212,9 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
   // The answer repeats the query and not this setting, and the picture it
   // draws is the view's own only if the two agree (ADR 0170, rule 1).
   const asksRef = useRef<readonly Ask[]>([])
+  // The asks passed over when a newer one was answered first: a late answer to
+  // one of them is that ask's, and not a push (#670).
+  const rememberedRef = useRef<readonly RememberedAsk[]>([])
   const filterExtrasRef = useRef<{
     readonly nesting?: readonly NestingKind[]
     readonly showResponsibility?: boolean
@@ -187,6 +232,7 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
           latest: latestRef,
           origin: filterOriginRef,
           asks: asksRef,
+          remembered: rememberedRef,
           extras: filterExtrasRef,
           dispatch,
           // The sequence stamped on a re-ask is the settled one, as for every
@@ -197,11 +243,15 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
       connected: (up) => {
         // Nothing asked before the socket dropped is waiting any more: an
         // answer that comes after a reconnect was not asked for on this one.
-        if (!up) asksRef.current = []
+        if (!up) {
+          asksRef.current = []
+          rememberedRef.current = []
+        }
         setConnected(up)
       },
       lost: () => {
         asksRef.current = []
+        rememberedRef.current = []
         dispatch({ type: 'connection.lost' })
       },
       session: () => ({
@@ -265,15 +315,17 @@ export const useVisualSession = (host: EditorHost): VisualSession => {
       origin: FilterSource = 'panel',
       nesting?: readonly NestingKind[],
       showResponsibility?: boolean,
-    ) => {
-      filterOriginRef.current = origin
-      filterExtrasRef.current = {
-        ...(nesting === undefined ? {} : { nesting }),
-        ...(showResponsibility === undefined ? {} : { showResponsibility }),
-      }
-      asksRef.current = [...asksRef.current, { query, showResponsibility }]
-      send({ kind: 'filter', query, ...filterExtrasRef.current })
-    },
+    ) =>
+      askFilter(
+        { origin: filterOriginRef, asks: asksRef, extras: filterExtrasRef, send },
+        // The view on screen when the reviewer asked, not one a frame of this
+        // tick has already moved on from: the ask is made of what was rendered.
+        stateRef.current.activeView,
+        query,
+        origin,
+        nesting,
+        showResponsibility,
+      ),
     [send],
   )
 

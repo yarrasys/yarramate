@@ -17,8 +17,10 @@ import {
   changesetIsEmpty,
   filterToReresolve,
   initialVisualAppState,
+  answersAViewLeft,
   pictureOf,
   settleAsk,
+  REMEMBERED_ASKS,
   visualAppActionsForFrame,
   visualAppReducer,
   visualAppSnapshotFrom,
@@ -2401,12 +2403,36 @@ describe("which view a filter answer's picture belongs to", () => {
     }
   });
 
-  it("belongs to the open view but is never its own while the query is being edited", () => {
+  it("belongs to the open view but is not its own while the query is being edited", () => {
     expect(
       pictureOf(stateOf("apps", [apps]), answer({ layers: ["application", "business"] }, "editor", false)),
     ).toEqual({ viewId: "apps", own: false });
     expect(pictureOf(stateOf("", [apps]), answer({ layers: ["x"] }, "editor", false))).toEqual({
       viewId: "",
+      own: false,
+    });
+  });
+
+  it("is the open view's own again once the edited query equals the view's, whatever asked (#662)", () => {
+    // The query panel put the view's own query back: the same picture the view
+    // draws when it is opened, so a layout over it is a layout of the view.
+    expect(pictureOf(stateOf("apps", [apps]), answer({ layers: ["application"] }, "editor", false))).toEqual({
+      viewId: "apps",
+      own: true,
+    });
+    // The same two conditions as a view's answer: the Responsibility setting
+    // it was asked with, and an ask that can be told from the others.
+    const withResponsibility = summary("apps", { layers: ["application"] }, true);
+    const open = stateOf("apps", [withResponsibility]);
+    expect(pictureOf(open, answer({ layers: ["application"] }, "editor", false)).own).toBe(false);
+    expect(pictureOf(open, answer({ layers: ["application"] }, "editor", true)).own).toBe(true);
+    expect(
+      pictureOf(stateOf("apps", [apps]), { ...answer({ layers: ["application"] }, "editor", false), tie: "ambiguous" }).own,
+    ).toBe(false);
+    // Another view's query in the open view's panel is the open view's edit,
+    // not that other view's picture.
+    expect(pictureOf(stateOf("actors", [apps, actors]), answer({ layers: ["application"] }, "editor", false))).toEqual({
+      viewId: "actors",
       own: false,
     });
   });
@@ -2502,6 +2528,94 @@ describe("settleAsk", () => {
   });
 });
 
+describe("settleAsk remembers the asks it passes over (#670)", () => {
+  const q = (name: string): ProjectionQuery => ({ layers: [name] });
+  const ask = (name: string, showResponsibility: boolean | undefined, view?: string) => ({
+    query: q(name),
+    showResponsibility,
+    ...(view === undefined ? {} : { view }),
+  });
+
+  it("an ask passed over is remembered with its query, setting and view; the settled one is not", () => {
+    const settled = settleAsk([ask("a", true, "va"), ask("b", false, "vb")], q("b"));
+    expect(settled.remembered).toEqual([ask("a", true, "va")]);
+    expect(settled.rest).toEqual([]);
+  });
+
+  it("its late answer is that ask's: its setting, its view, no tie; and it is consumed once", () => {
+    const first = settleAsk([ask("a", true, "va"), ask("b", false, "vb")], q("b"));
+    const late = settleAsk(first.rest, q("a"), first.remembered);
+    expect(late.tie).toBeUndefined();
+    expect(late.showResponsibility).toBe(true);
+    expect(late.view).toBe("va");
+    expect(late.remembered).toEqual([]);
+    expect(settleAsk(late.rest, q("a"), late.remembered).tie).toBe("unasked");
+  });
+
+  it("a live ask wins over a remembered one of the same query, and the remembered one stays", () => {
+    const remembered = [ask("a", true, "old")];
+    const settled = settleAsk([ask("a", false, "now")], q("a"), remembered);
+    expect(settled.view).toBe("now");
+    expect(settled.showResponsibility).toBe(false);
+    expect(settled.remembered).toEqual(remembered);
+  });
+
+  it("an answer that matches neither a live nor a remembered ask is a push: unasked, nothing remembered or consumed", () => {
+    const remembered = [ask("a", true, "va")];
+    const push = settleAsk([ask("b", false, "vb")], q("z"), remembered);
+    expect(push.tie).toBe("unasked");
+    expect(push.view).toBeUndefined();
+    expect(push.remembered).toBe(remembered);
+  });
+
+  it("two remembered asks of one query: the older answers first", () => {
+    const remembered = [ask("a", false, "first"), ask("a", true, "second")];
+    const one = settleAsk([], q("a"), remembered);
+    expect(one.view).toBe("first");
+    expect(one.showResponsibility).toBe(false);
+    const two = settleAsk([], q("a"), one.remembered);
+    expect(two.view).toBe("second");
+    expect(two.showResponsibility).toBe(true);
+  });
+
+  it("is bounded: the last 8 are kept, the oldest let go first", () => {
+    const names = Array.from({ length: 11 }, (_, i) => `q${i}`);
+    const asks = names.map((name) => ask(name, false, `v-${name}`));
+    // The last one is answered: the ten before it are passed over.
+    const settled = settleAsk(asks, q("q10"));
+    expect(settled.remembered).toHaveLength(REMEMBERED_ASKS);
+    expect(REMEMBERED_ASKS).toBe(8);
+    expect(settled.remembered.map((remembered) => remembered.view)).toEqual(names.slice(2, 10).map((name) => `v-${name}`));
+    // The two let go are pushes now; the ones kept are recognised.
+    expect(settleAsk([], q("q0"), settled.remembered).tie).toBe("unasked");
+    expect(settleAsk([], q("q1"), settled.remembered).tie).toBe("unasked");
+    expect(settleAsk([], q("q2"), settled.remembered).view).toBe("v-q2");
+  });
+
+  it("the bound holds across answers: remembered asks from earlier answers count", () => {
+    let remembered: ReturnType<typeof settleAsk>["remembered"] = [];
+    for (let i = 0; i < 20; i += 1) {
+      remembered = settleAsk([ask(`o${i}`, false), ask(`n${i}`, false)], q(`n${i}`), remembered).remembered;
+    }
+    expect(remembered).toHaveLength(REMEMBERED_ASKS);
+    expect(remembered[remembered.length - 1]!.query).toEqual(q("o19"));
+  });
+
+  it("two asks of one query under different settings stay ambiguous for the second answer too", () => {
+    const first = settleAsk([ask("a", true, "v1"), ask("a", false, "v2")], q("a"));
+    expect(first.tie).toBe("ambiguous");
+    const second = settleAsk(first.rest, q("a"), first.remembered);
+    expect(second.tie).toBe("ambiguous");
+    expect(second.showResponsibility).toBeUndefined();
+    expect(second.view).toBe("v1");
+  });
+
+  it("an ask of another query behind an ambiguous pair is remembered as it was, not ambiguous", () => {
+    const settled = settleAsk([ask("a", true), ask("b", false, "vb"), ask("a", false)], q("a"));
+    expect(settled.remembered.find((remembered) => remembered.view === "vb")).toEqual(ask("b", false, "vb"));
+  });
+});
+
 describe("what a tied or untied answer's picture is", () => {
   const apps: VisualViewSummary = {
     id: "apps",
@@ -2545,5 +2659,77 @@ describe("what a tied or untied answer's picture is", () => {
       { tie: "ambiguous" },
     );
     expect(actions[0]).toMatchObject({ type: "filter.applied", tie: "ambiguous" });
+  });
+});
+
+// A late answer for a view the reviewer has left is not drawn (#670). The rule
+// itself, apart from the frames that feed it (`visual-session-frames.test.ts`).
+describe("whether a filter answer is for a view already left (#670)", () => {
+  const summary = (id: string, layer: string): VisualViewSummary => ({
+    id,
+    title: id,
+    description: "",
+    query: { layers: [layer] },
+    presentation: { title: id, description: "" },
+    path: `.yarramate/projections/${id}.yaml`,
+    subjectCount: 1,
+  });
+  const apps = summary("apps", "application");
+  const actors = summary("actors", "business");
+  const on = (activeView: string) => ({ views: [apps, actors], activeView });
+
+  it("an answer tied to a view's ask is drawn only while that view is open", () => {
+    const answer = { query: apps.query, source: "view" as const, askedFor: "apps" };
+    expect(answersAViewLeft(on("apps"), answer)).toBe(false);
+    expect(answersAViewLeft(on("actors"), answer)).toBe(true);
+    // No view open is not the view it was asked for either.
+    expect(answersAViewLeft(on(""), answer)).toBe(true);
+  });
+
+  it("a view that is gone from the list has been left, whatever its query was", () => {
+    const answer = { query: { layers: ["gone"] }, source: "view" as const, askedFor: "gone" };
+    expect(answersAViewLeft(on(""), answer)).toBe(true);
+  });
+
+  it("an edit asked with no view open is drawn with none open, and not over a view opened since", () => {
+    const answer = { query: { layers: ["x"] }, source: "editor" as const, askedFor: "" };
+    expect(answersAViewLeft(on(""), answer)).toBe(false);
+    expect(answersAViewLeft(on("apps"), answer)).toBe(true);
+  });
+
+  it("an answer tied to no ask is a push and is drawn, whatever views ask its query", () => {
+    for (const open of ["apps", "actors", ""]) {
+      expect(answersAViewLeft(on(open), {})).toBe(false);
+    }
+  });
+
+  it("the reducer leaves the state exactly as it was", () => {
+    const state: VisualAppState = {
+      ...initialVisualAppState,
+      views: [apps, actors],
+      activeView: "actors",
+    };
+    const next = visualAppReducer(state, {
+      type: "filter.applied",
+      query: apps.query,
+      matchedIds: ["a"],
+      excluded: [],
+      source: "view",
+      askedFor: "apps",
+    });
+    expect(next).toBe(state);
+  });
+
+  it("settling an ask names the view it was asked for, and the frame's action carries it", () => {
+    const asks = [{ query: apps.query, showResponsibility: false, view: "apps" }];
+    const settled = settleAsk(asks, apps.query);
+    expect(settled.view).toBe("apps");
+    expect(settleAsk([{ query: apps.query, showResponsibility: false }], apps.query).view).toBeUndefined();
+    const actions = visualAppActionsForFrame(
+      { kind: "filter-result", result: { query: apps.query, matchedIds: ["a"], excluded: [] } },
+      "view",
+      { view: settled.view },
+    );
+    expect(actions[0]).toMatchObject({ type: "filter.applied", askedFor: "apps" });
   });
 });

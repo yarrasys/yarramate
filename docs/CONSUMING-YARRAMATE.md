@@ -893,6 +893,18 @@ editor.view() // { viewId: 'current-state', title: 'Current state' }, or null be
   One exception: while a person is holding a box, the call can come before the
   boxes. The canvas keeps what it showed when the hold began and draws the new
   view when the box is let go.
+- Your host may answer a view's query late, or out of the order it was asked
+  in. An answer for a view that is no longer the open one is not drawn (#670):
+  not over the view opened since, and not over "All subjects" when the view it
+  was asked for has been removed. The canvas and the tree keep naming the same
+  view, and the answer for the open view is drawn when it comes. Within one
+  view nothing changed: two answers for the same view that arrive out of order
+  are both drawn, the later one last. The editor
+  remembers the last 8 asks it passed over when a newer one was answered first
+  (8 asks, not 8 view switches: a repeated ask of the same query is matched by
+  its query), so a late answer is recognised as theirs; a result your host pushes that
+  matches no ask is drawn whatever views ask its query. One push identical to an
+  ask just passed over reads as that ask's late answer, once.
 - `view()` answers what the callback last said, so the two never disagree, and
   `null` before the first view is shown and after `unmount`. The callback is
   never called after `unmount`. Each call gives you a new object to keep.
@@ -962,10 +974,16 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   dragged subject included. Folding or unfolding one box does not refit, and a
   resize after it leaves the framing alone until the next layout or Fit. `fit()` frames what
   is visible the way the "Fit diagram" button does, and a later resize refits
-  that framing too. It works in a viewer, does nothing before the canvas
-  exists or after `unmount`, and returns nothing: call it after a change of
-  your own that the editor cannot see, such as an animation that ends with the
-  host's box unchanged.
+  that framing too. Every fit keeps the drawing clear of the "Saved layout in
+  force" notice while it shows (#666), as it does of the toolbar: no box is
+  left under the notice, where a press would land on the notice instead. When
+  the notice appears (a first drag, `saveLayout()`) the drawing is refitted only
+  if a box is under it, and only a framing the reviewer has not changed; a
+  drawing with nothing under the notice does not move. When it goes (Discard)
+  nothing is refitted. Saved positions never change. It works in a viewer,
+  does nothing before the canvas exists or after `unmount`, and returns
+  nothing: call it after a change of your own that the editor cannot see, such
+  as an animation that ends with the host's box unchanged.
 - `saveLayout()` saves the open view's arrangement (#642, ADR 0170), through the
   same `layout.save` a drag goes through, so a host does not have to wait for a
   drag or reach into the editor. It writes the view's whole arrangement, every
@@ -988,10 +1006,12 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
     its host: a socket host reports its socket, the local host is always up). The
     rule for a host is one line: `false` until the first layout has landed. A
     layout over a query edited in the panel, or under a quick filter, does not
-    count: if the view has had no other yet (the query was edited while the
-    first layout ran or just after Discard, or the view was first opened with
-    a quick filter on), clear the filter and change Layout or Direction, or
-    open the view again; an edited query needs the view opened again. A
+    count. If the view has had no other yet because the query was edited while
+    the first layout ran or just after Discard, putting the query back to the
+    view's own is enough (#662): the layout that follows is the view's, and
+    the next call answers `true` with the view still open. If it was first
+    opened with a quick filter on, clear the filter and change Layout or
+    Direction, or open the view again. A
     `false` changes nothing the editor holds, including when the send itself
     throws or goes nowhere: the view is not pinned, a drag still waiting is
     still queued, and the boxes you moved are still marked as not yet written.

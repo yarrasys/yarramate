@@ -4,9 +4,13 @@ import {
   fitViewport,
   fitVisible,
   framingIsOurs,
+  holdNoticeBand,
+  noticeHoldsABox,
   LAYOUT_FRAMED,
+  noticeBand,
   relayoutAfterFold,
   relayoutVisible,
+  reserveBottom,
   trackFraming,
 } from '../src/visual-app/graph-canvas.js'
 
@@ -264,5 +268,237 @@ describe('the canvas keeps its own framing and no one else\'s (#619)', () => {
     expect(() => framing.fitAndRemember()).not.toThrow()
     expect(() => framing.refitIfOurs()).not.toThrow()
     expect(framing.remembered()).toEqual(before)
+  })
+})
+
+/**
+ * #666: the "Saved layout in force" notice sits over the bottom-left of the
+ * canvas, above the boxes, so a box a fit leaves under it cannot be grabbed:
+ * the press lands on the notice. Every fit keeps clear of the band the notice
+ * holds, the way it keeps clear of the toolbar's (#533). The band is measured
+ * and handed to the canvas by an effect that runs only in a browser
+ * (`graph-canvas-effect-deps.test.ts` pins it from the source); what a fit
+ * does with it is driven here on a headless cytoscape.
+ */
+describe('a fit keeps clear of the saved-layout notice (#666)', () => {
+  // A canvas 1440 wide and 700 high, and the notice where the stylesheet puts
+  // it: 8 px in from the left and the bottom, about 30 px high.
+  const WIDTH = 1440
+  const HEIGHT = 700
+  const NOTICE = { x1: 8, x2: 220, y1: HEIGHT - 38, y2: HEIGHT - 8 }
+  const BAND = noticeBand(HEIGHT, NOTICE.y1)
+  // Four boxes at the corners of a tall drawing, so the fit is bound by the
+  // height and `sw` lands in the bottom-left corner.
+  const corners = () => {
+    const cy = cytoscape({
+      styleEnabled: true,
+      style: [{ selector: 'node', style: { width: 120, height: 60 } }],
+      layout: { name: 'preset' },
+      elements: [
+        { data: { id: 'nw' }, position: { x: 0, y: 0 }, group: 'nodes' as const },
+        { data: { id: 'ne' }, position: { x: 1150, y: 0 }, group: 'nodes' as const },
+        { data: { id: 'sw' }, position: { x: 0, y: 540 }, group: 'nodes' as const },
+        { data: { id: 'se' }, position: { x: 1150, y: 540 }, group: 'nodes' as const },
+      ],
+    })
+    cy.width = () => WIDTH
+    cy.height = () => HEIGHT
+    return cy
+  }
+  const underNotice = (cy: cytoscape.Core, id: string): boolean => {
+    const box = cy.getElementById(id).renderedBoundingBox({ includeLabels: false })
+    return box.x1 < NOTICE.x2 && box.x2 > NOTICE.x1 && box.y1 < NOTICE.y2 && box.y2 > NOTICE.y1
+  }
+  const lowest = (cy: cytoscape.Core): number =>
+    Math.max(...cy.nodes().map((node) => node.renderedBoundingBox({ includeLabels: false }).y2))
+
+  it('the band is the notice\'s height from the canvas\'s lower edge, with the toolbar\'s 8 px of air', () => {
+    expect(BAND).toBe(46)
+    expect(noticeBand(HEIGHT, null)).toBe(0)
+    // A notice measured below the canvas reserves nothing rather than a negative band.
+    expect(noticeBand(HEIGHT, HEIGHT + 100)).toBe(0)
+  })
+
+  it('with no band, Fit leaves the bottom-left box under the notice: the defect', () => {
+    const cy = corners()
+    expect(fitVisible(cy)).toBe(true)
+    expect(underNotice(cy, 'sw')).toBe(true)
+  })
+
+  it('with the band, Fit leaves no box under the notice, and none below its upper edge', () => {
+    const cy = corners()
+    reserveBottom(cy, BAND)
+    expect(fitVisible(cy)).toBe(true)
+    for (const id of ['nw', 'ne', 'sw', 'se']) expect(underNotice(cy, id)).toBe(false)
+    expect(lowest(cy)).toBeLessThanOrEqual(NOTICE.y1)
+    // Nothing is pushed off the top to make the room.
+    expect(cy.getElementById('nw').renderedBoundingBox({ includeLabels: false }).y1).toBeGreaterThanOrEqual(0)
+  })
+
+  it('a layout\'s own fit keeps clear of it too', async () => {
+    const cy = corners()
+    reserveBottom(cy, BAND)
+    await relayoutVisible(cy, 'top-down', 'layered')
+    expect(lowest(cy)).toBeLessThanOrEqual(NOTICE.y1)
+  })
+
+  // The notice as the browser reports it: client rectangles, the canvas at the origin.
+  const CONTAINER = { left: 0, top: 0, bottom: HEIGHT }
+  const PILL = { left: NOTICE.x1, top: NOTICE.y1, right: NOTICE.x2, bottom: NOTICE.y2 }
+  const viewportOf = (cy: cytoscape.Core) => ({ zoom: cy.zoom(), pan: { ...cy.pan() } })
+  const countViewportMoves = (cy: cytoscape.Core) => {
+    const moves = { n: 0 }
+    cy.on('viewport', () => (moves.n += 1))
+    return moves
+  }
+  // The same tall drawing with nothing in its bottom-left corner: it binds on
+  // height, so it is centred with room to spare at the left.
+  const clearOfCorner = () => {
+    const cy = cytoscape({
+      styleEnabled: true,
+      style: [{ selector: 'node', style: { width: 120, height: 60 } }],
+      layout: { name: 'preset' },
+      elements: [
+        { data: { id: 'a' }, position: { x: 0, y: 0 }, group: 'nodes' as const },
+        { data: { id: 'b' }, position: { x: 1150, y: 0 }, group: 'nodes' as const },
+        { data: { id: 'c' }, position: { x: 1150, y: 540 }, group: 'nodes' as const },
+        { data: { id: 'd' }, position: { x: 575, y: 270 }, group: 'nodes' as const },
+      ],
+    })
+    cy.width = () => WIDTH
+    cy.height = () => HEIGHT
+    return cy
+  }
+
+  it('the notice appearing over a box refits a framing that is ours, once, and the box is clear', () => {
+    const cy = corners()
+    const framing = trackFraming(cy)
+    framing.fitAndRemember()
+    expect(underNotice(cy, 'sw')).toBe(true)
+    const moves = countViewportMoves(cy)
+    holdNoticeBand(cy, framing, CONTAINER, PILL)
+    expect(moves.n).toBe(1)
+    expect(underNotice(cy, 'sw')).toBe(false)
+    expect(lowest(cy)).toBeLessThanOrEqual(NOTICE.y1)
+    framing.dispose()
+  })
+
+  it('reads the notice in the canvas\'s own pixels when the canvas is not at the window\'s corner', () => {
+    const cy = corners()
+    const framing = trackFraming(cy)
+    framing.fitAndRemember()
+    const at = { left: 264, top: 48 }
+    const container = { left: at.left, top: at.top, bottom: at.top + HEIGHT }
+    const pill = { left: PILL.left + at.left, top: PILL.top + at.top, right: PILL.right + at.left, bottom: PILL.bottom + at.top }
+    const moves = countViewportMoves(cy)
+    holdNoticeBand(cy, framing, container, pill)
+    expect(moves.n).toBe(1)
+    expect(underNotice(cy, 'sw')).toBe(false)
+    framing.dispose()
+  })
+
+  it('the notice appearing where no box is leaves pan and zoom exactly where they were', () => {
+    const cy = clearOfCorner()
+    const framing = trackFraming(cy)
+    framing.fitAndRemember()
+    for (const id of ['a', 'b', 'c', 'd']) expect(underNotice(cy, id)).toBe(false)
+    const before = viewportOf(cy)
+    const moves = countViewportMoves(cy)
+    holdNoticeBand(cy, framing, CONTAINER, PILL)
+    expect(viewportOf(cy)).toEqual(before)
+    expect(moves.n).toBe(0)
+    // The band is recorded all the same: the next Fit keeps clear of it.
+    framing.fitAndRemember()
+    expect(lowest(cy)).toBeLessThanOrEqual(NOTICE.y1)
+    framing.dispose()
+  })
+
+  it('a group frame around the boxes does not count as a box under the notice', () => {
+    const cy = cytoscape({
+      styleEnabled: true,
+      style: [{ selector: 'node', style: { width: 120, height: 60 } }],
+      layout: { name: 'preset' },
+      elements: [
+        { data: { id: 'g' }, group: 'nodes' as const },
+        { data: { id: 'a', parent: 'g' }, position: { x: 0, y: 100 }, group: 'nodes' as const },
+        { data: { id: 'b', parent: 'g' }, position: { x: 1300, y: 700 }, group: 'nodes' as const },
+      ],
+    })
+    cy.width = () => WIDTH
+    cy.height = () => HEIGHT
+    cy.viewport({ zoom: 1, pan: { x: 0, y: 0 } })
+    // The group's frame reaches over the notice's rectangle; no box inside it does.
+    const frame = cy.getElementById('g').renderedBoundingBox({ includeLabels: false })
+    expect(frame.x1 < NOTICE.x1 && frame.x2 > NOTICE.x2 && frame.y1 < NOTICE.y1 && frame.y2 > NOTICE.y2).toBe(true)
+    expect(underNotice(cy, 'a')).toBe(false)
+    expect(underNotice(cy, 'b')).toBe(false)
+    expect(noticeHoldsABox(cy, NOTICE)).toBe(false)
+  })
+
+  it('a box that is hidden (filtered out) is not under the notice', () => {
+    const cy = corners()
+    cy.viewport({ zoom: 1, pan: { x: 0, y: 0 } })
+    cy.getElementById('sw').position({ x: 100, y: HEIGHT - 60 })
+    expect(noticeHoldsABox(cy, NOTICE)).toBe(true)
+    cy.getElementById('sw').style('visibility', 'hidden')
+    expect(noticeHoldsABox(cy, NOTICE)).toBe(false)
+  })
+
+  it('a framing the reviewer has moved is left alone, over a box or not', () => {
+    const cy = corners()
+    const framing = trackFraming(cy)
+    framing.fitAndRemember()
+    cy.pan({ x: cy.pan().x + 40, y: cy.pan().y })
+    const theirs = viewportOf(cy)
+    const moves = countViewportMoves(cy)
+    holdNoticeBand(cy, framing, CONTAINER, PILL)
+    expect(viewportOf(cy)).toEqual(theirs)
+    expect(moves.n).toBe(0)
+    framing.dispose()
+  })
+
+  it('the notice going away refits nothing, and the band it held is let go for the next fit', () => {
+    const cy = corners()
+    const framing = trackFraming(cy)
+    framing.fitAndRemember()
+    holdNoticeBand(cy, framing, CONTAINER, PILL)
+    const held = viewportOf(cy)
+    const moves = countViewportMoves(cy)
+    holdNoticeBand(cy, framing, CONTAINER, null)
+    expect(viewportOf(cy)).toEqual(held)
+    expect(moves.n).toBe(0)
+    framing.fitAndRemember()
+    // Fitted with no band again: the corner box is back under where the notice was.
+    expect(underNotice(cy, 'sw')).toBe(true)
+    framing.dispose()
+  })
+
+  it('the 8 px of air counts: a box 6 px above the notice is held, one 12 px above is not', () => {
+    const cy = clearOfCorner()
+    cy.viewport({ zoom: 1, pan: { x: 0, y: 0 } })
+    cy.add({ data: { id: 'low' }, position: { x: 100, y: 0 }, group: 'nodes' })
+    cy.getElementById('low').style({ width: 120, height: 60 })
+    const at = (bottom: number) => {
+      // The box is 60 tall: centre it so its lower edge is at `bottom`.
+      cy.getElementById('low').position({ x: 100, y: bottom - 30 })
+    }
+    at(NOTICE.y1 - 6)
+    expect(noticeHoldsABox(cy, NOTICE)).toBe(true)
+    at(NOTICE.y1 - 12)
+    expect(noticeHoldsABox(cy, NOTICE)).toBe(false)
+  })
+
+  it('the arithmetic: both bands come off the height, and the box is centred in what is left', () => {
+    const limits = { minZoom: 0.1, maxZoom: 10 }
+    const tall = { x1: 0, y1: 0, x2: 100, y2: 400 }
+    const v = fitViewport(tall, 640, 400, 20, 44, limits, 46)!
+    expect(v.zoom).toBe((400 - 44 - 46 - 40) / 400)
+    // Its lower edge sits the padding above the bottom band.
+    expect(v.pan.y + v.zoom * tall.y2).toBeCloseTo(400 - 46 - 20, 6)
+    expect(v.pan.y).toBeCloseTo(44 + 20, 6)
+    // No bottom band is the fit as it was.
+    expect(fitViewport(tall, 640, 400, 20, 44, limits, 0)).toEqual(fitViewport(tall, 640, 400, 20, 44, limits))
+    // Bands taller than the canvas leave no negative height.
+    expect(fitViewport(tall, 640, 400, 20, 300, limits, 900)!.zoom).toBe(limits.minZoom)
   })
 })
