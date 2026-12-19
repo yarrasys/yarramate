@@ -1075,9 +1075,9 @@ something that is not a workspace, refuses the refresh (`refused`, diagnostic
 `YMVS320`). One whose answer no longer names a document or view that staged work
 pins is refused as `staged-against-changed-documents`, naming it. A view that
 leaves takes its held layout with it for that refresh; its layout file, if
-another writer left one, stays in the store, and the next refresh or mount reads
-it again like any layout file for an id no view has, so a view later added under
-that id picks it up. A view you delete through the editor takes its layout file
+another writer left one, stays in the store. A view that comes back under that
+id in the same session opens on a fresh layout, and its next save replaces that
+file; an editor mounted later reads the file and shows it. A view you delete through the editor takes its layout file
 with it. A view the
 editor created itself stays even where the manifest's patterns do not reach it, and a view file that exists but does not load (a writer caught
 mid-save) keeps its last good summary. If the view that is open is gone, the

@@ -92,9 +92,9 @@ writer's arrangement was. Now:
   arrangement, so a view added later under the same id starts from a fresh
   layout. A view another writer removed has its held arrangement dropped at the
   refresh that finds it gone; its layout file, if they left one, is theirs and
-  stays in the store. The next refresh or mount reads that file again, as it
-  would any layout file for an id no view has, and any view with that id picks
-  it up.
+  stays in the store. A view that comes back under that id in the same session
+  opens on a fresh layout, and its next save replaces that file; an editor
+  mounted later reads the file and shows it.
 
 ### A host is told which view is open: `onViewChange` and `view()` (#655)
 
