@@ -64,6 +64,8 @@ Use test-driven development for compiler and validation behaviour. New
 diagnostics should be deterministic and source-located. Keep adapter-specific
 fields outside Core documents and preserve canonical output ordering.
 
+The bundle and CLI tests read the built output under `dist/`, so run `pnpm build` before a bare `pnpm test` (`pnpm verify` builds first); without it they fail with "run `pnpm build` first".
+
 **A `Test timed out` with no assertion failure is probably not your change**
 (#458). `pnpm verify` used to fail intermittently on a busy machine with exactly
 that and nothing else — no assertion, no diff — which reads like a regression in

@@ -10,10 +10,14 @@ import type { CanvasEdge, CanvasGraph, CanvasNode } from '../src/graph-projectio
 //   - edges into a shut box lift onto it, merged and counted
 //   - the open-questions badge SUMS what is inside
 
-/** What `graphToElements` returns, structurally. */
+/**
+ * What `graphToElements` returns, structurally. `classes` is as wide as the
+ * library's `ElementDefinition` (a string or a list), so these callbacks take
+ * what `filter` and `find` pass them; the canvas itself writes a string.
+ */
 interface Element {
   readonly group?: string
-  readonly classes?: string
+  readonly classes?: string | string[]
   readonly data: Record<string, unknown>
 }
 
