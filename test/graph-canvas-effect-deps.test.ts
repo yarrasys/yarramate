@@ -451,7 +451,9 @@ describe('the host is told which view is open from one effect, after the opening
   it('view: null holds, flags the skip, then clears; the view-applying effect reads the flag first', () => {
     const nullBranch = APP.slice(APP.indexOf('if (initialView === null) {'), APP.indexOf('if (state.views.some((view) => view.id === initialView)) {'))
     expect(nullBranch).toContain('holdOpening(viewReport, state, initialView);')
-    expect(nullBranch.indexOf('skipOpeningView.current = true;')).toBeGreaterThan(-1)
+    expect(nullBranch).toContain('const opening = openingOnAllSubjects(state);')
+    expect(nullBranch).toContain('if (opening.skipViewQuery) skipOpeningView.current = true;')
+    expect(nullBranch).toContain('if (opening.clear) showAllSubjects();')
     expect(nullBranch.indexOf('skipOpeningView.current = true;')).toBeLessThan(nullBranch.indexOf('showAllSubjects();'))
     const applying = APP.slice(APP.indexOf('const appliedViewRef = useRef'))
     expect(applying.indexOf('if (skipOpeningView.current) {')).toBeLessThan(applying.indexOf('if (state.activeView === "") {'))

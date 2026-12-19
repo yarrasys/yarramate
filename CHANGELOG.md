@@ -10,9 +10,10 @@ is refused and the types named no id for it. Now `MountedEditor.showView(viewId:
 string | null)` takes `null`, the value `view()` and `onViewChange` already use
 for it (so a host can hand back what it was told), opens it as the row does and
 returns `true` when it did. The `view` mount option takes `null` too and opens
-on "All subjects"; omitted, it still means the host's own opening view, and
-`onViewChange` is then told `{ viewId: null, title: "All subjects" }` once, never
-the view the session opened on.
+on "All subjects": `onViewChange`'s first call is then `{ viewId: null, title:
+"All subjects" }`, once, never the view the session opened on, and a filter the
+host pushed right after `ready` is cleared with it. Omitted, `view` still means
+the host's own opening view, as before.
 
 - A saved layout waiting out its half second is written for the view left, and
   staged work and a draft stay, exactly as clicking the row does.

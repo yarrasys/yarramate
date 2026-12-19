@@ -796,7 +796,10 @@ twice, as for the view already open. `showView('')` is still no view and answers
 first model, and after `unmount`, it answers `false`. Omitting `view` keeps the
 host's own opening view; `view: null` makes the first `onViewChange` call
 `{ viewId: null, title: 'All subjects' }`, once, and the view the session
-opened on is neither told nor asked for.
+opened on is neither told nor asked for (a filter your host pushed right after
+`ready` is cleared too). The `view` option is applied after `onFirstModel`, so a
+`showView` call made inside `onFirstModel` is replaced by it; that holds for a
+view id as well.
 
 To know which view is open, pass `onViewChange(view)` at mount, or read
 `view()` from the handle (#655). Both give `{ viewId, title }`:

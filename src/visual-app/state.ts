@@ -1223,6 +1223,21 @@ export const holdOpening = (
 };
 
 /**
+ * What the host's opening `view: null` has to do once the first model has
+ * landed (#654). A view open (`activeView`) is left, and its query is not asked
+ * for. A filter standing with no view open (a host's `filter-result` pushed
+ * right after `ready` is a panel filter, which has already cleared
+ * `activeView`) is cleared too, or the editor would open narrowed while saying
+ * "All subjects".
+ */
+export const openingOnAllSubjects = (
+  state: Pick<VisualAppState, "activeView" | "activeFilter">,
+): { readonly skipViewQuery: boolean; readonly clear: boolean } => ({
+  skipViewQuery: state.activeView !== "",
+  clear: state.activeView !== "" || state.activeFilter !== null,
+});
+
+/**
  * Which view is SHOWN, or null while there is nothing to say yet: no model, or
  * a view asked for whose own picture has not been drawn (ADR 0170: the picture
  * is the filter answer the canvas applied, and it belongs to the view it

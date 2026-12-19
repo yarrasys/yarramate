@@ -74,6 +74,7 @@ import {
   activeViewMembership,
   focusReturnLabelOf,
   holdOpening,
+  openingOnAllSubjects,
   openViewOf,
   viewReporter,
 } from "./state.js";
@@ -1753,10 +1754,9 @@ export const App = ({
       // let alone told, on its way out: the commit that still shows it is held
       // and the view-applying effect below skips this one commit.
       holdOpening(viewReport, state, initialView);
-      if (state.activeView !== "") {
-        skipOpeningView.current = true;
-        showAllSubjects();
-      }
+      const opening = openingOnAllSubjects(state);
+      if (opening.skipViewQuery) skipOpeningView.current = true;
+      if (opening.clear) showAllSubjects();
       return;
     }
     if (state.views.some((view) => view.id === initialView)) {

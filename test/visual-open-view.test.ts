@@ -6,6 +6,7 @@ import type {
 import type { VisualViewSummary } from "../src/adapters/visual/protocol-contract.js";
 import {
   holdOpening,
+  openingOnAllSubjects,
   initialVisualAppState,
   openViewOf,
   visualAppReducer,
@@ -206,6 +207,10 @@ const shell = (initialView?: string | null) => {
       if (!applied && initialView !== undefined && state.model !== null) {
         applied = true;
         holdOpening(reporter, state, initialView);
+        // The shell's own decision for `view: null` (#654), then its clear.
+        if (initialView === null && openingOnAllSubjects(state).clear) {
+          state = visualAppReducer(state, { type: "filter.cleared", toAll: true });
+        }
       }
       reporter.see(openViewOf(state));
       return state;
@@ -344,6 +349,24 @@ describe("showView(null) and view: null open All subjects (#654)", () => {
     expect(s.told).toEqual([]);
     s.commit(s.showAll(c0));
     expect(s.told).toEqual([ALL]);
+  });
+
+  it("view: null with a host filter pushed right after ready: cleared, not left narrowed under All subjects (#654 follow-up)", () => {
+    const s = shell(null);
+    // The pushed filter-result is a panel filter: it has already set `activeView` to "".
+    const pushed = run(loaded(""), answered(B, "panel"));
+    expect(pushed.activeView).toBe("");
+    expect(pushed.activeFilter).not.toBeNull();
+    expect(openingOnAllSubjects(pushed)).toEqual({ skipViewQuery: false, clear: true });
+    const c0 = s.commit(pushed);
+    expect(c0.activeFilter).toBeNull();
+    expect(c0.activeView).toBe("");
+    expect(s.told).toEqual([ALL]);
+  });
+
+  it("opening on All subjects needs nothing when no view is open and nothing is filtered, and skips the view's query only when a view is open", () => {
+    expect(openingOnAllSubjects(loaded(""))).toEqual({ skipViewQuery: false, clear: false });
+    expect(openingOnAllSubjects(loaded("a"))).toEqual({ skipViewQuery: true, clear: true });
   });
 
   it("view: null over a server that opened on All subjects holds nothing: told once, at once", () => {
