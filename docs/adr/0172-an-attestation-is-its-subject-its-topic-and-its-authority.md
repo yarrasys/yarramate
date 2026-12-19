@@ -46,7 +46,9 @@ Decision: **a sign-off has its own identity: concept, topic and authority.**
   a move would have read the same pair two ways). An old graph in which two
   authorities shared one id is comparable; the same authority twice is still
   `YMW108`; a value that does not parse keeps its own id. The fact's `claim` is
-  the derived id, and `from.claim` appears where the graph held another. An
+  the derived id, and `from.claim` appears where the graph held another. When
+  the older graph is the second one, `claim` is still the derived id and is not
+  an id that graph holds. An
   authority renamed with its move costs no fact; a changed day by one authority
   is one changed fact; another authority in place of the first is a removed fact
   and an added one, because it is another identity. This is the stated exception
