@@ -35,7 +35,9 @@ so the second read takes it for a share host and it is stacked there (it was
 drawn wide with a canvas 6 to 26px across). When its room grows past 620px the
 editor reads it again on the next frame, finds it content-sized, and it follows
 the window as before: wide. It is not stacked again when the room shrinks
-afterwards, as before; nothing flips per frame. A content-sized host in a room of
+afterwards, until the window's width next changes: the editor then reads the host
+again, and in a room of 620px or less it is stacked as at mount. Nothing flips
+per frame. A content-sized host in a room of
 its own under 900px but in a window of 900px or more, with no width floor, is
 still drawn wide, as documented.
 

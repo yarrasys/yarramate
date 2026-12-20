@@ -548,7 +548,8 @@ mounted or first shown in a room of 620px or less is taken for a host with a
 share, as below, and is stacked there instead of drawn wide with a canvas 6 to
 26px across. When its room grows past 620px the editor reads it again on the
 next frame and it follows the window, wide, as it did; shrinking the room
-afterwards leaves it wide. A `flex: 1`, `1fr` or `min-width: auto` host whose share
+afterwards leaves it wide until the window's width next changes, when the editor
+reads the host again and stacks it if its room is 620px or less. A `flex: 1`, `1fr` or `min-width: auto` host whose share
 is under 600px is a host with a width of its own (#639): the 600px floor pushes
 it to 600px, and the editor, which sits at the floor, is stacked there whatever
 the window, as it is at 620px. "Under 600px" is the host's content box, the room
