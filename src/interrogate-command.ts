@@ -140,6 +140,12 @@ export type CatalogueCondition =
       readonly kinds: readonly string[]
       readonly direction: 'incoming' | 'outgoing' | 'either'
       readonly counterpartKinds: readonly string[]
+      /**
+       * The kinds the NEAR end may be (#648, ADR 0174), matched like
+       * `counterpartKinds`, `kindMatching` included. Absent means any kind,
+       * which is what this condition has always meant.
+       */
+      readonly subjectKinds?: readonly string[]
       readonly kindMatching?: 'exact' | 'descendants'
     }
   | {
@@ -170,6 +176,12 @@ export type CatalogueCondition =
       readonly kinds: readonly string[]
       readonly direction: 'incoming' | 'outgoing' | 'either'
       readonly counterpartKinds: readonly string[]
+      /**
+       * The kinds the NEAR end may be (#648, ADR 0174), matched like
+       * `counterpartKinds`, `kindMatching` included. Absent means any kind,
+       * which is what this condition has always meant.
+       */
+      readonly subjectKinds?: readonly string[]
       readonly kindMatching?: 'exact' | 'descendants'
     }
   | {
@@ -632,9 +644,15 @@ const namedKinds = (question: CatalogueQuestion): readonly string[] => {
         break
       case 'missing-linkage':
       case 'has-linkage':
+        kinds.push(...condition.kinds, ...condition.counterpartKinds)
+        break
       case 'exists-linkage':
       case 'no-linkage-exists':
-        kinds.push(...condition.kinds, ...condition.counterpartKinds)
+        kinds.push(
+          ...condition.kinds,
+          ...condition.counterpartKinds,
+          ...(condition.subjectKinds ?? []),
+        )
         break
       default:
         break
@@ -657,6 +675,8 @@ type LinkageShape = {
   readonly kinds: readonly string[]
   readonly direction: 'incoming' | 'outgoing' | 'either'
   readonly counterpartKinds: readonly string[]
+  /** Only the workspace-scope conditions carry it (ADR 0174). */
+  readonly subjectKinds?: readonly string[]
   readonly kindMatching?: 'exact' | 'descendants'
 }
 
@@ -667,6 +687,19 @@ const linkageHits = (
   profileContext: ResolvedProfileContext | undefined,
 ): boolean => {
   const matching = condition.kindMatching ?? 'descendants'
+  // The near end is known before any claim is read, so a concept of the wrong
+  // kind leaves without scanning (#648). Absent `subjectKinds` is any kind.
+  if (
+    condition.subjectKinds !== undefined &&
+    !kindMatches(
+      index.kindOf.get(subjectId),
+      condition.subjectKinds,
+      matching,
+      profileContext,
+    )
+  ) {
+    return false
+  }
   return index.relationshipClaims.some((claim) => {
     if (!('ref' in claim.object)) return false
     if (
@@ -1458,7 +1491,12 @@ const kindReferencesOf = (
     path: readonly (string | number)[],
   ) => {
     if (typeof condition !== 'object' || condition === null) return
-    for (const field of ['kinds', 'counterpartKinds', 'patternKinds'] as const) {
+    for (const field of [
+      'kinds',
+      'counterpartKinds',
+      'subjectKinds',
+      'patternKinds',
+    ] as const) {
       const value = (condition as Record<string, unknown>)[field]
       if (!Array.isArray(value)) continue
       value.forEach((kind, index) => {

@@ -44,7 +44,9 @@ questions. Each question binds:
   direction, whose counterpart is of a given kind — the linkage-depth
   primitive), `has-linkage` (the positive of `missing-linkage`;
   `direction` may be `either`), `exists-linkage` (workspace: some
-  concept would satisfy `has-linkage`), `missing-constraint` (no
+  concept would satisfy `has-linkage`; with an optional `subjectKinds` the
+  concept must also be of those kinds, so one condition names both ends of
+  one link; ADR 0174), `missing-constraint` (no
   `yarramate/constraint/requires` binding whose target matches the
   given kinds), `missing-flow-content` (the subject is an endpoint of a
   `flow` that has no `content`), `missing-reference` (no reference-bearing claim such as a
@@ -255,6 +257,28 @@ means anything in `opensWhen`: `has-any-subject`, `no-subject-of-kind`,
 `exists-linkage`, `no-linkage-exists` and `unchallenged-evidence`. `exists-linkage` is a positive
 existence check, "some concept would satisfy `has-linkage`", which is easy to
 miss and often the one a gate wants.
+
+**A gate that must open on one particular pair names both ends.** Two
+`exists-linkage` conditions are met by two different links, so a stage meant to
+open on "a runtime plane serves an application" opens as soon as some plane
+serves anything and something else serves some application. Put the near end in
+the same condition with `subjectKinds` (ADR 0174):
+
+```yaml
+opensWhen:
+  - condition: exists-linkage
+    kinds: ["yarramate/core@0.1#serving"]
+    direction: outgoing
+    subjectKinds: ["yarramate/core@0.1#technologyService"]
+    counterpartKinds: ["yarramate/core@0.1#applicationComponent"]
+```
+
+`subjectKinds` is matched like `counterpartKinds` (`kindMatching` applies), and
+absent it means any kind. It exists on `exists-linkage` and `no-linkage-exists`
+only: `has-linkage` and `missing-linkage` take their near end from the
+question's `subjects.kinds`. With `direction: either` the pair is tried both
+ways round, so `subjectKinds: [A]` and `counterpartKinds: [B]` finds a link
+between an A and a B whichever way it points.
 
 **Do not trust this sentence over the engine.** The set is derived from the
 condition union in code, and `YM917`'s own message lists it, so ask the
