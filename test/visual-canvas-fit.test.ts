@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   fitViewport,
   fitVisible,
+  framesWhileOurs,
   framingIsOurs,
   holdNoticeBand,
   noticeHoldsABox,
@@ -500,5 +501,231 @@ describe('a fit keeps clear of the saved-layout notice (#666)', () => {
     expect(fitViewport(tall, 640, 400, 20, 44, limits, 0)).toEqual(fitViewport(tall, 640, 400, 20, 44, limits))
     // Bands taller than the canvas leave no negative height.
     expect(fitViewport(tall, 640, 400, 20, 300, limits, 900)!.zoom).toBe(limits.minZoom)
+  })
+})
+
+/**
+ * #636: a layout landing, a refresh and a fold keep the viewport the reviewer
+ * made. What each trigger passes is decided by the canvas's effects, which run
+ * only in a browser (`graph-canvas-effect-deps.test.ts` pins that wiring and
+ * the browser pass is the proof of it); what a landing does with the answer it
+ * is given is `runLayout`'s, driven here on a headless cytoscape.
+ */
+describe('a layout landing does not overwrite the reviewer\'s viewport (#636)', () => {
+  const tracked = async () => {
+    const cy = cytoscape({
+      styleEnabled: true,
+      style: [{ selector: 'node', style: { width: 120, height: 60 } }],
+      layout: { name: 'null' },
+      elements: [
+        ...['a', 'b', 'c', 'd'].map((id) => ({ data: { id }, group: 'nodes' as const })),
+        { data: { id: 'ab', source: 'a', target: 'b' }, group: 'edges' as const },
+        { data: { id: 'bc', source: 'b', target: 'c' }, group: 'edges' as const },
+        { data: { id: 'cd', source: 'c', target: 'd' }, group: 'edges' as const },
+      ],
+    })
+    const box = { width: 763, height: 699 }
+    cy.width = () => box.width
+    cy.height = () => box.height
+    const framing = trackFraming(cy)
+    const ref = { current: framing as ReturnType<typeof trackFraming> | null }
+    await relayoutVisible(cy, 'top-down', 'layered')
+    return { cy, box, framing, ref }
+  }
+  const viewport = (cy: cytoscape.Core) => ({ zoom: cy.zoom(), pan: { ...cy.pan() } })
+  const where = (cy: cytoscape.Core) =>
+    Object.fromEntries(cy.nodes().map((n) => [n.id(), { ...n.position() }]))
+  // The layout the same graph gets with nothing in the way: the positions a
+  // landing must still produce when it leaves the viewport alone.
+  const reference = async () => {
+    const twin = await tracked()
+    await relayoutVisible(twin.cy, 'left-right', 'layered', false)
+    return twin.cy
+  }
+  const framed = (cy: cytoscape.Core) => {
+    let count = 0
+    cy.on(LAYOUT_FRAMED, () => { count += 1 })
+    return () => count
+  }
+
+  it('keeps a zoom and a pan made while the layout waited for ELK, and places the boxes', async () => {
+    const { cy } = await tracked()
+    const said = framed(cy)
+    const run = relayoutVisible(cy, 'left-right', 'layered', false, undefined, () => 'keep')
+    // The reviewer acts after the call and before the answer lands.
+    cy.zoom(cy.zoom() * 1.6)
+    cy.panBy({ x: -75, y: 31 })
+    const theirs = viewport(cy)
+    await run
+    expect(viewport(cy)).toEqual(theirs)
+    expect(said()).toBe(0)
+    expect(where(cy)).toEqual(where(await reference()))
+  })
+
+  it('reads the answer when the layout lands, not when it is asked for', async () => {
+    const { cy } = await tracked()
+    let answer: 'frame' | 'keep' = 'frame'
+    const run = relayoutVisible(cy, 'left-right', 'layered', false, undefined, () => answer)
+    cy.zoom(cy.zoom() * 1.6)
+    const theirs = viewport(cy)
+    answer = 'keep'
+    await run
+    expect(viewport(cy)).toEqual(theirs)
+  })
+
+  it('frames, and says so, when it is told to frame or told nothing', async () => {
+    for (const answer of [undefined, () => 'frame' as const]) {
+      const { cy, framing } = await tracked()
+      cy.zoom(cy.zoom() * 1.6)
+      const said = framed(cy)
+      await relayoutVisible(cy, 'left-right', 'layered', false, undefined, answer)
+      expect(said()).toBe(1)
+      expect(framing.remembered()).toEqual(viewport(cy))
+      expect(framing.isOurs()).toBe(true)
+    }
+  })
+
+  describe('rescue: the viewport stays unless the result would be entirely off screen', () => {
+    it('leaves a viewport that still shows a box', async () => {
+      const { cy } = await tracked()
+      cy.zoom(cy.zoom() * 1.5)
+      const theirs = viewport(cy)
+      await relayoutVisible(cy, 'top-down', 'layered', false, undefined, () => 'rescue')
+      const extent = cy.extent()
+      const shows = cy.nodes().some((n) => {
+        const b = n.boundingBox()
+        return !(b.x2 < extent.x1 || b.x1 > extent.x2 || b.y2 < extent.y1 || b.y1 > extent.y2)
+      })
+      expect(shows).toBe(true)
+      expect(viewport(cy)).toEqual(theirs)
+    })
+
+    it('fits the result when the reviewer is looking where nothing is any more', async () => {
+      const { cy, framing } = await tracked()
+      cy.zoom(3)
+      cy.pan({ x: -90000, y: -90000 })
+      const said = framed(cy)
+      await relayoutVisible(cy, 'top-down', 'layered', false, undefined, () => 'rescue')
+      const extent = cy.extent()
+      for (const n of cy.nodes()) {
+        const b = n.boundingBox()
+        expect(b.x1).toBeGreaterThanOrEqual(extent.x1)
+        expect(b.x2).toBeLessThanOrEqual(extent.x2)
+      }
+      // A rescue is no layout framing: the canvas does not come to think the
+      // viewport is its own, so a resize does not refit it.
+      expect(said()).toBe(0)
+      expect(framing.isOurs()).toBe(false)
+    })
+  })
+
+  describe('whether a framing is ours is the tracker\'s to say', () => {
+    it('is ours after a layout and after a Fit, and not after a zoom, a pan or forget()', async () => {
+      const { cy, framing } = await tracked()
+      expect(framing.isOurs()).toBe(true)
+      cy.zoom(cy.zoom() * 1.2)
+      expect(framing.isOurs()).toBe(false)
+      framing.fitAndRemember()
+      expect(framing.isOurs()).toBe(true)
+      cy.panBy({ x: 10, y: 0 })
+      expect(framing.isOurs()).toBe(false)
+      framing.fitAndRemember()
+      framing.forget()
+      expect(framing.isOurs()).toBe(false)
+    })
+
+    it('is never ours on a canvas that is gone', async () => {
+      const { cy, framing } = await tracked()
+      cy.destroy()
+      expect(framing.isOurs()).toBe(false)
+    })
+
+    it('frames while ours and rescues once it is not, and with no tracker at all', async () => {
+      const { cy, ref } = await tracked()
+      expect(framesWhileOurs(ref)()).toBe('frame')
+      cy.zoom(cy.zoom() * 1.2)
+      expect(framesWhileOurs(ref)()).toBe('rescue')
+      expect(framesWhileOurs({ current: null })()).toBe('rescue')
+    })
+  })
+
+  it('a refresh by a reviewer who has not touched the viewport frames as it did', async () => {
+    const { cy, ref } = await tracked()
+    const twin = await reference()
+    await relayoutVisible(cy, 'left-right', 'layered', false, undefined, framesWhileOurs(ref))
+    expect(viewport(cy)).toEqual(viewport(twin))
+  })
+
+  it('a refresh by one who has zoomed keeps the zoom, and the next resize does not refit it', async () => {
+    const { cy, box, framing, ref } = await tracked()
+    cy.zoom(cy.zoom() * 1.5)
+    cy.panBy({ x: -40, y: 12 })
+    const theirs = viewport(cy)
+    await relayoutVisible(cy, 'left-right', 'layered', false, undefined, framesWhileOurs(ref))
+    expect(viewport(cy)).toEqual(theirs)
+    box.width = 1396
+    box.height = 819
+    framing.refitIfOurs()
+    expect(viewport(cy)).toEqual(theirs)
+  })
+
+  it('Fit after a kept viewport reframes, and the framing is ours again', async () => {
+    const { cy, framing, ref } = await tracked()
+    cy.zoom(cy.zoom() * 1.5)
+    await relayoutVisible(cy, 'left-right', 'layered', false, undefined, framesWhileOurs(ref))
+    expect(framing.isOurs()).toBe(false)
+    framing.fitAndRemember()
+    expect(framing.isOurs()).toBe(true)
+    // So the next refresh frames again, as for a reviewer who has not touched it.
+    const twin = await reference()
+    await relayoutVisible(cy, 'left-right', 'layered', false, undefined, framesWhileOurs(ref))
+    expect(viewport(cy)).toEqual(viewport(twin))
+    expect(framing.isOurs()).toBe(true)
+  })
+
+  describe('a fold', () => {
+    it('keeps the scale the reviewer has, and the box where it was on screen', async () => {
+      const { cy, framing } = await tracked()
+      cy.zoom(cy.zoom() * 1.4)
+      cy.panBy({ x: -37, y: 23 })
+      const zoom = cy.zoom()
+      const eye = { ...cy.getElementById('b').renderedPosition() }
+      await relayoutAfterFold(cy, 'left-right', 'layered', false, 'b', undefined, undefined, framesWhileOurs({ current: framing }))
+      expect(cy.zoom()).toBe(zoom)
+      const now = cy.getElementById('b').renderedPosition()
+      expect(now.x).toBeCloseTo(eye.x, 6)
+      expect(now.y).toBeCloseTo(eye.y, 6)
+    })
+
+    it('keeps the scale at rest too: an anchored fold never fits', async () => {
+      const { cy, framing } = await tracked()
+      expect(framing.isOurs()).toBe(true)
+      const zoom = cy.zoom()
+      await relayoutAfterFold(cy, 'left-right', 'layered', false, 'b', undefined, undefined, framesWhileOurs({ current: framing }))
+      expect(cy.zoom()).toBe(zoom)
+    })
+
+    it('a series keeps the scale from one fold to the next', async () => {
+      const { cy, framing } = await tracked()
+      cy.zoom(cy.zoom() * 1.4)
+      const zoom = cy.zoom()
+      for (const id of ['b', 'c']) {
+        await relayoutAfterFold(cy, 'left-right', 'layered', false, id, undefined, undefined, framesWhileOurs({ current: framing }))
+        expect(cy.zoom()).toBe(zoom)
+      }
+    })
+
+    it('with no anchor (fold all) frames while the framing is ours, and keeps a reviewer\'s zoom', async () => {
+      const ours = await tracked()
+      const twin = await reference()
+      await relayoutAfterFold(ours.cy, 'left-right', 'layered', false, null, undefined, undefined, framesWhileOurs(ours.ref))
+      expect(viewport(ours.cy)).toEqual(viewport(twin))
+
+      const theirs = await tracked()
+      theirs.cy.zoom(theirs.cy.zoom() * 1.4)
+      const zoomed = viewport(theirs.cy)
+      await relayoutAfterFold(theirs.cy, 'left-right', 'layered', false, null, undefined, undefined, framesWhileOurs(theirs.ref))
+      expect(viewport(theirs.cy)).toEqual(zoomed)
+    })
   })
 })

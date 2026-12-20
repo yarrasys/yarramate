@@ -261,7 +261,10 @@ export interface MountedEditor {
    * while a reviewer watches - where the only previous option was `unmount`
    * plus mounting again, which discards everything staged. A clean refresh
    * keeps the reviewer's staged rows, their zoom, their selection and their
-   * filter: only the compilation is replaced.
+   * filter: only the compilation is replaced. A pan or zoom they made stays
+   * (#636); the drawing is re-framed only while the framing on screen is still
+   * the one the canvas left, or when what the reviewer was looking at is gone
+   * and nothing is left in view.
    *
    * It hands the store no bytes. The host already owns the store and the
    * editor reads through it (ADR 0100), so this asks for a re-read rather

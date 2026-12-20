@@ -1242,6 +1242,12 @@ export interface FramingTracker {
   readonly forget: () => void
   /** The framing remembered as ours, or null. */
   readonly remembered: () => Framing | null
+  /**
+   * Whether the viewport on screen is still the framing the canvas itself last
+   * left (#636): what a layout that lands later may re-frame without
+   * overwriting the reviewer's own pan or zoom. Nothing remembered is not ours.
+   */
+  readonly isOurs: () => boolean
   /** Stops listening. */
   readonly dispose: () => void
 }
@@ -1280,6 +1286,9 @@ export function trackFraming(cy: Core): FramingTracker {
     fitAndRemember,
     forget,
     remembered: () => remembered,
+    isOurs: () =>
+      !cy.destroyed() &&
+      framingIsOurs({ zoom: cy.zoom(), pan: cy.pan() }, remembered),
     dispose: () => {
       cy.removeListener(LAYOUT_FRAMED, remember)
       cy.removeListener(FRAMING_RELEASED, forget)
@@ -1342,12 +1351,37 @@ export interface LayoutTicket {
   readonly landed: (placed: CollectionReturnValue, ids: ReadonlySet<string>) => void
 }
 
+/**
+ * What a layout does to the viewport once its answer has landed (#636).
+ * `frame` fits what is visible and says so (`LAYOUT_FRAMED`), which is what a
+ * first open, a view switch, Direction, Layout mode, Discard and a filter
+ * cleared on an unlaid view want: they replace what is drawn. `rescue` leaves
+ * the viewport as the reviewer has it unless the result would be entirely off
+ * screen, and then fits it with the rescue's margin; `keep` leaves it alone.
+ */
+export type LandingFraming = 'frame' | 'keep' | 'rescue'
+
+/**
+ * Asked once, when a layout's answer lands, so a pan or zoom made while ELK
+ * was working counts (#636). A run with no answer always frames. A refresh
+ * asks whether the framing on screen is still the canvas's own and frames only
+ * then; a reviewer's viewport stays, rescued if it would show nothing.
+ */
+export type MayFit = () => LandingFraming
+
+/** The answer a refresh gives: frame what is ours, rescue what is not. */
+export const framesWhileOurs =
+  (framing: { current: FramingTracker | null }): MayFit =>
+  () =>
+    framing.current?.isOurs() === true ? 'frame' : 'rescue'
+
 async function runLayout(
   eles: Core | CollectionReturnValue,
   direction: LayoutDirection,
   mode: LayoutMode,
   showKindLabels: boolean,
   ticket?: LayoutTicket,
+  mayFit?: MayFit,
 ): Promise<void> {
   const cy: Core = 'elements' in eles ? eles : eles.cy()
   const collection = 'elements' in eles ? eles.elements() : eles
@@ -1399,8 +1433,16 @@ async function runLayout(
         .filter((node: NodeSingular) => node.isParent() || placement.nodes.has(node.id()))
         .map((node: NodeSingular) => node.id()),
     )
-    fitReserved(cy, forLayout, FIT_PADDING)
-    cy.emit(LAYOUT_FRAMED)
+    // The nodes are placed either way. Without the fit the viewport is left
+    // exactly as the reviewer has it, and `LAYOUT_FRAMED` is not said, so the
+    // canvas does not come to think the framing on screen is its own (#636).
+    const landing = mayFit === undefined ? 'frame' : mayFit()
+    if (landing === 'frame') {
+      fitReserved(cy, forLayout, FIT_PADDING)
+      cy.emit(LAYOUT_FRAMED)
+    } else if (landing === 'rescue') {
+      rescueIfOffScreen(cy)
+    }
     if (!routesEdges(mode)) return
     // A compound's own position refreshes lazily; every endpoint offset below is
     // measured against the box that will actually be drawn.
@@ -1476,8 +1518,16 @@ export function relayoutVisible(
   mode: LayoutMode = DEFAULT_LAYOUT,
   showKindLabels: boolean = true,
   ticket?: LayoutTicket,
+  mayFit?: MayFit,
 ): Promise<void> {
-  return runLayout(cy.elements(':visible'), direction, mode, showKindLabels, ticket)
+  return runLayout(
+    cy.elements(':visible'),
+    direction,
+    mode,
+    showKindLabels,
+    ticket,
+    mayFit,
+  )
 }
 
 /**
@@ -1521,6 +1571,7 @@ export async function relayoutAfterFold(
   anchorId: string | null,
   ticket?: LayoutTicket,
   anchorScreen?: { readonly x: number; readonly y: number } | null,
+  mayFitUnanchored?: MayFit,
 ): Promise<boolean> {
   const anchor = anchorId === null ? null : cy.getElementById(anchorId)
   const before =
@@ -1532,7 +1583,15 @@ export async function relayoutAfterFold(
   // Awaited, so the anchor is read from the finished layout. Layout has
   // always resolved asynchronously, and before ADR 0147 this read it before
   // ELK had run: the pan below never fired.
-  const run = relayoutVisible(cy, direction, mode, showKindLabels, ticket)
+  // An anchored fold never fits (#636): the pan below is its framing, and the
+  // scale the reviewer has stays. A fold with no anchor (fold all, unfold all)
+  // frames as the caller says, which the canvas answers with "only while the
+  // framing is still ours".
+  const mayFit: MayFit | undefined =
+    anchorId !== null && anchor !== null && anchor.nonempty()
+      ? () => 'keep'
+      : mayFitUnanchored
+  const run = relayoutVisible(cy, direction, mode, showKindLabels, ticket, mayFit)
   // Stamped by the call above, before it first waited.
   const generation = cy.destroyed() ? undefined : cy.scratch(LAYOUT_GENERATION)
   await run
@@ -2068,6 +2127,13 @@ interface GraphCanvasProps {
     position: { readonly x: number; readonly y: number },
   ) => void
   readonly matchedIds: readonly string[] | null
+  /**
+   * The query `matchedIds` answers, as text (#636). An answer to the same query
+   * for the same view is a re-delivery, which is what a host `refresh()` and a
+   * commit cause; a different query is the reviewer's edit. Only the first
+   * keeps a viewport the reviewer has moved.
+   */
+  readonly matchedQueryKey?: string
   readonly quickFilterText: string
   /** What draws as nesting in this view, in precedence order (ADR 0101). */
   readonly nesting: readonly NestingKind[]
@@ -2218,6 +2284,7 @@ function GraphCanvasDrawing({
   onSelect,
   onContextMenu,
   matchedIds,
+  matchedQueryKey,
   quickFilterText,
   nesting,
   faultedIds,
@@ -2313,6 +2380,9 @@ function GraphCanvasDrawing({
   const directionRef = useRef(direction)
   const layoutRef = useRef(layout)
   const pendingViewFitRef = useRef(false)
+  // The view the last graph rebuild belonged to (#636); null before the first.
+  const graphViewRef = useRef<string | null>(null)
+  const matchedQueryKeyRef = useRef(matchedQueryKey)
   const matchedIdsRef = useRef(matchedIds)
   // Seeded with the prop so the mount render never reads as "the quick filter
   // just changed" - the mount effect's own layout frames the first paint.
@@ -2686,12 +2756,19 @@ function GraphCanvasDrawing({
     // measured it) and, with routing, would spend seconds placing a graph
     // nobody sees. The refs hold what the filter effect last applied.
     applyFilter(cyRef.current, matchedIdsRef.current, quickFilterTextRef.current)
+    // The same view's graph arriving again (a host refresh, a model that moved
+    // under the reviewer) re-frames only a viewport that is still the canvas's
+    // own: a reviewer who zoomed or panned keeps it (#636). A first run and a
+    // different view's graph frame as they always did.
+    const sameView = graphViewRef.current === activeViewId
+    graphViewRef.current = activeViewId
     void runLayout(
       cyRef.current.elements(':visible'),
       direction,
       layout,
       showKindLabels,
       ticketFor(cyRef.current),
+      sameView ? framesWhileOurs(framingRef) : undefined,
     )
     // EVERY input passed to `graphToElements` above, because an input this
     // effect reads and does not depend on cannot rebuild anything: the
@@ -2767,6 +2844,7 @@ function GraphCanvasDrawing({
       anchorId,
       ticketFor(cy),
       anchorScreen,
+      framesWhileOurs(framingRef),
     )
   }, [folded])
 
@@ -2857,6 +2935,15 @@ function GraphCanvasDrawing({
     // `filter-result` frame.
     const matchedChanged = matchedIds !== matchedIdsRef.current
     matchedIdsRef.current = matchedIds
+    // The same query answered again for the same view (a refresh, a commit):
+    // the model moved, the reviewer did not (#636). Compared before the
+    // picture and the key are replaced below.
+    const answeredAgain =
+      matchedChanged &&
+      matchedQueryKey !== undefined &&
+      matchedQueryKey === matchedQueryKeyRef.current &&
+      picture.viewId === pictureRef.current.viewId
+    matchedQueryKeyRef.current = matchedQueryKey
     // These matches are the picture's (ADR 0170): the boxes the canvas draws
     // from here on belong to the view that picture belongs to, which is not
     // `activeViewId` while a newly opened view's answer is still on its way.
@@ -2865,6 +2952,7 @@ function GraphCanvasDrawing({
     const quickFilterChanged = quickFilterText !== quickBefore
     quickFilterTextRef.current = quickFilterText
     if (pendingViewFitRef.current || matchedChanged) {
+      const viewChanged = pendingViewFitRef.current
       pendingViewFitRef.current = false
       void relayoutVisible(
         cyRef.current,
@@ -2872,6 +2960,7 @@ function GraphCanvasDrawing({
         layout,
         showKindLabels,
         ticketFor(cyRef.current),
+        answeredAgain && !viewChanged ? framesWhileOurs(framingRef) : undefined,
       )
     } else if (
       quickFilterChanged &&
