@@ -14,17 +14,34 @@ to that. Measured on 1.49.0 in Chromium: 14 of 14 such cases at windows 1000,
 1199 and 1440 were wide with a 6px canvas, and a window resized from 1440 to
 1000 and back flipped a `flex: 1` host between a 620px canvas and 6px.
 
-The editor now reads a host that shrank for its probe and sits at the floor
-(within 20px of it) a second time, with the shell at 41px. One that sizes to the
-shell follows it; one that only had the floor for its automatic minimum stays at
-its share, has a width of its own, and is stacked at the floor. The same cases
-are stacked with a canvas as wide as the shell. Hosts that size to their
-content (an inline-block, a table cell, an absolutely placed box, a flex item
-that does not grow, any of them with a `max-width` or a `min-width`), hosts with
-a definite width, and hosts with `min-width: 0` are read as before: 110 of 127
-measured shapes and windows are identical, and the 17 that changed are these.
-A content-sized host in a room of its own under 900px but in a window of 900px
-or more is still drawn wide, as documented.
+The editor now reads a host that shrank for its probe and sits at the floor a
+second time, with the shell at 41px. "At the floor" is the host's content box,
+the room the shell has: within 20px of 600px, less the host's own padding,
+border and scrollbar, so a share host with 28px of padding is at the floor at a
+border box of 628px. One that sizes to the shell follows it; one that only had
+the floor for its automatic minimum stays at its share, has a width of its own,
+and is stacked at the floor. The same cases are stacked with a canvas as wide as
+the shell. Hosts with a definite width, hosts with `min-width: 0`, and hosts that
+size to their content (an inline-block, a table cell, an absolutely placed box,
+a flex item that does not grow, capped with a `max-width` or not) are read as
+before, with one exception: 110 of 127 measured shapes and windows are
+identical, and the 17 that changed are these.
+
+The exception is a content-sized host with a width floor of its own, a
+`min-width` of 41px or more or other content 41px or wider beside the shell (a
+card with a 200px header), that is mounted or first shown in a room of 620px or
+less in a window of 900px or more. Its width does not follow the shell either,
+so the second read takes it for a share host and it is stacked there (it was
+drawn wide with a canvas 6 to 26px across). When its room grows past 620px the
+editor reads it again on the next frame, finds it content-sized, and it follows
+the window as before: wide. It is not stacked again when the room shrinks
+afterwards, as before; nothing flips per frame. A content-sized host in a room of
+its own under 900px but in a window of 900px or more, with no width floor, is
+still drawn wide, as documented.
+
+One case is still read as before: a share under 41px at mount (a collapsed pane
+opened later) is taken for a host that sizes to its content until the window's
+width changes.
 
 The page still scrolls sideways where a host is pushed to 600px and its
 siblings cannot shrink (a 500px share beside a fixed sidebar): that is the

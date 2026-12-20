@@ -541,10 +541,21 @@ its content (an inline-block, a table cell, an absolutely placed or
 shrink-to-fit flex child, capped with `max-width` or with a `min-width` of its
 own) has no width of its own to measure, so it follows the window, as it always
 did: stacked under 900px, wide from 900px. Give such a host a `width` for the
-editor to follow it. A `flex: 1`, `1fr` or `min-width: auto` host whose share
+editor to follow it. One of them is read differently (#639): a content-sized
+host with a width floor of its own (a `min-width` of 41px or more, or other
+content 41px or wider beside the editor, such as a card with a header) that is
+mounted or first shown in a room of 620px or less is taken for a host with a
+share, as below, and is stacked there instead of drawn wide with a canvas 6 to
+26px across. When its room grows past 620px the editor reads it again on the
+next frame and it follows the window, wide, as it did; shrinking the room
+afterwards leaves it wide. A `flex: 1`, `1fr` or `min-width: auto` host whose share
 is under 600px is a host with a width of its own (#639): the 600px floor pushes
 it to 600px, and the editor, which sits at the floor, is stacked there whatever
-the window, as it is at 620px. The page scrolls sideways where the siblings
+the window, as it is at 620px. "Under 600px" is the host's content box, the room
+the editor has: a host's own padding, border and scrollbar do not count, so a
+share with 12px of padding a side is at the floor at a border box of 628px. A
+share under 41px at mount (a collapsed pane that opens later) is still taken for
+a host that sizes to its content until the window's width changes. The page scrolls sideways where the siblings
 cannot give the room, as it does for any host the floor pushes wider than its
 share. Add `min-width: 0` (or `minmax(0, 1fr)`) to keep the host at its share
 and have the editor scroll inside it instead. Before this, such a host was taken

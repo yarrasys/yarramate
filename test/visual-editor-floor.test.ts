@@ -163,6 +163,9 @@ const shellOf = (
   scrollTop = 0,
   inside: { top: number; left: number }[] = [],
   scrollLeft = 0,
+  // A host with a border, padding and a scrollbar of its own, as a layout
+  // engine reports them: `clientWidth` is inside the border and outside the bar.
+  chrome?: { border: number },
 ) => {
   const attributes = new Map<string, string>()
   if (layout !== null) attributes.set('data-layout', layout)
@@ -217,6 +220,8 @@ const shellOf = (
     scrollTo: ({ top, behavior }) => void (behaviors.push(behavior), (positions.page = Math.min(top ?? 0, 500))),
     parentElement: null,
   }
+  const hostWidth = () =>
+    hostOf === undefined ? widthOf(attributes.get('data-layout') ?? null) : hostOf(own())
   const shell: LayoutShell & {
     layout: () => string | null
     scrolled: () => { host: number; page: number; hostLeft: number }
@@ -238,8 +243,9 @@ const shellOf = (
         clampForRead()
         reads.push(style.width)
         if (style.width === '1px') probed += 1
-        return hostOf === undefined ? widthOf(attributes.get('data-layout') ?? null) : hostOf(own())
+        return hostWidth()
       },
+
       get scrollTop() {
         return positions.host
       },
@@ -257,6 +263,11 @@ const shellOf = (
     probes: () => probed,
     // The reads the probe takes (natural, 1px, 41px): not the flush after it.
     reads: () => reads.slice(0, -1).map((width) => (width === '1px' || width === '41px' ? width : 'natural')),
+  }
+  // Getters, read when asked (a spread would read them once, here).
+  if (chrome !== undefined) {
+    Object.defineProperty(shell.parentElement, 'clientWidth', { get: () => hostWidth() - chrome.border })
+    Object.defineProperty(shell.parentElement, 'clientHeight', { get: () => 400 })
   }
   return shell
 }
@@ -612,5 +623,249 @@ describe('the observer\'s settle writes only where it cannot move the shell (#63
     const shell = shellOf(definite(0), 'stacked')
     expect(settleInObserver(shell, false)).toBe(false)
     expect(shell.layout()).toBe('stacked')
+  })
+})
+
+/**
+ * #639, after review: the second read cannot tell a share host from a
+ * content-sized host with a width floor of its own, in a room at the floor. The
+ * stacked shell of the second is 600 to 701px, so nothing the observer sees
+ * would ever move it; the class is dropped when the shell leaves the band, and
+ * the host is read again a frame later, in a room where it can be told.
+ */
+describe('a class the second read decided is kept only while the shell sits at the floor (#639)', () => {
+  // `min-width: 400px` on an inline-block, or a card with a 200px header: the
+  // host is its room when it is wider than that, and at its own floor when the
+  // shell is 1px or 41px. The shell is the room, 600 at least; stacked, 701 at most.
+  const contentWithFloor = (room: () => number) => ({
+    widthOf: (layout: string | null) =>
+      layout === 'stacked' ? Math.min(701, Math.max(600, room())) : Math.max(600, room()),
+    hostOf: (shellWidth: number) => Math.max(400, shellWidth),
+  })
+  // A `flex: 1` item beside a sidebar: its share, and the shell's floor if the
+  // shell is wider.
+  const shareHost = (share: () => number) => ({
+    widthOf: () => Math.max(EDITOR_FLOOR, share()),
+    hostOf: (shellWidth: number) => Math.max(share(), shellWidth),
+  })
+  // What the page does for a frame: the observer on the shell, and the frame it
+  // asked for. Returns the layout the shell ends in.
+  const frame = (shell: ReturnType<typeof shellOf>, settler: ReturnType<typeof createLayoutSettler>, window: number) => {
+    if (settler.observe(window)) settler.settle(window)
+    return shell.layout()
+  }
+
+  it('stacks a content-sized host with a floor of its own at mount in a room of 610, and makes it wide again when the room grows', () => {
+    for (const window of [900, 1440]) {
+      let room = 610
+      const { widthOf, hostOf } = contentWithFloor(() => room)
+      const shell = shellOf(widthOf, null, hostOf)
+      const settler = createLayoutSettler(shell)
+      settler.settle(window)
+      expect(shell.layout(), `mount in ${window}`).toBe('stacked')
+      room = 1200
+      expect(frame(shell, settler, window), `room 1200 in ${window}`).toBeNull()
+      expect(settler.observe(window)).toBe(false)
+    }
+  })
+
+  it('does the same from under the floor, and in a hidden room that is shown', () => {
+    let room = 500
+    const { widthOf, hostOf } = contentWithFloor(() => room)
+    const shell = shellOf(widthOf, null, hostOf)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    expect(shell.layout()).toBe('stacked')
+    room = 1200
+    expect(frame(shell, settler, 1440)).toBeNull()
+    room = 1300
+    expect(frame(shell, settler, 1440)).toBeNull()
+
+    let hidden = true
+    let shown = 610
+    const inHidden = contentWithFloor(() => (hidden ? 0 : shown))
+    const late = shellOf((layout) => (hidden ? 0 : inHidden.widthOf(layout)), null, inHidden.hostOf)
+    const lateSettler = createLayoutSettler(late)
+    lateSettler.settle(1440)
+    hidden = false
+    expect(frame(late, lateSettler, 1440)).toBe('stacked')
+    shown = 1200
+    expect(frame(late, lateSettler, 1440)).toBeNull()
+  })
+
+  it('does not ratchet or flip when the room goes 610, 1200, 610, 1200, nor across 620 a pixel at a time', () => {
+    let room = 610
+    const { widthOf, hostOf } = contentWithFloor(() => room)
+    const shell = shellOf(widthOf, null, hostOf)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    const seen: (string | null)[] = [shell.layout()]
+    for (const next of [1200, 610, 1200, 610, 1200]) {
+      room = next
+      seen.push(frame(shell, settler, 1440))
+    }
+    // Stacked at mount, and wide from the first time the room grew: it does not
+    // go back to stacked when the room shrinks, as it never did before #639.
+    expect(seen).toEqual(['stacked', null, null, null, null, null])
+    const probes = shell.probes()
+    for (let i = 0; i < 20; i++) frame(shell, settler, 1440)
+    expect(shell.probes()).toBe(probes)
+
+    // An animation from 600 to 700 and back in one-pixel steps: the layout
+    // changes at most once, and the probes are a handful.
+    room = 600
+    const walk = shellOf(widthOf, null, hostOf)
+    const walker = createLayoutSettler(walk)
+    walker.settle(1440)
+    const layouts: (string | null)[] = []
+    for (const r of [...Array.from({ length: 101 }, (_, i) => 600 + i), ...Array.from({ length: 100 }, (_, i) => 699 - i)]) {
+      room = r
+      layouts.push(frame(walk, walker, 1440))
+    }
+    const changes = layouts.filter((layout, i) => i > 0 && layout !== layouts[i - 1]).length
+    expect(changes).toBeLessThanOrEqual(1)
+    expect(layouts[layouts.length - 1]).toBeNull()
+    expect(walk.probes()).toBeLessThanOrEqual(3)
+  })
+
+  it('leaves a real share host dragged 599, 1000, 450 as it was: stacked, wide, stacked', () => {
+    let share = 599
+    const { widthOf, hostOf } = shareHost(() => share)
+    const shell = shellOf(widthOf, null, hostOf)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    const seen = [shell.layout()]
+    for (const next of [640, 800, 1000, 700, 450, 1000, 450]) {
+      share = next
+      seen.push(frame(shell, settler, 1440))
+    }
+    expect(seen).toEqual(['stacked', 'stacked', 'stacked', null, 'stacked', 'stacked', null, 'stacked'])
+    // One read at mount, one when it left the floor, one on the way back to 1000
+    // is not needed: a class from a read above the floor is kept.
+    expect(shell.probes()).toBeLessThanOrEqual(3)
+    const probes = shell.probes()
+    for (let i = 0; i < 20; i++) frame(shell, settler, 1440)
+    expect(shell.probes()).toBe(probes)
+  })
+
+  it('drops the class at the slack\'s edge and not before: a shell of 620 is at the floor, one of 621 is not', () => {
+    for (const [room, dropped] of [[600, false], [620, false], [621, true], [650, true]] as const) {
+      let now = 610
+      const { widthOf, hostOf } = contentWithFloor(() => now)
+      const shell = shellOf(widthOf, null, hostOf)
+      const settler = createLayoutSettler(shell)
+      settler.settle(1440)
+      now = room
+      expect(settler.observe(1440), `room ${room}`).toBe(dropped)
+    }
+  })
+
+  it('keeps a content-sized host that follows, read at the floor, as it is: nothing to read again when the room grows', () => {
+    let room = 610
+    const shell = shellOf((layout) => (layout === 'stacked' ? Math.min(701, Math.max(600, room)) : Math.max(600, room)), null, follows)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    expect(shell.layout()).toBeNull()
+    expect(shell.reads()).toEqual(['natural', '1px', '41px'])
+    room = 1200
+    expect(settler.observe(1440)).toBe(false)
+    expect(shell.probes()).toBe(1)
+  })
+
+  it('does not read a host above the floor a second time when its shell grows: a class from above the floor stays', () => {
+    const shell = shellOf(definite(700))
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    for (let i = 0; i < 10; i++) expect(settler.observe(1440)).toBe(false)
+    expect(shell.probes()).toBe(1)
+  })
+
+  it('reads the host again, and not the shell, at the width it was read at: a read at the floor is dropped, not the window\'s class', () => {
+    let room = 610
+    const { widthOf, hostOf } = contentWithFloor(() => room)
+    const shell = shellOf(widthOf, null, hostOf)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    expect(shell.probes()).toBe(1)
+    room = 1200
+    expect(settler.observe(1440)).toBe(true)
+    // The observer did not probe: that is the frame's.
+    expect(shell.probes()).toBe(1)
+    settler.settle(1440)
+    expect(shell.probes()).toBe(2)
+  })
+
+  it('also drops it on a frame that settles without the observer, when the shell is past the floor', () => {
+    let room = 610
+    const { widthOf, hostOf } = contentWithFloor(() => room)
+    const shell = shellOf(widthOf, null, hostOf)
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    room = 1200
+    settler.settle(1440)
+    expect(shell.layout()).toBeNull()
+  })
+})
+
+describe('the band is the host\'s content box (#639)', () => {
+  const padded = (own: number, share = 500) => ({
+    // A `flex: 1` item with `own` px of padding, border and scrollbar in all:
+    // its share is its border box, the shell's floor is its content minimum.
+    widthOf: () => EDITOR_FLOOR,
+    hostOf: (shellWidth: number) => Math.max(share, shellWidth + own),
+  })
+  const stub = (padding: number) =>
+    vi.stubGlobal('getComputedStyle', () => ({ paddingLeft: `${padding}px`, paddingRight: `${padding}px`, paddingTop: '0px', paddingBottom: '0px' }))
+
+  it('stacks a share host with more than 20px of its own padding, border and scrollbar at the floor', () => {
+    try {
+      // [padding a side, border and scrollbar in all]: 628 and 623 at the floor.
+      for (const [padding, other] of [[9, 4], [10, 4], [12, 4], [12, 0], [4, 19], [0, 28]] as const) {
+        stub(padding)
+        const { widthOf, hostOf } = padded(2 * padding + other)
+        const shell = shellOf(widthOf, null, hostOf, 0, [], 0, { border: other })
+        expect(hostFollowsContent(shell), `padding ${padding}, other ${other}`).toBe(false)
+        expect(shell.reads(), `padding ${padding}, other ${other}`).toEqual(['natural', '1px', '41px'])
+        expect(settleLayout(shellOf(widthOf, null, hostOf, 0, [], 0, { border: other }), 1440)).toEqual({ layout: 'stacked', followsContent: false })
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('leaves a padded host alone that is not at the floor, and a padded content-sized host', () => {
+    try {
+      stub(12)
+      // A share host of 700 content with 28px of its own: 728 border box.
+      const above = shellOf(() => 700, null, () => 728, 0, [], 0, { border: 4 })
+      expect(hostFollowsContent(above)).toBe(false)
+      expect(above.reads()).toEqual(['natural', '1px'])
+      // A content-sized host with padding in a room of 1200: it shrinks, from far above.
+      const sized = shellOf((layout) => (layout === 'stacked' ? 701 : 1176), null, (w) => w + 28, 0, [], 0, { border: 4 })
+      expect(hostFollowsContent(sized)).toBe(true)
+      expect(sized.reads()).toEqual(['natural', '1px'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('measures the host\'s content box, not the shell: a host at the floor is read once more whatever the shell says', () => {
+    try {
+      stub(12)
+      // A host whose content box is 620 (border box 648) is read again; one a pixel over is not.
+      for (const [content, second] of [[620, true], [621, false]] as const) {
+        const shell = shellOf(() => content, null, (w) => Math.max(500, w + 28), 0, [], 0, { border: 4 })
+        hostFollowsContent(shell)
+        expect(shell.reads(), `content ${content}`).toEqual(second ? ['natural', '1px', '41px'] : ['natural', '1px'])
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('has no layout to ask in a test with no styles: the border box stands', () => {
+    const shell = shellOf(() => EDITOR_FLOOR, null, (w) => Math.max(500, w))
+    expect(hostFollowsContent(shell)).toBe(false)
+    expect(shell.reads()).toEqual(['natural', '1px', '41px'])
   })
 })
