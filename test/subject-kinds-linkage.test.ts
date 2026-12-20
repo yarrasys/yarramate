@@ -331,17 +331,29 @@ describe('the field is only for the two workspace-scope conditions', () => {
     expect(result.ok).toBe(true)
   })
 
-  it('an empty list and a repeated kind are refused', () => {
-    for (const bad of ['[]', `["${PLANE}", "${PLANE}"]`]) {
-      const result = loadQuestionCatalogue({
-        path: 'catalogues/stage.yaml',
-        source: catalogueSource(
-          ONE_PAIR('exists-linkage').replace(`["${PLANE}"]`, bad),
-        ),
+  // Each half of the schema change is pinned on BOTH conditions: a rule that
+  // held on one condition and was dropped from the other would load a
+  // catalogue that means nothing (an empty list matches no kind, so a
+  // `no-linkage-exists` over it is always true) or one that was never meant.
+  for (const condition of ['exists-linkage', 'no-linkage-exists']) {
+    for (const [what, bad] of [
+      ['an empty list', '[]'],
+      ['a repeated kind', `["${PLANE}", "${PLANE}"]`],
+      ['an unqualified kind', '["technologyService"]'],
+    ] as const) {
+      it(`${condition}: ${what} is refused`, () => {
+        const result = loadQuestionCatalogue({
+          path: 'catalogues/stage.yaml',
+          source: catalogueSource(
+            ONE_PAIR(condition).replace(`["${PLANE}"]`, bad),
+          ),
+        })
+        expect(result.ok, bad).toBe(false)
+        if (result.ok) return
+        expect(JSON.stringify(result.diagnostics)).toContain('subjectKinds')
       })
-      expect(result.ok, bad).toBe(false)
     }
-  })
+  }
 
   it('works as a question trigger as well as a gate', () => {
     const trigger = ONE_PAIR('no-linkage-exists').replace(/^ {6}/, '      ')
@@ -501,38 +513,53 @@ evidence: []
     ).not.toContain('stage#plane-hosts-app')
   })
 
-  it('the report and the design step echo the field and validate', () => {
-    write(
-      catalogueSource(
-        '      - condition: has-any-subject',
-        ONE_PAIR('no-linkage-exists'),
-      ),
-      modelOf(C('plane', 'technologyService'), ' []'),
-    )
-    const report = ask()
-    expect(report.exitCode).toBe(0)
-    // `ask --json` wraps the report with the workspace and mode.
-    const parsed = (JSON.parse(report.stdout) as { report: object }).report
-    const validateReport = new Ajv2020({ allErrors: true }).compile(
-      schema('yarramate-interrogation-report.schema.json'),
-    )
-    expect(validateReport(parsed), JSON.stringify(validateReport.errors)).toBe(true)
-    expect(report.stdout).toContain('"subjectKinds"')
+  // The field is echoed through the report and the design step for BOTH
+  // conditions, and what is echoed validates against the published schemas: a
+  // schema that took the field on one condition only would fail on the other.
+  // The question is open in each model (a plane that serves an application for
+  // `exists-linkage`, a plane that serves none for `no-linkage-exists`), so it
+  // is in the open report and the step.
+  for (const condition of ['exists-linkage', 'no-linkage-exists']) {
+    it(`the report and the design step echo ${condition} with the field and validate`, () => {
+      write(
+        catalogueSource(
+          '      - condition: has-any-subject',
+          ONE_PAIR(condition),
+        ),
+        condition === 'exists-linkage'
+          ? modelOf(
+              [C('plane', 'technologyService'), C('app', 'applicationComponent')].join('\n'),
+              R('plane-serves-app', 'plane', 'app'),
+            )
+          : modelOf(C('plane', 'technologyService'), ' []'),
+      )
+      const report = ask()
+      expect(report.exitCode).toBe(0)
+      // `ask --json` wraps the report with the workspace and mode.
+      const parsed = (JSON.parse(report.stdout) as { report: object }).report
+      const validateReport = new Ajv2020({ allErrors: true }).compile(
+        schema('yarramate-interrogation-report.schema.json'),
+      )
+      expect(validateReport(parsed), JSON.stringify(validateReport.errors)).toBe(true)
+      expect(report.stdout).toContain(`"condition": "${condition}"`)
+      expect(report.stdout).toContain('"subjectKinds"')
 
-    const step = runCli(
-      ['design', 'workspace.yaml', '--json', '--catalogue', 'catalogue.yaml'],
-      workspace,
-    )
-    expect(step.exitCode).toBe(0)
-    const validateStep = new Ajv2020({ allErrors: true }).compile(
-      schema('yarramate-design-step.schema.json'),
-    )
-    expect(
-      validateStep(JSON.parse(step.stdout)),
-      JSON.stringify(validateStep.errors),
-    ).toBe(true)
-    expect(step.stdout).toContain('"subjectKinds"')
-  })
+      const step = runCli(
+        ['design', 'workspace.yaml', '--json', '--catalogue', 'catalogue.yaml'],
+        workspace,
+      )
+      expect(step.exitCode).toBe(0)
+      const validateStep = new Ajv2020({ allErrors: true }).compile(
+        schema('yarramate-design-step.schema.json'),
+      )
+      expect(
+        validateStep(JSON.parse(step.stdout)),
+        JSON.stringify(validateStep.errors),
+      ).toBe(true)
+      expect(step.stdout).toContain(`"condition": "${condition}"`)
+      expect(step.stdout).toContain('"subjectKinds"')
+    })
+  }
 })
 
 describe('the shipped catalogue is untouched', () => {

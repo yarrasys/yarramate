@@ -1179,6 +1179,10 @@ observations:
     result: confirmed
     evidence:
       uri: repo:src/canvas-scene.ts
+  - subject: succession-pairs-source
+    result: confirmed
+    evidence:
+      uri: repo:src/succession-pairs.ts
   - subject: nesting-source
     result: confirmed
     evidence:

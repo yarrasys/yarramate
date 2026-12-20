@@ -2166,6 +2166,9 @@ mappings:
   - native: canvas-scene-source
     external: canvasSceneSource
     type: concept
+  - native: succession-pairs-source
+    external: successionPairsSource
+    type: concept
   - native: nesting-source
     external: nestingSource
     type: concept
