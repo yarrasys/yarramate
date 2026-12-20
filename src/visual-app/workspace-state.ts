@@ -1338,6 +1338,8 @@ export interface ScrollBox {
 /** The host and what is above it: widths to read, scroll positions to keep. */
 export interface ProbedHost extends ScrollBox {
   readonly offsetWidth: number;
+  /** Inside the border and outside a scrollbar: the content box with its padding. */
+  readonly clientWidth?: number;
   readonly parentElement: ProbedHost | null;
 }
 
@@ -1353,8 +1355,36 @@ export interface SettledLayout {
   readonly followsContent: boolean;
 }
 
+/**
+ * What a read of the host says (#639): whether it sizes to the shell, and
+ * whether that answer came from the second read, a host at the floor that kept
+ * its width when the shell was widened. Such a host is told apart from a
+ * content-sized one with a width floor of its own (a `min-width`, a card with a
+ * header) only by where it sits, so the answer is kept only while it sits there.
+ */
+export interface HostRead {
+  readonly follows: boolean;
+  readonly heldAtFloor: boolean;
+}
+
 /** How wide the shell is made for the probe: narrower than any host's content. */
 const PROBE_WIDTH = "1px";
+
+/**
+ * The second read, for a host at the editor's floor (#639): wider than any
+ * share a host could have there that is worth the name, narrower than the floor
+ * so the shell is still the one that is squeezed.
+ */
+const PROBE_WIDTH_WIDER = "41px";
+
+/** The least width the editor lays out for: `--editor-floor` in the stylesheet. */
+export const EDITOR_FLOOR = 600;
+
+/**
+ * How far above the floor a host can sit and still be there for the second read:
+ * a classic scrollbar (15px) makes a host at the floor wider than it.
+ */
+export const FLOOR_SLACK = 20;
 
 /**
  * Whether the host sizes to the shell: the shell is made 1px wide for one read
@@ -1374,6 +1404,15 @@ const PROBE_WIDTH = "1px";
  * the writes and no observer is called. The shell's own inline `width` is put
  * back too.
  *
+ * A host that shrank and sits at the floor (its content box, the room the shell
+ * has, within `FLOOR_SLACK` of it) is read once more with the shell at 41px
+ * (#639). A `flex: 1` item, a `1fr` track or a
+ * grid item with a share under the floor shrinks for the first read only because
+ * the floor was its automatic minimum, and stays at its share for the second: it
+ * has a width of its own, and the shell, at the floor, is stacked. One that sizes
+ * to the shell follows it. A host that shrank from well above the floor is not
+ * read again.
+ *
  * Scroll positions change for the read, in both engines, and are put back with
  * `behavior: "instant"` (assigning `scrollTop` follows `scroll-behavior:
  * smooth` and glides). A host that shrinks can make the page around it shorter
@@ -1385,9 +1424,13 @@ const PROBE_WIDTH = "1px";
  * is taken off. A smooth scroll that was running can be cancelled by the
  * clamp; it is not resumed.
  */
-export const hostFollowsContent = (shell: LayoutShell): boolean => {
+export const hostFollowsContent = (shell: LayoutShell): boolean =>
+  readHost(shell).follows;
+
+/** `hostFollowsContent`, and whether the second read decided it (#639). */
+export const readHost = (shell: LayoutShell): HostRead => {
   const host = shell.parentElement;
-  if (host === null) return false;
+  if (host === null) return { follows: false, heldAtFloor: false };
   const scrolls: [ScrollBox, number, number][] = [];
   for (let up: ProbedHost | null = host; up !== null; up = up.parentElement) {
     scrolls.push([up, up.scrollTop, up.scrollLeft]);
@@ -1405,8 +1448,26 @@ export const hostFollowsContent = (shell: LayoutShell): boolean => {
   const had = shell.style.width;
   if (layout !== null) shell.removeAttribute("data-layout");
   const before = host.offsetWidth;
+  // The band is the host's content box, the room the shell has: a host's own
+  // padding, border and scrollbar (a share of 500 beside a sidebar, 628 at the
+  // floor with 12px of padding a side) are not the shell's to count (#639).
+  const room = hostRoom(host, before);
   shell.style.width = PROBE_WIDTH;
   const after = host.offsetWidth;
+  let follows = after < before;
+  // A host that shrank sizes to the shell, or only had the shell's floor for its
+  // automatic minimum (#639): a `flex: 1` item, a `1fr` track, a grid item whose
+  // share is under the floor. Where it sits at the floor, read once more with the
+  // shell a little wider: one that sizes to the shell follows it, the other
+  // stays at its share. That one has a width of its own, so the layout is
+  // decided from the shell as it stands (the floor, so stacked) and not from the
+  // window. A host that shrank from well above the floor is content-sized.
+  let heldAtFloor = false;
+  if (follows && room <= EDITOR_FLOOR + FLOOR_SLACK) {
+    shell.style.width = PROBE_WIDTH_WIDER;
+    follows = host.offsetWidth > after;
+    heldAtFloor = !follows;
+  }
   shell.style.width = had;
   if (layout !== null) shell.setAttribute("data-layout", layout);
   void host.offsetWidth;
@@ -1415,7 +1476,17 @@ export const hostFollowsContent = (shell: LayoutShell): boolean => {
       up.scrollTo({ top, left, behavior: "instant" });
     }
   }
-  return after < before;
+  return { follows, heldAtFloor };
+};
+
+/**
+ * The width the host gives the shell: its border box less padding, border and
+ * scrollbar, where there is a layout to ask. A host with no `clientWidth` or a
+ * page with no `getComputedStyle` (a test's fake) gives its border box.
+ */
+const hostRoom = (host: ProbedHost, borderBox: number): number => {
+  const box = contentBoxOf(host);
+  return box === null || box.width <= 0 ? borderBox : box.width;
 };
 
 /**
@@ -1453,18 +1524,25 @@ const writeLayout = (shell: LayoutShell, layout: "stacked" | "wide"): void => {
  * - The shell has no width (hidden): it keeps the layout it has.
  *
  * `known` is the class from an earlier read at this same window width: the
- * probe is skipped and the layout is decided as above from it.
+ * probe is skipped and the layout is decided as above from it. `onRead` is told
+ * what a probe made here found, which the layout alone does not say.
  */
 export const settleLayout = (
   shell: LayoutShell,
   windowWidth: number,
   known?: boolean,
+  onRead?: (read: HostRead) => void,
 ): SettledLayout => {
   const had = shell.getAttribute("data-layout");
   const width = shell.offsetWidth;
   const kept = had === "stacked" ? had : null;
   if (width <= 0) return { layout: kept, followsContent: false };
-  const followsContent = known ?? hostFollowsContent(shell);
+  let followsContent = known;
+  if (followsContent === undefined) {
+    const read = readHost(shell);
+    onRead?.(read);
+    followsContent = read.follows;
+  }
   const layout = layoutFor(followsContent ? windowWidth : width);
   if (layout === null) return { layout: kept, followsContent };
   writeLayout(shell, layout);
@@ -1504,17 +1582,31 @@ export const settleInObserver = (
  * A shell hidden for a resize keeps the class it had, and one shown at a window
  * width it was not classed at (the window moved while it was hidden) is read
  * again on the next frame, which decides its layout from the window.
+ *
+ * A class the second read decided (#639) is kept only while the shell sits at
+ * the floor. A content-sized host with a width floor of its own, mounted or
+ * shown in a room of 620px or less, reads there as a share host; it is stacked,
+ * which is right for that room, and when the room grows its shell leaves the
+ * band and the class is forgotten, so the next frame reads the host again, in a
+ * room where it can be told: a share host reads as one, and this one follows.
+ * The read is a frame later and never inside the observer's callback.
  */
 export const createLayoutSettler = (shell: LayoutShell) => {
   let followsContent = false;
+  let heldAtFloor = false;
   let classifiedAt: number | null = null;
   let unsettled = true;
+  const leftTheFloor = () =>
+    heldAtFloor && shell.offsetWidth > EDITOR_FLOOR + FLOOR_SLACK;
   return {
     /** The window's resize, a frame later, and the mount. */
     settle(windowWidth: number): void {
       const measured = shell.offsetWidth > 0;
-      const known = classifiedAt === windowWidth ? followsContent : undefined;
-      const settled = settleLayout(shell, windowWidth, known);
+      const known =
+        classifiedAt === windowWidth && !leftTheFloor() ? followsContent : undefined;
+      const settled = settleLayout(shell, windowWidth, known, (read) => {
+        heldAtFloor = read.heldAtFloor;
+      });
       // A hidden shell has no class to say: the last one stands.
       if (measured) {
         followsContent = settled.followsContent;
@@ -1534,12 +1626,20 @@ export const createLayoutSettler = (shell: LayoutShell) => {
       let later = false;
       if (unsettled) {
         if (shell.offsetWidth <= 0) return false;
-        followsContent = hostFollowsContent(shell);
+        const read = readHost(shell);
+        followsContent = read.follows;
+        heldAtFloor = read.heldAtFloor;
         classifiedAt = windowWidth;
         unsettled = false;
         later = true;
       }
       settleInObserver(shell, followsContent);
+      // The room grew past the floor: what a read at the floor could not tell
+      // is read again, a frame later (the width it was classed at is gone, which
+      // asks for one just below).
+      if (leftTheFloor()) {
+        classifiedAt = null;
+      }
       // Shown again at a window width it was not classed at (hidden for a resize).
       if (classifiedAt !== windowWidth) later = true;
       return later;

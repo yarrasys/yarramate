@@ -541,18 +541,34 @@ its content (an inline-block, a table cell, an absolutely placed or
 shrink-to-fit flex child, capped with `max-width` or with a `min-width` of its
 own) has no width of its own to measure, so it follows the window, as it always
 did: stacked under 900px, wide from 900px. Give such a host a `width` for the
-editor to follow it. The same goes for a `flex: 1`, `1fr` or `min-width: auto`
-host whose share is under 600px, which the 600px floor pushes wider than its
-share: the editor takes it for one that sizes to its content, and in a window of
-900px or more it draws the wide layout at 600px with a 10px canvas column. Add
-`min-width: 0` (or `minmax(0, 1fr)`) and it is measured at its share. The
-editor tells the kinds apart on mount and, once per frame, when the window's
+editor to follow it. One of them is read differently (#639): a content-sized
+host with a width floor of its own (a `min-width` of 41px or more, or other
+content 41px or wider beside the editor, such as a card with a header) that is
+mounted or first shown in a room of 620px or less is taken for a host with a
+share, as below, and is stacked there instead of drawn wide with a canvas 6 to
+26px across. When its room grows past 620px the editor reads it again on the
+next frame and it follows the window, wide, as it did; shrinking the room
+afterwards leaves it wide until the window's width next changes, when the editor
+reads the host again and stacks it if its room is 620px or less. A `flex: 1`, `1fr` or `min-width: auto` host whose share
+is under 600px is a host with a width of its own (#639): the 600px floor pushes
+it to 600px, and the editor, which sits at the floor, is stacked there whatever
+the window, as it is at 620px. "Under 600px" is the host's content box, the room
+the editor has: a host's own padding, border and scrollbar do not count, so a
+share with 12px of padding a side is at the floor at a border box of 628px. A
+share under 41px at mount (a collapsed pane that opens later) is still taken for
+a host that sizes to its content until the window's width changes. The page scrolls sideways where the siblings
+cannot give the room, as it does for any host the floor pushes wider than its
+share. Add `min-width: 0` (or `minmax(0, 1fr)`) to keep the host at its share
+and have the editor scroll inside it instead. Before this, such a host was taken
+for one that sizes to its content, and in a window of 900px or more it drew the
+wide layout at 600px with a canvas column 6 to 10px across. The editor tells the kinds apart on mount and, once per frame, when the window's
 width changes, so a host that changes its kind in between is read again when the
 width next changes (a height-only resize, a phone's toolbar, does not read). The
 read takes the shell's `data-layout` off and puts it back inside one synchronous
 step, and puts back every scroll position it moved; a host with a
 `MutationObserver` on the shell sees, per read with the editor stacked,
-`data-layout` go stacked, null, stacked, and two `style` records. With
+`data-layout` go stacked, null, stacked, and two `style` records (three for a
+host that is at the floor and shrank, which is read once more). With
 both panes open the tree takes up to 17% of the editor's height and the stack up
 to 55%, but the canvas row never goes under 240px, the open bottom panel
 excepted, which comes on top of it. Both panes scroll inside their rows. Shutting
