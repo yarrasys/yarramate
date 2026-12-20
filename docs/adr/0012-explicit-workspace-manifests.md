@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted
+Accepted. Amended by [ADR 0173](0173-an-adopters-own-keys-live-in-one-map-called-adopter.md):
+the manifest stays closed, with one map, `adopter:`, that the adopter owns and
+YarraMate never reads.
 
 ## Context
 

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -179,6 +179,16 @@ describe('yarramate-mcp stdio adapter', () => {
     const document = join(directory, '.yarramate/architecture/main.yaml')
     const before = readFileSync(document, 'utf8')
     expect(before).toContain('concepts: []')
+    // The manifest as an adopter keeps it, comments and map included (ADR
+    // 0173): no apply, landed or refused, rewrites it.
+    const manifest = join(directory, '.yarramate/workspace.yaml')
+    writeFileSync(
+      manifest,
+      readFileSync(manifest, 'utf8') +
+        '\n# kept by the adopter\nadopter:\n  templates:\n    - templates/hld.md # a trailing comment\n',
+    )
+    const manifestBefore = readFileSync(manifest, 'utf8')
+    expect(manifestBefore).toContain('# kept by the adopter')
 
     const [landed, refused, landedObject, step] = exchange(
       [
@@ -244,6 +254,7 @@ describe('yarramate-mcp stdio adapter', () => {
 
     expect(isError(landedObject!)).toBe(false)
     expect(readFileSync(document, 'utf8')).toContain('id: approval-api')
+    expect(readFileSync(manifest, 'utf8')).toBe(manifestBefore)
 
     // The interview reads the landed record: the step names what is now there.
     expect(isError(step!)).toBe(false)

@@ -322,10 +322,21 @@ describe('yarramate/tools answers what the CLI answers', () => {
 
   it('apply lands one atomic batch through the store and refuses a bad one whole', () => {
     const files = repositoryFiles()
+    // The manifest as an adopter keeps it: comments of its own and the map
+    // (ADR 0173). No command writes the manifest on its own, and the library
+    // route is one of the four a byte test watches (the CLI's `apply`, `import
+    // xlsx` and an editor commit are the others), because a writer that went
+    // through the store here would be seen by no scan.
+    const adopterBlock =
+      '\n# kept by the adopter\nadopter:\n  templates:\n    - templates/hld.md # a trailing comment\n'
+    files.set(WORKSPACE, files.get(WORKSPACE)! + adopterBlock)
     const manifest = { path: WORKSPACE, source: files.get(WORKSPACE)! }
     const resolved = resolveWorkspaceFrom(manifest, [...files.keys()])
     if (!resolved.ok) throw new Error('manifest')
     const store = memoryStore(files)
+    const manifestBefore = store.read(WORKSPACE)!
+    // A pin over a manifest with nothing to lose would prove nothing.
+    expect(manifestBefore.source.split('\n').filter((line) => /(^|\s)#/.test(line)).length).toBeGreaterThanOrEqual(2)
     const scratch: ToolWorkspace = {
       store,
       workspace: resolved.workspace,
@@ -358,10 +369,14 @@ describe('yarramate/tools answers what the CLI answers', () => {
     }
     expect(store.read(document)!.revision).not.toBe(before)
     expect(store.read(document)!.source).toContain('tools-entry-probe')
+    // The batch landed in the document and left the manifest as written: the
+    // same bytes and the same revision, comments and map included.
+    expect(store.read(WORKSPACE)).toEqual(manifestBefore)
 
     const refused = applyBatch(scratch, 'format: yarramate/operations/v1\noperations:\n  - op: add-concept\n    document: nowhere.yaml\n    concept:\n      id: x\n      kind: goal\n      name: X\n')
     expect(refused).toMatchObject({ ok: false, reason: 'diagnostics' })
     expect(applyBatch(scratch, {} as never)).toMatchObject({ ok: false })
+    expect(store.read(WORKSPACE)).toEqual(manifestBefore)
   })
 })
 

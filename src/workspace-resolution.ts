@@ -1,5 +1,6 @@
 import type { Diagnostic, WorkspaceSource } from './compiler.js'
 import { diagnosticOrder, loadSourceDocument } from './source-document.js'
+import type { ErrorObject, ValidateFunction } from 'ajv'
 import { validateWorkspace } from './schema-validation.js'
 
 /** The directory of a `/`-separated path, `''` at the root. Both separators by hand: no `node:path` here. */
@@ -45,6 +46,14 @@ export interface WorkspaceManifest {
    * every selected file no evidence observation claims.
    */
   readonly coverage?: readonly string[]
+  /**
+   * A map owned by whoever adopted the workspace (#640, ADR 0173). Opaque:
+   * YarraMate never reads, validates, resolves or reports anything inside it
+   * and never defines a key in it. It is carried here, in the parsed manifest
+   * a library caller receives, and never in `ResolvedWorkspace`, which holds
+   * what the manifest expands to and this expands to nothing.
+   */
+  readonly adopter?: Readonly<Record<string, unknown>>
 }
 
 export interface ResolvedWorkspace {
@@ -116,16 +125,77 @@ const unsafePattern = (pattern: string): boolean =>
   pattern.includes('\\') ||
   pattern.split('/').includes('..')
 
+/**
+ * An unknown top-level key of the MANIFEST says where a key of one's own goes
+ * (#640, ADR 0173). Only that diagnostic: an unknown property deeper in, a
+ * wrong type and every other code are left as they were, and nothing below
+ * `adopter:` is ever looked at, so no typo detection is lost.
+ */
+const UNKNOWN_KEY_POINTER = /^\/[^/]+$/
+const ADOPTER_HINT = 'keys of your own go under "adopter:"'
+const withAdopterHint = (diagnostic: Diagnostic): Diagnostic =>
+  diagnostic.code === 'YM201' &&
+  UNKNOWN_KEY_POINTER.test(diagnostic.pointer) &&
+  /^Property ".*" is not allowed$/.test(diagnostic.message)
+    ? { ...diagnostic, message: `${diagnostic.message} (${ADOPTER_HINT})` }
+    : diagnostic
+
+/**
+ * `adopter:` must be a plain map (#640, ADR 0173).
+ *
+ * The schema says `type: object`, and Ajv's `object` is any non-null value
+ * that is not an array. The YAML loader hands back a `Set` for `!!set`, a `Map`
+ * for `!!omap` and a `Buffer` for `!!binary`, all of which pass that test and
+ * none of which is the `Record` the manifest type promises a host. They are
+ * refused at `/adopter` with the message every other non-map gets. Only the
+ * value ITSELF is held to this: what sits inside the map is the adopter's and
+ * comes back as the loader gives it, so a nested `!!set` is a `Set`.
+ */
+const isPlainMap = (value: object): boolean => {
+  const prototype = Object.getPrototypeOf(value) as unknown
+  return prototype === Object.prototype || prototype === null
+}
+
+const validateManifestShape = Object.assign(
+  (data: unknown): boolean => {
+    const valid = validateWorkspace(data)
+    const errors: ErrorObject[] = valid ? [] : [...(validateWorkspace.errors ?? [])]
+    const adopter =
+      typeof data === 'object' && data !== null
+        ? (data as { readonly adopter?: unknown }).adopter
+        : undefined
+    if (
+      typeof adopter === 'object' &&
+      adopter !== null &&
+      !Array.isArray(adopter) &&
+      !isPlainMap(adopter)
+    ) {
+      errors.push({
+        instancePath: '/adopter',
+        schemaPath: '#/properties/adopter/type',
+        keyword: 'type',
+        params: { type: 'object' },
+        message: 'must be object',
+      })
+    }
+    validateManifestShape.errors = errors.length === 0 ? null : errors
+    return errors.length === 0
+  },
+  { errors: null as ErrorObject[] | null },
+) as unknown as ValidateFunction
+
 export const resolveManifest = (
   source: WorkspaceSource,
   expand: PatternExpander,
 ): WorkspaceManifestResult => {
   const loaded = loadSourceDocument<WorkspaceManifest>(
     source,
-    validateWorkspace,
+    validateManifestShape,
     'Workspace',
   )
-  if (!loaded.ok) return loaded
+  if (!loaded.ok) {
+    return { ok: false, diagnostics: loaded.diagnostics.map(withAdopterHint) }
+  }
   const { value, yaml, lineCounter } = loaded.document
 
   const resolutionDiagnostics: Diagnostic[] = []

@@ -27,6 +27,102 @@ are now.
   The rule for a resize (#619) is as it was.
 - Nothing changes for a host: no new option, frame or call.
 
+### A stage can open on one particular pair: `exists-linkage` and `no-linkage-exists` take `subjectKinds` (#648)
+
+**feat:** the two workspace-scope linkage conditions name the kinds of the
+FAR end of a link (`counterpartKinds`) and never the near end, and a wave gate
+may only use workspace-scope conditions, so no condition a stage could use
+could name both ends of one link. Two conditions were met by two different
+links and the stage opened with no such pair in the model. Measured on 1.49.0:
+a "Runtime plane" stage gated on "something is served by a technology service"
+and "something serves an application component" opened on a model where a
+technology service served only a business actor and an unrelated application
+service served the component.
+
+Both conditions now take an optional `subjectKinds`, the kinds the near end may
+be, matched exactly as `counterpartKinds` is (lineage, and `kindMatching`):
+
+```yaml
+opensWhen:
+  - condition: exists-linkage
+    kinds: ["yarramate/core@0.1#serving"]
+    direction: outgoing
+    subjectKinds: ["yarramate/core@0.1#technologyService"]
+    counterpartKinds: ["yarramate/core@0.1#applicationComponent"]
+```
+
+- **Absent means any kind**, which is what both conditions have always meant.
+  No catalogue changes meaning, the shipped `core-enrichment` is unchanged
+  (its four `exists-linkage` uses give identical answers before and after, on
+  this repository's own workspace and on a model that opens all four), and
+  `INTERROGATION_SEMANTICS_VERSION` stays `2`.
+- **`direction: either`** tries the pair both ways round, and `subjectKinds`
+  names the near end of whichever way is tried, so
+  `subjectKinds: [A]` with `counterpartKinds: [B]` finds a link between an A and
+  a B whichever way it points.
+- **`has-linkage` and `missing-linkage` do not take it.** Their near end is the
+  question's own subject, which `subjects.kinds` already narrows, and a second
+  way to say it would let the two sets fail to meet and the question never fire.
+  The closed schema refuses the field there.
+- It gets the checks `counterpartKinds` has: a kind of a loaded profile that
+  does not exist is `YM914`, and a kind of a profile that is not selected makes
+  the question dormant.
+- The interrogation report and the design step echo the field, so
+  `yarramate/interrogation-report/v1` and `yarramate/design-step/v1` accept it.
+  A question catalogue that uses it is refused by versions before this one
+  (`YM201`), and a consumer validating a report against an older copy of either
+  schema will refuse an echo of it.
+
+### The workspace manifest has one map for the adopter's own keys (#640)
+
+**feat:** `workspace.yaml` accepts an optional top-level `adopter:` map.
+Everything under it belongs to whoever adopted the workspace: YarraMate never
+reads, validates, resolves or reports anything inside it, and never defines a
+key in it. Before this, an adopter that listed its own files in the manifest
+(`templates: [a.md]`, say) had the whole workspace refused with `YM201`, by
+every command, the MCP tools, the editor and a host calling the library, so a
+workspace it exported could not be opened with the CLI at all.
+
+```yaml
+adopter:
+  templates:
+    - templates/hld.md
+```
+
+- The value must be a plain map. An empty map (`adopter: {}`) is accepted
+  because an empty map is a map. A string, a list, a number, a boolean or null is
+  refused (`YM201` at `/adopter`), and so is a YAML tag that makes the loader
+  build something else: `!!set`, `!!omap`, `!!binary` and `!!pairs` on the value
+  itself. **`adopter:` with every entry commented out is null and is refused;
+  write `adopter: {}`.**
+- What is under it is any YAML map the loader accepts (a duplicate key is
+  refused, `YM101`). Plain maps, lists, strings, numbers, booleans and null
+  inside it come back as written, and a key written as a string comes back as a
+  string. A value under a YAML tag, a merge key (`<<`) and a key that is not a
+  string are passed through as the YAML loader produces them today and may
+  change with the loader: do not use them.
+- Every other unknown top-level key is still `YM201`: `templates`, `extensions`,
+  `x-templates`, `Adopter`, `adopters` and a misspelled real key are refused as
+  before. The message on the manifest now ends with where a key of your own
+  goes: `Property "templates" is not allowed (keys of your own go under
+  "adopter:")`. Nothing else changes about a diagnostic.
+- A typo INSIDE the map is not caught, because nothing inside it is looked at.
+- `loadWorkspaceManifest` and `resolveWorkspaceFrom` return the map in
+  `WorkspaceManifestResult.manifest` (`WorkspaceManifest.adopter`, typed
+  `Readonly<Record<string, unknown>>`), never in `ResolvedWorkspace`.
+- No command writes the manifest on its own, so the map and its comments stay
+  as written. An export writes the output path it is given, even when that path
+  is the manifest (`--out workspace.yaml` replaces it, as in every earlier
+  version; #716). A file that should not depend on the YarraMate version can sit
+  beside the manifest instead; YarraMate ignores anything there its patterns do
+  not name, except the layout sidecars and views the editor keeps there.
+- **The published JSON Schema `yarramate/schema/workspace` changes** (a new
+  optional property). A manifest that uses `adopter:` is refused by every
+  earlier version of YarraMate and by an older copy of the schema, as
+  `Property "adopter" is not allowed`.
+
+ADR 0173; ADR 0012 is amended.
+
 ### `successionPairs`: what replaces what, as pairs a host can draw (part of #643)
 
 **feat:** `yarramate/adapter/visual-graph` exports `successionPairs(graph)`. A
