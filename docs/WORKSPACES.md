@@ -61,8 +61,10 @@ out is null, so it is refused too**. So are the YAML tags `!!set`, `!!omap`,
 `!!binary` and `!!pairs` on the value itself. A duplicate key inside the map is
 refused (`YM101`), as it is in any document. A library host receives it in
 `loadWorkspaceManifest(...).manifest.adopter`, never in the resolved workspace,
-and its values are what the YAML loader gives (a `!!set` nested inside the map
-arrives as a `Set`).
+and plain maps, lists, strings, numbers, booleans and null inside it arrive as
+written. A value under a YAML tag, a merge key (`<<`) and a key that is not a
+string are passed through as the YAML loader produces them today and may change
+with the loader: do not use them.
 Every other unknown top-level key is still `YM201`, and its message says where a
 key of your own goes. A manifest that uses `adopter` is refused by versions of
 YarraMate before the one that added it. If a file should not depend on the

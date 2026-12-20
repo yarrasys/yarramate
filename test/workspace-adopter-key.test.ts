@@ -228,17 +228,33 @@ describe('the schema: one map the adopter owns', () => {
   })
 })
 
-describe('values inside the map come back as the YAML loader gives them', () => {
+describe("below the map: what is promised, and today's loader behaviour that is not", () => {
   // The plain-map rule is about the value of `adopter:` itself, because that
   // is the one thing the manifest type promises. Below it nothing is looked
-  // at, so a nested tag is accepted and a host receives what the loader built.
+  // at. What is PROMISED (ADR 0173) is plain maps, lists, strings, numbers,
+  // booleans and null as written, and string keys as strings. What a value
+  // under a YAML tag, a merge key or a non-string key becomes is whatever the
+  // YAML loader builds TODAY: the tests that say so below record it so a
+  // loader upgrade shows up in review, and promise nothing. An adopter should
+  // not use those.
   const nested = (line: string) => {
     const result = load(BASE + `adopter:\n  x: ${line}\n`)
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
     return result.manifest.adopter!['x']
   }
 
-  it('a nested !!set is a Set, a nested !!omap a Map, a nested !!binary bytes', () => {
+  it('promised: plain scalars, lists, maps and null come back as written', () => {
+    expect(nested('null')).toBeNull()
+    expect(nested('true')).toBe(true)
+    expect(nested('2.5')).toBe(2.5)
+    expect(nested('7')).toBe(7)
+    expect(nested('"7"')).toBe('7')
+    expect(nested('plain text')).toBe('plain text')
+    expect(nested('[1, [two, { three: null }], false]')).toEqual([1, ['two', { three: null }], false])
+    expect(nested('{ a: { b: [c] } }')).toEqual({ a: { b: ['c'] } })
+  })
+
+  it("today's loader behaviour, not a contract: a nested !!set is a Set, a nested !!omap a Map, a nested !!binary bytes", () => {
     expect(nested('!!set { a, b }')).toBeInstanceOf(Set)
     expect([...(nested('!!set { a, b }') as Set<string>)]).toEqual(['a', 'b'])
     expect(nested('!!omap [ a: 1 ]')).toBeInstanceOf(Map)
@@ -247,10 +263,8 @@ describe('values inside the map come back as the YAML loader gives them', () => 
     expect(Buffer.from(bytes).toString()).toBe('hello')
   })
 
-  it('a nested !!pairs is a list of one-key maps, untagged scalars stay strings and numbers', () => {
+  it("today's loader behaviour, not a contract: a nested !!pairs is a list of one-key maps", () => {
     expect(nested('!!pairs [ a: 1 ]')).toEqual([{ a: 1 }])
-    expect(nested('7')).toBe(7)
-    expect(nested('"7"')).toBe('7')
   })
 })
 

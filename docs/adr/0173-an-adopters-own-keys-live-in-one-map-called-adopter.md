@@ -45,13 +45,17 @@ map, and nothing below it is YarraMate's.**
   checked for traversal, and not required to exist. The loader's own limits
   apply as they do to any document: a duplicate key inside the map is refused
   (`YM101`, `Map keys must be unique`), a nesting deep enough to exhaust the
-  stack is refused, and a non-string key (a number, a boolean, `~`) comes back
-  as a string. **Values come back as the YAML loader gives them.** Only the
-  value of `adopter:` itself is held to being a plain map; inside it a tag is
-  the adopter's, so a nested `!!set` reaches a host as a `Set`, a nested
-  `!!omap` as a `Map`, a nested `!!binary` as a `Uint8Array` and a nested
-  `!!pairs` as a list of one-key maps. A host that serialises the map must
-  expect those.
+  stack is refused. **What a host can rely on:** plain maps, lists, strings,
+  numbers, booleans and null inside the map come back as written, and a key
+  written as a string comes back as a string. **What it cannot rely on:** a
+  value under a YAML tag (`!!set`, `!!omap`, `!!binary`, `!!pairs` and the
+  rest), a merge key (`<<`) and a key that is not a string (a number, a
+  boolean, `~`, a collection) are passed through as the YAML loader produces
+  them today and may change with the loader. An adopter should not use them.
+  Only the value of `adopter:` itself is held to being a plain map, and that
+  rule is the contract; below it nothing is looked at. The tests that pin what
+  the loader does with those cases today say so in their names: they record
+  today's behaviour, they do not promise it.
 - **Every other unknown key is still `YM201`.** `Adopter`, `adopters`,
   `x-templates`, `templates`, `extensions` and a misspelled `documents` or
   `coverage` are refused exactly as before, at the same position. The message of
@@ -74,13 +78,20 @@ map, and nothing below it is YarraMate's.**
   So the map and its comments stay as the adopter wrote them unless the adopter
   names the manifest as an output. A later decision that adds a writer must
   preserve the map and the comments it finds. Two things guard this, and what
-  each can and cannot see is stated: behavioural tests run `import xlsx` and an
-  editor commit over a manifest with comments and the map and compare its bytes
-  afterwards; and a source scan fails when a write, rename or copy call other
-  than `init`'s names the manifest, **by name only** (`manifest`,
-  `workspacePath`, `workspaceFile`, `workspace.yaml`). A writer that reaches
-  the path under another name, or builds it from parts, is not seen by the scan
-  and is what the behavioural tests are for.
+  each can and cannot see is stated. Behavioural tests run the four routes that
+  write a workspace's files over a manifest with comments and the map and
+  compare its bytes afterwards: the CLI's `apply`, `import xlsx`, an editor
+  commit through the session server, and the library `applyBatch` (the MCP
+  `yarramate_apply` shares it and has its own test). And a source scan fails
+  when a call to `writeFileSync`, `writeFile`, `appendFileSync`, `appendFile`,
+  `renameSync`, `rename`, `copyFileSync`, `copyFile` or `createWriteStream`,
+  other than `init`'s, has a first argument that matches `manifest`,
+  `workspace.yaml` or `workspace.yml`, `workspacePath`, `workspaceFile` or
+  `workspaceSource` (any case): **by name only**. The scan does not see a write
+  through a `SourceStore`, a verb outside that list (`rmSync`, `unlinkSync`,
+  `truncateSync`, `cpSync`, `openSync` with `writeSync`), a path that goes by
+  another name or is built from parts. The byte tests are what cover those
+  routes.
 - **Versions.** A manifest that uses `adopter:` is refused by every version
   before the one that ships this (`YM201 Property "adopter" is not allowed`). The
   published JSON Schema `yarramate/schema/workspace` changes with it, and an

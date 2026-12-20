@@ -24,9 +24,12 @@ adopter:
   build something else: `!!set`, `!!omap`, `!!binary` and `!!pairs` on the value
   itself. **`adopter:` with every entry commented out is null and is refused;
   write `adopter: {}`.**
-- What is under it is any YAML map the loader accepts, and its keys come back as
-  strings (a duplicate key is refused, `YM101`). Values come back as the loader
-  gives them: a `!!set` nested inside the map reaches a host as a `Set`.
+- What is under it is any YAML map the loader accepts (a duplicate key is
+  refused, `YM101`). Plain maps, lists, strings, numbers, booleans and null
+  inside it come back as written, and a key written as a string comes back as a
+  string. A value under a YAML tag, a merge key (`<<`) and a key that is not a
+  string are passed through as the YAML loader produces them today and may
+  change with the loader: do not use them.
 - Every other unknown top-level key is still `YM201`: `templates`, `extensions`,
   `x-templates`, `Adopter`, `adopters` and a misspelled real key are refused as
   before. The message on the manifest now ends with where a key of your own
