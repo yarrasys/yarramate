@@ -631,20 +631,26 @@ describe('which layout triggers keep the reviewer\'s viewport (#636)', () => {
     throw new Error('unbalanced call')
   }
 
-  it('a graph arriving again for the SAME view keeps it; a first run or another view frames', () => {
-    expect(SOURCE).toContain('const sameView = graphViewRef.current === activeViewId')
-    expect(SOURCE).toContain('graphViewRef.current = activeViewId')
-    const effect = SOURCE.slice(SOURCE.indexOf('const sameView ='))
-    const call = callAt(effect.indexOf('void runLayout(') + SOURCE.indexOf('const sameView =') + 5)
-    expect(call).toContain(`sameView ? ${KEEPS} : undefined`)
-    // Null before the first run, so the first run is never "the same view".
-    expect(SOURCE).toContain('const graphViewRef = useRef<string | null>(null)')
-  })
-
-  it('the same query answered again for the same view keeps it, unless the view itself moved', () => {
-    expect(SOURCE).toContain('matchedQueryKey === matchedQueryKeyRef.current')
-    expect(SOURCE).toContain('picture.viewId === pictureRef.current.viewId')
-    expect(SOURCE).toContain(`answeredAgain && !viewChanged ? ${KEEPS} : undefined`)
+  // What each effect DECIDES is `decideLanding`'s, and test/visual-canvas-fit
+  // runs the real sequences of events through it. What these pin is that both
+  // effects ask it, and with the picture on screen and not with the view the
+  // last graph rebuild happened to be for (#636, review B2).
+  it('the graph effect and the filter effect both ask decideLanding, and stamp what it returns', () => {
+    const graph = SOURCE.slice(SOURCE.indexOf("kind: 'graph',") - 80)
+    expect(graph.slice(0, 220)).toContain('decideLanding(landingMemoryRef.current')
+    expect(graph.slice(0, 260)).toContain('pictureView: pictureRef.current.viewId')
+    const call = callAt(SOURCE.indexOf('void runLayout(', SOURCE.indexOf("kind: 'graph',")))
+    expect(call).toContain(`landing.keeps ? ${KEEPS} : undefined`)
+    const matched = SOURCE.slice(SOURCE.indexOf("kind: 'matched',") - 80)
+    expect(matched.slice(0, 200)).toContain('decideLanding(landingMemoryRef.current')
+    for (const field of ['pictureView: picture.viewId', 'previousPictureView', 'queryKey: matchedQueryKey', 'previousQueryKey', 'viewChanged']) {
+      expect(matched.slice(0, 500)).toContain(field)
+    }
+    const relayout = callAt(SOURCE.indexOf('void relayoutVisible(', SOURCE.indexOf("kind: 'matched',")))
+    expect(relayout).toContain(`landing.keeps ? ${KEEPS} : undefined`)
+    expect(SOURCE.split('landingMemoryRef.current = landing.memory').length - 1).toBe(2)
+    // No second memory of "the view": that was the defect.
+    expect(SOURCE).not.toContain('graphViewRef')
   })
 
   it('Discard, Direction, Layout mode, a view switch and the #662 clear pass no answer, so they frame', () => {

@@ -1,6 +1,7 @@
 import cytoscape from 'cytoscape'
 import { describe, expect, it } from 'vitest'
 import {
+  decideLanding,
   fitViewport,
   fitVisible,
   framesWhileOurs,
@@ -8,7 +9,11 @@ import {
   holdNoticeBand,
   noticeHoldsABox,
   LAYOUT_FRAMED,
+  type LandingMemory,
   noticeBand,
+  nothingInView,
+  NO_LANDING_MEMORY,
+  rescueIfOffScreen,
   relayoutAfterFold,
   relayoutVisible,
   reserveBottom,
@@ -729,3 +734,279 @@ describe('a layout landing does not overwrite the reviewer\'s viewport (#636)', 
     })
   })
 })
+
+describe('a rescue asks what is in view, box by box (#636)', () => {
+  const extentOf = (x1: number, x2: number, y1 = -100, y2 = 100) => ({ x1, x2, y1, y2 })
+  const box = (x1: number, x2: number, y1 = -30, y2 = 30) => ({ x1, x2, y1, y2 })
+
+  it('nothing is in view when no box meets the viewport; a box touching it is', () => {
+    expect(nothingInView([], extentOf(0, 100))).toBe(true)
+    expect(nothingInView([box(200, 300)], extentOf(0, 100))).toBe(true)
+    expect(nothingInView([box(50, 150)], extentOf(0, 100))).toBe(false)
+    // One pixel inside the edge is in view, one pixel outside is not.
+    expect(nothingInView([box(99, 150)], extentOf(0, 100))).toBe(false)
+    expect(nothingInView([box(101, 150)], extentOf(0, 100))).toBe(true)
+    expect(nothingInView([box(-50, 1)], extentOf(0, 100))).toBe(false)
+    expect(nothingInView([box(-50, -1)], extentOf(0, 100))).toBe(true)
+    expect(nothingInView([box(10, 20, 99, 140)], extentOf(0, 100))).toBe(false)
+    expect(nothingInView([box(10, 20, 101, 140)], extentOf(0, 100))).toBe(true)
+    // One box in view among many far off is enough.
+    expect(nothingInView([box(900, 950), box(40, 60), box(-900, -800)], extentOf(0, 100))).toBe(false)
+  })
+
+  // A checkout compound with two parts far apart, and a box outside it, placed
+  // by hand so the gaps are exact: cart at 0, pay at 3000, store at -1000.
+  const drawing = () => {
+    const cy = cytoscape({
+      styleEnabled: true,
+      style: [{ selector: 'node', style: { width: 120, height: 60 } }],
+      layout: { name: 'null' },
+      elements: [
+        { data: { id: 'checkout' }, group: 'nodes' as const },
+        { data: { id: 'cart', parent: 'checkout' }, group: 'nodes' as const },
+        { data: { id: 'pay', parent: 'checkout' }, group: 'nodes' as const },
+        { data: { id: 'store' }, group: 'nodes' as const },
+        { data: { id: 'e1', source: 'store', target: 'pay' }, group: 'edges' as const },
+      ],
+    })
+    cy.width = () => 763
+    cy.height = () => 699
+    cy.getElementById('cart').position({ x: 0, y: 0 })
+    cy.getElementById('pay').position({ x: 3000, y: 0 })
+    cy.getElementById('store').position({ x: -1000, y: 0 })
+    return cy
+  }
+  const lookAt = (cy: cytoscape.Core, x: number, y: number, zoom: number) =>
+    cy.viewport({ zoom, pan: { x: 763 / 2 - zoom * x, y: 699 / 2 - zoom * y } })
+  const body = (cy: cytoscape.Core, id: string) =>
+    cy.getElementById(id).boundingBox({ includeLabels: false, includeOverlays: false })
+  const leavesInView = (cy: cytoscape.Core) => {
+    const extent = cy.extent()
+    return cy
+      .nodes()
+      .filter((n) => !n.isParent())
+      .filter((n) => !nothingInView([n.boundingBox({ includeLabels: false })], extent))
+      .map((n) => n.id())
+  }
+  // What the rescue used to ask: whether the drawing's one bounding box meets the viewport.
+  const drawingMeetsViewport = (cy: cytoscape.Core) =>
+    !nothingInView([cy.elements(':visible').boundingBox()], cy.extent())
+
+  it('rescues a reviewer zoomed into the gap between boxes, though the whole drawing box meets the viewport', () => {
+    const cy = drawing()
+    lookAt(cy, 1500, 0, 2.5)
+    expect(drawingMeetsViewport(cy)).toBe(true)
+    expect(leavesInView(cy)).toEqual([])
+    expect(rescueIfOffScreen(cy)).toBe(true)
+    expect(leavesInView(cy).length).toBe(3)
+  })
+
+  it('leaves a reviewer who can see a box alone, the viewport exactly as it was', () => {
+    const cy = drawing()
+    lookAt(cy, 10, 0, 2.5)
+    const was = { zoom: cy.zoom(), pan: { ...cy.pan() } }
+    expect(leavesInView(cy)).toEqual(['cart'])
+    expect(rescueIfOffScreen(cy)).toBe(false)
+    expect({ zoom: cy.zoom(), pan: { ...cy.pan() } }).toEqual(was)
+  })
+
+  it('a box touching the viewport by a pixel is in view; one a pixel short is not', () => {
+    for (const [dx, rescued] of [[-1, false], [0, false], [1, true]] as const) {
+      const cy = drawing()
+      const edge = body(cy, 'cart').x2
+      const zoom = 2
+      // The viewport's left edge at the box's right edge, moved by dx.
+      cy.viewport({ zoom, pan: { x: -(edge + dx) * zoom, y: 699 / 2 } })
+      expect(cy.extent().x1).toBeCloseTo(edge + dx, 6)
+      expect(rescueIfOffScreen(cy), `${dx}`).toBe(rescued)
+    }
+  })
+
+  it('an edge alone in view is not a box: it is rescued', () => {
+    const cy = drawing()
+    lookAt(cy, 1500, 0, 2.5)
+    const edge = cy.getElementById('e1').boundingBox()
+    const extent = cy.extent()
+    // The edge from store to pay does cross the viewport.
+    expect(edge.x1 <= extent.x2 && edge.x2 >= extent.x1).toBe(true)
+    expect(rescueIfOffScreen(cy)).toBe(true)
+  })
+
+  it('an expanded compound is not a box (its box spans the gap); a folded one, or one with no part showing, is', () => {
+    const cy = drawing()
+    lookAt(cy, 1500, 0, 2.5)
+    expect(cy.getElementById('checkout').isParent()).toBe(true)
+    expect(nothingInView([cy.getElementById('checkout').boundingBox({ includeLabels: false })], cy.extent())).toBe(false)
+    expect(rescueIfOffScreen(cy)).toBe(true)
+
+    const hidden = drawing()
+    hidden.getElementById('cart').style('display', 'none')
+    hidden.getElementById('pay').style('display', 'none')
+    // Its parts are hidden, so what is drawn of it is itself.
+    expect(hidden.getElementById('checkout').children(':visible').empty()).toBe(true)
+    const own = hidden.getElementById('checkout').boundingBox({ includeLabels: false })
+    lookAt(hidden, (own.x1 + own.x2) / 2, (own.y1 + own.y2) / 2, 2.5)
+    expect(rescueIfOffScreen(hidden)).toBe(false)
+  })
+
+  it('E3: another writer removes the box the reviewer was on, then a refresh lands', async () => {
+    const cy = drawing()
+    const pins = { store: { x: -1000, y: 0 }, pay: { x: 3000, y: 0 } }
+    cy.getElementById('cart').remove()
+    // Where they were looking is empty space inside the drawing.
+    lookAt(cy, 0, 0, 2.5)
+    expect(leavesInView(cy)).toEqual([])
+    await relayoutVisible(
+      cy,
+      'left-right',
+      'layered',
+      false,
+      { pins: () => ({ positions: pins, routes: {} }), landed: () => {} },
+      () => 'rescue',
+    )
+    expect(leavesInView(cy).length).toBeGreaterThan(0)
+  })
+
+  it('E5: the compound the reviewer was zoomed into is folded', async () => {
+    const cy = drawing()
+    lookAt(cy, 0, 0, 2.5)
+    const anchor = { ...cy.getElementById('checkout').renderedPosition() }
+    const before = { zoom: cy.zoom(), pan: { ...cy.pan() } }
+    // The fold rebuilds the compound as one box at its own place.
+    cy.getElementById('cart').remove()
+    cy.getElementById('pay').remove()
+    const pins = { store: { x: -1000, y: 0 }, checkout: { x: 1500, y: 0 } }
+    await relayoutAfterFold(
+      cy,
+      'left-right',
+      'layered',
+      false,
+      'checkout',
+      { pins: () => ({ positions: pins, routes: {} }), landed: () => {} },
+      anchor,
+    )
+    // Not rescued before this change, because the drawing's box held the viewport.
+    expect(cy.zoom()).not.toBe(before.zoom)
+    expect(leavesInView(cy).length).toBeGreaterThan(0)
+  })
+})
+
+describe('whether a landing keeps the viewport is decided from the picture on screen (#636)', () => {
+  // The canvas's two effects, with their bookkeeping, as one object: what they
+  // remember between events and what they hand `decideLanding`.
+  const canvas = (picture: string, query: string | undefined) => {
+    let memory: LandingMemory = NO_LANDING_MEMORY
+    let pictureView = picture
+    let answered = query
+    const decisions: boolean[] = []
+    const ask = (event: Parameters<typeof decideLanding>[1]) => {
+      const decision = decideLanding(memory, event)
+      memory = decision.memory
+      decisions.push(decision.keeps)
+      return decision.keeps
+    }
+    return {
+      decisions,
+      get framedView() { return memory.framedView },
+      /** The graph effect: a first paint, or a model that moved. */
+      model: () => ask({ kind: 'graph', pictureView }),
+      /** The filter effect, run because the view or direction moved. */
+      armed: (key: string | undefined = answered) =>
+        ask({ kind: 'matched', pictureView, previousPictureView: pictureView, queryKey: key, previousQueryKey: answered, viewChanged: true }),
+      /** The filter effect, run because an answer landed, for `view`. */
+      answer: (view: string, key: string | undefined) => {
+        const keeps = ask({ kind: 'matched', pictureView: view, previousPictureView: pictureView, queryKey: key, previousQueryKey: answered, viewChanged: false })
+        pictureView = view
+        answered = key
+        return keeps
+      },
+    }
+  }
+
+  it('a first paint frames, and so does opening a view and its first answer', () => {
+    const c = canvas('', undefined)
+    expect(c.model()).toBe(false)
+    expect(c.armed()).toBe(false)
+    expect(c.answer('apps', 'q')).toBe(false)
+    expect(c.framedView).toBe('apps')
+  })
+
+  it('then the first refresh keeps, whichever of the model and the answer lands first, however late', () => {
+    for (const order of ['model first', 'answer first'] as const) {
+      const c = canvas('', undefined)
+      c.model()
+      c.armed()
+      c.answer('apps', 'q')
+      const landed = order === 'model first' ? [c.model(), c.answer('apps', 'q')] : [c.answer('apps', 'q'), c.model()]
+      expect(landed, order).toEqual([true, true])
+      // And a second one.
+      expect([c.model(), c.answer('apps', 'q')], order).toEqual([true, true])
+    }
+  })
+
+  it('the first refresh after a SWITCH keeps too, and after a switch and back', () => {
+    const c = canvas('', undefined)
+    c.model(); c.armed(); c.answer('apps', 'q')
+    // Switch to people: armed with the old picture still on screen, then its answer.
+    expect(c.armed()).toBe(false)
+    expect(c.answer('people', 'p')).toBe(false)
+    expect([c.model(), c.answer('people', 'p')]).toEqual([true, true])
+    expect(c.armed()).toBe(false)
+    expect(c.answer('apps', 'q')).toBe(false)
+    expect([c.model(), c.answer('apps', 'q')]).toEqual([true, true])
+  })
+
+  it('a refresh while the next view is still being answered keeps the picture on screen, then the answer frames', () => {
+    const c = canvas('', undefined)
+    c.model(); c.armed(); c.answer('apps', 'q')
+    c.armed()
+    expect(c.model()).toBe(true)
+    expect(c.answer('people', 'p')).toBe(false)
+  })
+
+  it('a different query for the same view frames; the same query again does not', () => {
+    const c = canvas('', undefined)
+    c.model(); c.armed(); c.answer('apps', 'q')
+    expect(c.answer('apps', 'other')).toBe(false)
+    expect(c.answer('apps', 'other')).toBe(true)
+  })
+
+  it('the same query answered for ANOTHER view frames: two views can ask the same thing', () => {
+    const c = canvas('', undefined)
+    c.model(); c.armed(); c.answer('apps', 'q')
+    expect(c.answer('people', 'q')).toBe(false)
+    expect(c.framedView).toBe('people')
+    expect(c.answer('people', 'q')).toBe(true)
+  })
+
+  it('a graph landing for a picture that was not the one framed frames it, and stamps it', () => {
+    expect(decideLanding({ framedView: 'apps' }, { kind: 'graph', pictureView: 'people' })).toEqual({
+      keeps: false,
+      memory: { framedView: 'people' },
+    })
+    expect(decideLanding({ framedView: 'people' }, { kind: 'graph', pictureView: 'people' })).toEqual({
+      keeps: true,
+      memory: { framedView: 'people' },
+    })
+    expect(decideLanding(NO_LANDING_MEMORY, { kind: 'graph', pictureView: '' })).toEqual({
+      keeps: false,
+      memory: { framedView: '' },
+    })
+  })
+
+  it('an answer with no query to compare (a host with no active filter) always frames', () => {
+    const c = canvas('', undefined)
+    c.model(); c.armed()
+    expect(c.answer('apps', undefined)).toBe(false)
+    expect(c.answer('apps', undefined)).toBe(false)
+  })
+
+  it('Direction and Layout mode (the filter effect armed again) frame, and stamp the same view', () => {
+    const c = canvas('', undefined)
+    c.model(); c.armed(); c.answer('apps', 'q')
+    expect(c.armed('q')).toBe(false)
+    expect(c.framedView).toBe('apps')
+    expect(c.model()).toBe(true)
+  })
+})
+

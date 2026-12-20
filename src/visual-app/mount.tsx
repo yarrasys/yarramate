@@ -263,8 +263,11 @@ export interface MountedEditor {
    * keeps the reviewer's staged rows, their zoom, their selection and their
    * filter: only the compilation is replaced. A pan or zoom they made stays
    * (#636); the drawing is re-framed only while the framing on screen is still
-   * the one the canvas left, or when what the reviewer was looking at is gone
-   * and nothing is left in view.
+   * the one the canvas left, or when no box of it is left in view (what the
+   * reviewer was looking at is gone, or they were zoomed into a gap). After a
+   * fold the viewport is not the canvas's own, so a reviewer who never touched
+   * it keeps the fold's pan across a refresh, until Direction, Layout mode,
+   * Discard, a view switch, Fit or `fit()`.
    *
    * It hands the store no bytes. The host already owns the store and the
    * editor reads through it (ADR 0100), so this asks for a re-read rather
