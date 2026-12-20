@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.50.0
 
 ### A host with a share under 600px is stacked, not drawn wide with a 6px canvas (#639)
 
@@ -49,8 +49,9 @@ The page still scrolls sideways where a host is pushed to 600px and its
 siblings cannot shrink (a 500px share beside a fixed sidebar): that is the
 floor, not this. `min-width: 0` keeps the host at its share and the editor
 scrolls inside it. A host with a `MutationObserver` on the shell sees one more
-`style` record on a read of a host at the floor that shrank. No option, export
-or protocol change.
+`style` record on a read of a host at the floor that shrank, and one more read
+of such a host, once, when its share grows past 620px. No option, export or
+protocol change.
 
 ### A layout that lands, a refresh and a fold keep the viewport the reviewer made (#636)
 
