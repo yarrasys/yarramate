@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### `successionPairs`: what replaces what, as pairs a host can draw (part of #643)
+
+**feat:** `yarramate/adapter/visual-graph` exports `successionPairs(graph)`. A
+succession is recorded on the successor and is a field of a node
+(`supersedes`), so the graph has no edge for it and a view shows nothing that
+says one subject replaces another. The function reads that field into the pairs
+a host drawing its own picture needs: for every node and every predecessor it
+names that is also in the graph, one `{ from, to, inRespectOf? }`, from the
+successor to what it replaces, with the respect of a partial succession and no
+`inRespectOf` key for a total one.
+
+- Both ends or nothing: a predecessor that is not among the nodes passed gives
+  no pair, so pass the nodes the view draws.
+- A repeated predecessor gives one pair and a subject naming itself gives none
+  (the compiler already refuses both, `YM316` and `YM313`; this keeps a host's
+  graph from drawing a loop or the same line twice).
+- Order is the successor's position in `graph.nodes`, then predecessor id, so
+  equal graphs give equal arrays.
+- It is pure and imports nothing, so the subpath stays runtime-neutral.
+
+**The editor draws no line.** Nothing changes in any view, projection or
+schema; `graph.edges`, `yarramate/graph/v2` and `visual-graph/v1` are as they
+were, and a pair is not a relationship (no id, not selectable, in no count or
+export). Whether the editor should draw the line, behind which switch, stays
+open. `docs/CONSUMING-YARRAMATE.md` has a short section on drawing it from the
+pairs.
+
 ## 1.49.0
 
 ### A list edited more than once before a commit keeps what it should, and Undo and Discard take a whole list edit (#697, #698)

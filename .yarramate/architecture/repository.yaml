@@ -658,6 +658,10 @@ concepts:
     kind: repository-file
     name: src/canvas-scene.ts
     status: current
+  - id: succession-pairs-source
+    kind: repository-file
+    name: src/succession-pairs.ts
+    status: current
   - id: archimate-notation-source
     kind: repository-file
     name: src/notation/archimate.ts
@@ -1610,6 +1614,10 @@ relationships:
   - id: canvas-scene-realizes-visual-model
     kind: realization
     from: canvas-scene-source
+    to: render-visual-model
+  - id: succession-pairs-realizes-visual-model
+    kind: realization
+    from: succession-pairs-source
     to: render-visual-model
   - id: archimate-notation-realizes-kind-icons
     kind: realization

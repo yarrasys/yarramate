@@ -39,8 +39,36 @@ describe('published entries resolve from the built package', () => {
     const module = (await import(
       pathToFileURL(join(root, 'dist/adapters/visual-graph-entry.js')).href
     )) as Record<string, unknown>
-    for (const name of ['foldTree', 'edgeLabelText', 'canvasSceneInput', 'resolveCanvasScene']) {
+    for (const name of [
+      'foldTree',
+      'edgeLabelText',
+      'canvasSceneInput',
+      'resolveCanvasScene',
+      'successionPairs',
+    ]) {
       expect(typeof module[name], name).toBe('function')
     }
+  })
+
+  it('successionPairs runs from the built package, not only from src (#643)', async () => {
+    const module = (await import(
+      pathToFileURL(join(root, 'dist/adapters/visual-graph-entry.js')).href
+    )) as {
+      successionPairs: (graph: {
+        nodes: readonly {
+          id: string
+          supersedes: readonly string[]
+          supersedesRespect?: Readonly<Record<string, string>>
+        }[]
+      }) => readonly unknown[]
+    }
+    expect(
+      module.successionPairs({
+        nodes: [
+          { id: 'new', supersedes: ['old'], supersedesRespect: { old: 'billing' } },
+          { id: 'old', supersedes: [] },
+        ],
+      }),
+    ).toEqual([{ from: 'new', to: 'old', inRespectOf: 'billing' }])
   })
 })

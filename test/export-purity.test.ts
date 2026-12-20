@@ -107,6 +107,12 @@ describe('package export purity', () => {
     ])
   })
 
+  it('the succession pairs reach no file and no package, so a Worker can take them (#643)', () => {
+    const { files, hits } = runtimeImportGraph('succession-pairs.ts')
+    expect(hits).toEqual([])
+    expect(files).toEqual(['succession-pairs.ts'])
+  })
+
   it('notation/archimate import graph stays free of Node, ws, session, and compiler runtime', () => {
     const { hits } = runtimeImportGraph('notation/archimate.ts')
     expect(hits).toEqual([])
@@ -225,6 +231,7 @@ describe('adapter/visual-graph barrel', () => {
     // for the published subpath entry point.
     const mod = await import('../src/adapters/visual-graph-entry.js')
     expect(typeof mod.projectGraphForCanvas).toBe('function')
+    expect(typeof mod.successionPairs).toBe('function')
   })
 })
 

@@ -30,6 +30,13 @@ export {
 // cytoscape too. `edge-label.ts` and `layout-mode.ts` reach no package.
 export { edgeLabelText, type EdgeLabelData } from '../edge-label.js'
 export { DEFAULT_LAYOUT, LAYOUT_MODES, type LayoutMode } from '../layout-mode.js'
+// What replaces what, as pairs a host can draw its own line from (#643). The
+// editor draws none. `succession-pairs.ts` imports nothing.
+export {
+  successionPairs,
+  type SuccessionNode,
+  type SuccessionPair,
+} from '../succession-pairs.js'
 // What the canvas puts on screen for a view, as plain data (#577): visibility,
 // containment as drawn, fold chips, which edges draw and what a lifted edge
 // counts. The canvas runs these two functions itself, so a host drawing the
