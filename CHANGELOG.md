@@ -48,6 +48,56 @@ opensWhen:
   (`YM201`), and a consumer validating a report against an older copy of either
   schema will refuse an echo of it.
 
+### The workspace manifest has one map for the adopter's own keys (#640)
+
+**feat:** `workspace.yaml` accepts an optional top-level `adopter:` map.
+Everything under it belongs to whoever adopted the workspace: YarraMate never
+reads, validates, resolves or reports anything inside it, and never defines a
+key in it. Before this, an adopter that listed its own files in the manifest
+(`templates: [a.md]`, say) had the whole workspace refused with `YM201`, by
+every command, the MCP tools, the editor and a host calling the library, so a
+workspace it exported could not be opened with the CLI at all.
+
+```yaml
+adopter:
+  templates:
+    - templates/hld.md
+```
+
+- The value must be a plain map. An empty map (`adopter: {}`) is accepted
+  because an empty map is a map. A string, a list, a number, a boolean or null is
+  refused (`YM201` at `/adopter`), and so is a YAML tag that makes the loader
+  build something else: `!!set`, `!!omap`, `!!binary` and `!!pairs` on the value
+  itself. **`adopter:` with every entry commented out is null and is refused;
+  write `adopter: {}`.**
+- What is under it is any YAML map the loader accepts (a duplicate key is
+  refused, `YM101`). Plain maps, lists, strings, numbers, booleans and null
+  inside it come back as written, and a key written as a string comes back as a
+  string. A value under a YAML tag, a merge key (`<<`) and a key that is not a
+  string are passed through as the YAML loader produces them today and may
+  change with the loader: do not use them.
+- Every other unknown top-level key is still `YM201`: `templates`, `extensions`,
+  `x-templates`, `Adopter`, `adopters` and a misspelled real key are refused as
+  before. The message on the manifest now ends with where a key of your own
+  goes: `Property "templates" is not allowed (keys of your own go under
+  "adopter:")`. Nothing else changes about a diagnostic.
+- A typo INSIDE the map is not caught, because nothing inside it is looked at.
+- `loadWorkspaceManifest` and `resolveWorkspaceFrom` return the map in
+  `WorkspaceManifestResult.manifest` (`WorkspaceManifest.adopter`, typed
+  `Readonly<Record<string, unknown>>`), never in `ResolvedWorkspace`.
+- No command writes the manifest on its own, so the map and its comments stay
+  as written. An export writes the output path it is given, even when that path
+  is the manifest (`--out workspace.yaml` replaces it, as in every earlier
+  version; #716). A file that should not depend on the YarraMate version can sit
+  beside the manifest instead; YarraMate ignores anything there its patterns do
+  not name, except the layout sidecars and views the editor keeps there.
+- **The published JSON Schema `yarramate/schema/workspace` changes** (a new
+  optional property). A manifest that uses `adopter:` is refused by every
+  earlier version of YarraMate and by an older copy of the schema, as
+  `Property "adopter" is not allowed`.
+
+ADR 0173; ADR 0012 is amended.
+
 ### `successionPairs`: what replaces what, as pairs a host can draw (part of #643)
 
 **feat:** `yarramate/adapter/visual-graph` exports `successionPairs(graph)`. A

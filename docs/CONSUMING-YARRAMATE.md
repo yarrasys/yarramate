@@ -304,6 +304,14 @@ CORE kind, not the authored one: a profile's `mule-api-operation` is an
 `applicationService` and the containment rules read what a subject IS rather
 than what it was called.
 
+A library host that wants the adopter's own map (`adopter:` in the workspace
+manifest, ADR 0173) reads it from `loadWorkspaceManifest(...).manifest.adopter`
+or `resolveWorkspaceFrom(...).manifest.adopter`: a plain map, never part of the
+resolved workspace. Plain maps, lists, strings, numbers, booleans and null inside
+it arrive as written; a value under a YAML tag, a merge key (`<<`) and a key
+that is not a string are passed through as the YAML loader produces them today
+and may change with the loader, so do not rely on them.
+
 ### Drawing what replaces what
 
 A subject records a succession on the SUCCESSOR and names what it replaces
