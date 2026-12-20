@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### A host with a share under 600px is stacked, not drawn wide with a 6px canvas (#639)
+
+**fix:** a `flex: 1` item beside a sidebar, a `1fr` or `600px 1fr` track or a
+`min-width: auto` grid item whose own share is under 600px is pushed to 600px by
+the editor's floor. The editor took it for a host that sizes to its content, so
+the window's width decided the layout: in a window of 900px or more it drew the
+wide layout at 600px with a canvas column 6px across (10px in the issue's
+setup), and a pane narrowed from 620px to 599px went from a full-width canvas
+to that. Measured on 1.49.0 in Chromium: 14 of 14 such cases at windows 1000,
+1199 and 1440 were wide with a 6px canvas, and a window resized from 1440 to
+1000 and back flipped a `flex: 1` host between a 620px canvas and 6px.
+
+The editor now reads a host that shrank for its probe and sits at the floor
+(within 20px of it) a second time, with the shell at 41px. One that sizes to the
+shell follows it; one that only had the floor for its automatic minimum stays at
+its share, has a width of its own, and is stacked at the floor. The same cases
+are stacked with a canvas as wide as the shell. Hosts that size to their
+content (an inline-block, a table cell, an absolutely placed box, a flex item
+that does not grow, any of them with a `max-width` or a `min-width`), hosts with
+a definite width, and hosts with `min-width: 0` are read as before: 110 of 127
+measured shapes and windows are identical, and the 17 that changed are these.
+A content-sized host in a room of its own under 900px but in a window of 900px
+or more is still drawn wide, as documented.
+
+The page still scrolls sideways where a host is pushed to 600px and its
+siblings cannot shrink (a 500px share beside a fixed sidebar): that is the
+floor, not this. `min-width: 0` keeps the host at its share and the editor
+scrolls inside it. A host with a `MutationObserver` on the shell sees one more
+`style` record on a read of a host at the floor that shrank. No option, export
+or protocol change.
+
 ### A stage can open on one particular pair: `exists-linkage` and `no-linkage-exists` take `subjectKinds` (#648)
 
 **feat:** the two workspace-scope linkage conditions name the kinds of the

@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createLayoutSettler,
+  EDITOR_FLOOR,
+  FLOOR_SLACK,
   hostFollowsContent,
   type ProbedHost,
   type ScrollBox,
@@ -165,7 +167,8 @@ const shellOf = (
   const attributes = new Map<string, string>()
   if (layout !== null) attributes.set('data-layout', layout)
   const style = { width: '' }
-  const own = () => (style.width === '1px' ? 1 : widthOf(attributes.get('data-layout') ?? null))
+  const own = () =>
+    style.width === '1px' ? 1 : style.width === '41px' ? 41 : widthOf(attributes.get('data-layout') ?? null)
   // The page above the host is shorter for a read made with the shell at 1px,
   // and an engine clamps a scroll position when it lays out then, for good.
   // The host and the page each have a position of their own; `scrollTo` is
@@ -175,12 +178,13 @@ const shellOf = (
   // range to scroll in the stacked layout and almost none in the wide one,
   // which the read is made in, so the engine clamps them (and keeps it).
   let probed = 0
+  const reads: string[] = []
   const behaviors: (string | undefined)[] = []
   const positions = { host: scrollTop, page: scrollTop, hostLeft: scrollLeft }
   const inner = inside.map((box) => ({ ...box }))
   const rangeInside = () => (attributes.has('data-layout') ? 500 : 45)
   const clampForRead = () => {
-    if (style.width === '1px') {
+    if (style.width === '1px' || style.width === '41px') {
       positions.host = Math.min(positions.host, 100)
       positions.page = Math.min(positions.page, 100)
       positions.hostLeft = Math.min(positions.hostLeft, 100)
@@ -219,6 +223,7 @@ const shellOf = (
     scrolledInside: () => { top: number; left: number }[]
     behaviors: () => (string | undefined)[]
     probes: () => number
+    reads: () => string[]
   } = {
     getAttribute: (name) => attributes.get(name) ?? null,
     setAttribute: (name, value) => void attributes.set(name, value),
@@ -231,6 +236,7 @@ const shellOf = (
     parentElement: {
       get offsetWidth() {
         clampForRead()
+        reads.push(style.width)
         if (style.width === '1px') probed += 1
         return hostOf === undefined ? widthOf(attributes.get('data-layout') ?? null) : hostOf(own())
       },
@@ -249,6 +255,8 @@ const shellOf = (
     scrolledInside: () => inner.map((box) => ({ ...box })),
     behaviors: () => behaviors,
     probes: () => probed,
+    // The reads the probe takes (natural, 1px, 41px): not the flush after it.
+    reads: () => reads.slice(0, -1).map((width) => (width === '1px' || width === '41px' ? width : 'natural')),
   }
   return shell
 }
@@ -383,6 +391,102 @@ describe('the shell writes its layout on itself (#637)', () => {
     const unmeasured = shellOf(definite(0))
     expect(settleLayout(unmeasured, 1440)).toEqual({ layout: null, followsContent: false })
     expect(unmeasured.layout()).toBeNull()
+  })
+})
+
+describe('a host with a share under the floor and an automatic minimum (#639)', () => {
+  // `flex: 1` beside a sidebar, a `1fr` track, a `min-width: auto` grid item:
+  // the shell's floor is its minimum, so with the shell at its natural width it
+  // is pushed to the floor, and with the shell at 1px or 41px it is at its share.
+  const atFloor = () => EDITOR_FLOOR
+  const shareHost = (share: number) => (shellWidth: number) => Math.max(share, shellWidth)
+
+  it('has a width of its own: the editor stacks it whatever the window, as it does a 620px host', () => {
+    for (const share of [599, 500, 300, 100]) {
+      for (const from of [null, 'stacked', 'wide'] as const) {
+        expect(hostFollowsContent(shellOf(atFloor, from, shareHost(share))), `${share} from ${from}`).toBe(false)
+        for (const window of [500, 899, 900, 1000, 1199, 1440]) {
+          const shell = shellOf(atFloor, from, shareHost(share))
+          expect(settleLayout(shell, window), `${share} in ${window} from ${from}`).toEqual({ layout: 'stacked', followsContent: false })
+          expect(shell.layout()).toBe('stacked')
+        }
+      }
+    }
+  })
+
+  it('leaves a host that sizes to its content, in a room at the floor, following the window', () => {
+    // An inline-block in a 500px box is at the floor too, and follows the shell.
+    for (const [window, layout] of [[899, 'stacked'], [900, 'wide'], [1440, 'wide']] as const) {
+      const shell = shellOf(atFloor, null, follows)
+      expect(settleLayout(shell, window), `${window}`).toEqual({ layout, followsContent: true })
+    }
+  })
+
+  it('leaves a content-sized host with a min-width of its own alone: it is far above the floor in the wide layout', () => {
+    const wide = (layout: string | null) => (layout === 'stacked' ? 701 : 1000)
+    const minWidth = (width: number) => Math.max(400, width)
+    for (const from of [null, 'stacked', 'wide'] as const) {
+      const shell = shellOf(wide, from, minWidth)
+      expect(hostFollowsContent(shell), `from ${from}`).toBe(true)
+      expect(shell.reads(), `from ${from}`).toEqual(['natural', '1px'])
+    }
+    expect(settleLayout(shellOf(wide, null, minWidth), 1440)).toEqual({ layout: 'wide', followsContent: true })
+  })
+
+  it('reads a second time only for a host that shrank and sits at the floor, up to the slack', () => {
+    const slack = EDITOR_FLOOR + FLOOR_SLACK
+    expect(FLOOR_SLACK).toBe(20)
+    for (const [at, second] of [[600, true], [619, true], [slack, true], [slack + 1, false]] as const) {
+      const shell = shellOf(() => at, null, (w) => Math.max(500, w))
+      // 500 is the share: it stays when the shell is 41px, so a host at the
+      // slack is a share host and one a pixel over is not read again.
+      expect(hostFollowsContent(shell), `at ${at}`).toBe(!second)
+      expect(shell.reads(), `at ${at}`).toEqual(second ? ['natural', '1px', '41px'] : ['natural', '1px'])
+    }
+  })
+
+  it('makes no second read for a host that did not shrink, however wide', () => {
+    for (const width of [500, 599, 600, 620, 700, 1000]) {
+      const shell = shellOf(definite(width))
+      expect(hostFollowsContent(shell), `${width}`).toBe(false)
+      expect(shell.reads(), `${width}`).toEqual(['natural', '1px'])
+    }
+  })
+
+  it('puts back the shell\'s width, its layout and every scroll position after the second read', () => {
+    for (const from of [null, 'stacked'] as const) {
+      const shell = shellOf(atFloor, from, shareHost(500), 400, [{ top: 30, left: 20 }, { top: 0, left: 10 }], 25)
+      shell.style.width = '300px'
+      const host = shell.scrolled()
+      const inside = shell.scrolledInside()
+      expect(hostFollowsContent(shell), `from ${from}`).toBe(false)
+      expect(shell.reads(), `from ${from}`).toEqual(['natural', '1px', '41px'])
+      expect(shell.style.width).toBe('300px')
+      expect(shell.layout()).toBe(from)
+      expect(shell.scrolled()).toEqual(host)
+      if (from === 'stacked') expect(shell.scrolledInside()).toEqual(inside)
+      expect(shell.behaviors().every((behavior) => behavior === 'instant')).toBe(true)
+    }
+  })
+
+  it('keeps its layout through a window resize and the observer, and probes once per window width', () => {
+    const shell = shellOf(atFloor, null, shareHost(599))
+    const settler = createLayoutSettler(shell)
+    settler.settle(1440)
+    expect(shell.layout()).toBe('stacked')
+    for (let i = 0; i < 10; i++) {
+      settler.settle(1440)
+      expect(settler.observe(1440)).toBe(false)
+      expect(shell.layout()).toBe('stacked')
+    }
+    expect(shell.probes()).toBe(1)
+    settler.settle(1000)
+    expect(shell.layout()).toBe('stacked')
+    expect(shell.probes()).toBe(2)
+  })
+
+  it('names the floor the stylesheet names', () => {
+    expect(valuesOf(rest, '.visual-shell', '--editor-floor')).toEqual([`${EDITOR_FLOOR}px`])
   })
 })
 
