@@ -304,6 +304,12 @@ CORE kind, not the authored one: a profile's `mule-api-operation` is an
 `applicationService` and the containment rules read what a subject IS rather
 than what it was called.
 
+A library host that wants the adopter's own map (`adopter:` in the workspace
+manifest, ADR 0173) reads it from `loadWorkspaceManifest(...).manifest.adopter`
+or `resolveWorkspaceFrom(...).manifest.adopter`: a plain map whose values are
+what the YAML loader gives (a nested `!!set` is a `Set`), never part of the
+resolved workspace.
+
 These subpaths are Workers/browser-safe: no Node built-ins, no `ws`, and no
 visual session server. The local `yarramate-visual` runtime remains the
 optional loopback conversation product and is not required for projection.

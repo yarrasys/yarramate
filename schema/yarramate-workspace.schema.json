@@ -50,7 +50,7 @@
       "$ref": "#/$defs/patterns"
     },
     "adopter": {
-      "description": "A map owned by whoever adopted the workspace (#640, ADR 0173). Anything may be written below it, to any depth: YarraMate never reads, validates, resolves, expands or reports it, and never defines a key inside it, so a typo inside the map is not caught. The manifest stays closed everywhere else. Optional; an empty map is accepted; a string, a list or null is refused.",
+      "description": "A map owned by whoever adopted the workspace (#640, ADR 0173). What is below it is any YAML map the loader accepts, and its keys come back as strings: YarraMate never reads, validates, resolves, expands or reports it, and never defines a key inside it, so a typo inside the map is not caught. The manifest stays closed everywhere else. Optional; the value must be a plain map (a YAML tag that makes the loader build a set, an ordered map or bytes is refused by the loader, not expressible here); an empty map is accepted; a string, a list or null is refused.",
       "type": "object"
     }
   },

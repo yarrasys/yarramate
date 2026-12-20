@@ -14,7 +14,10 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildVisualSessionRequest } from '../src/adapters/visual/request.js'
 import { runCli } from '../src/cli.js'
+import { runImportCommand } from '../src/import-command.js'
 import { loadWorkspaceManifest } from '../src/index.js'
+import { readWorkbook } from '../src/workbook-read.js'
+import { writeXlsx, type WorkbookSheet } from '../src/workbook-xlsx.js'
 import { resolveWorkspaceFrom } from '../src/tools-entry.js'
 
 // #640, ADR 0173: one top-level key, `adopter:`, a map the adopter owns and
@@ -104,6 +107,12 @@ describe('the schema: one map the adopter owns', () => {
     ['keys named like real ones', 'adopter:\n  documents: nope\n  profiles: 3\n  coverage: [a]\n  adopter: {}\n'],
     ['any scalar values', 'adopter:\n  a: 1\n  b: false\n  c: ~\n  d: "text"\n'],
     ['keys that are not slugs', 'adopter:\n  "Any Key": 1\n  "x-y": 2\n  Capital: 3\n'],
+    // The reviewer's survivor S3: the claim is "any key", so a key that starts
+    // with a digit, a dot or a dash must pass, not only slug-shaped ones.
+    ['keys starting with a digit, a dot and a dash', 'adopter:\n  1st: a\n  "2": b\n  .hidden: c\n  -dash: d\n  "-": e\n  ".": f\n'],
+    // And the one the map's own tag is allowed: `!!map` is what an untagged map is.
+    ['an explicit !!map', 'adopter: !!map\n  a: 1\n'],
+    ['a custom tag on a map (an unresolved tag stays a plain map)', 'adopter: !tmpl\n  a: 1\n'],
   ]
   it.each(accepted)('accepts %s', (_name, block) => {
     const result = load(BASE + block)
@@ -115,6 +124,17 @@ describe('the schema: one map the adopter owns', () => {
     ['a list', 'adopter:\n  - a\n', 'must be object'],
     ['null', 'adopter:\n', 'must be object'],
     ['a number', 'adopter: 3\n', 'must be object'],
+    ['a boolean', 'adopter: true\n', 'must be object'],
+    // Block style: a map "emptied" by commenting out every entry is null.
+    ['null left by commenting out every entry', 'adopter:\n  # templates:\n  #   - a.md\n', 'must be object'],
+    // F1: YAML tags the loader turns into a Set, a Map or a Buffer, which are
+    // objects to Ajv and not the Record the manifest type promises a host.
+    ['a !!set', 'adopter: !!set { a, b }\n', 'must be object'],
+    ['a !!set in block style', 'adopter: !!set\n  ? a\n  ? b\n', 'must be object'],
+    ['an !!omap', 'adopter: !!omap\n  - a: 1\n', 'must be object'],
+    ['a !!binary', 'adopter: !!binary aGVsbG8=\n', 'must be object'],
+    ['a !!pairs', 'adopter: !!pairs\n  - a: 1\n', 'must be object'],
+    ['an empty !!set', 'adopter: !!set {}\n', 'must be object'],
   ]
   it.each(refused)('refuses adopter as %s', (_name, block, why) => {
     const result = load(BASE + block)
@@ -152,6 +172,31 @@ describe('the schema: one map the adopter owns', () => {
     ])
   })
 
+  it('accepts a large map (500 keys, with nested values) and returns every key', () => {
+    // The reviewer's survivor S2: a `maxProperties` cap would pass every
+    // other test. The claim is no limit of ours.
+    const entries = Array.from({ length: 500 }, (_, index) => `  key${index}: { n: ${index}, list: [${index}] }\n`)
+    const result = load(BASE + 'adopter:\n' + entries.join(''))
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) return
+    expect(Object.keys(result.manifest.adopter!)).toHaveLength(500)
+    expect(result.manifest.adopter!['key499']).toEqual({ n: 499, list: [499] })
+  })
+
+  it('returns the keys the loader gives: strings, including ones that start with a digit, a dot or a dash', () => {
+    const result = load(BASE + 'adopter:\n  1st: a\n  2: b\n  .hidden: c\n  -dash: d\n  true: e\n')
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    expect(Object.keys(result.manifest.adopter!).sort()).toEqual(['-dash', '.hidden', '1st', '2', 'true'])
+  })
+
+  it('refuses a duplicate key inside the map, as the loader does for any document (YM101)', () => {
+    const result = load(BASE + 'adopter:\n  a: 1\n  a: 2\n')
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.diagnostics[0]).toMatchObject({ code: 'YM101' })
+    expect(result.diagnostics[0]!.message).toContain('unique')
+  })
+
   it('does not look inside the map: a typo of a real key in there is accepted', () => {
     // The consequence ADR 0173 states: the map is the adopter's, unchecked.
     expect(load(BASE + 'adopter:\n  documnts: [a]\n  coverge: [b]\n').ok).toBe(true)
@@ -180,6 +225,32 @@ describe('the schema: one map the adopter owns', () => {
     const output = checked.stdout + checked.stderr
     expect(output).toContain('Property "output" is not allowed')
     expect(output).not.toContain(HINT)
+  })
+})
+
+describe('values inside the map come back as the YAML loader gives them', () => {
+  // The plain-map rule is about the value of `adopter:` itself, because that
+  // is the one thing the manifest type promises. Below it nothing is looked
+  // at, so a nested tag is accepted and a host receives what the loader built.
+  const nested = (line: string) => {
+    const result = load(BASE + `adopter:\n  x: ${line}\n`)
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    return result.manifest.adopter!['x']
+  }
+
+  it('a nested !!set is a Set, a nested !!omap a Map, a nested !!binary bytes', () => {
+    expect(nested('!!set { a, b }')).toBeInstanceOf(Set)
+    expect([...(nested('!!set { a, b }') as Set<string>)]).toEqual(['a', 'b'])
+    expect(nested('!!omap [ a: 1 ]')).toBeInstanceOf(Map)
+    const bytes = nested('!!binary aGVsbG8=') as Uint8Array
+    expect(bytes).toBeInstanceOf(Uint8Array)
+    expect(Buffer.from(bytes).toString()).toBe('hello')
+  })
+
+  it('a nested !!pairs is a list of one-key maps, untagged scalars stay strings and numbers', () => {
+    expect(nested('!!pairs [ a: 1 ]')).toEqual([{ a: 1 }])
+    expect(nested('7')).toBe(7)
+    expect(nested('"7"')).toBe('7')
   })
 })
 
@@ -391,10 +462,66 @@ function statSafe(path: string): boolean {
   }
 }
 
-describe('only init writes the manifest', () => {
-  // The decision in ADR 0173: nothing writes a manifest after `init` created
-  // it, which is what lets the map and its comments stay as written. A new
-  // writer has to be a decision, so it has to fail here first.
+describe('no command writes the manifest on its own', () => {
+  // Behaviour, not names: each of these runs a command that DOES write
+  // something (the document, a view, a sidecar) over a manifest carrying
+  // comments and the map, and the manifest's bytes must come out identical.
+  // They exist because the name-based scan further down cannot see a writer
+  // that calls the path something else: the reviewer's mutant W1 stripped the
+  // comments from the manifest after `import xlsx` under the name
+  // `workspacePath` and survived every other test.
+  //
+  // What this does NOT promise: an export writes the output path it is given,
+  // even the manifest (#716, pre-existing, not fixed here), so a command that
+  // is told to overwrite the manifest does.
+  it('import xlsx writes the document and leaves the manifest bytes identical', async () => {
+    workspaceWith(BASE + ADOPTER_BLOCK)
+    const before = manifestBytes()
+    const exported = runCli(
+      ['export', 'xlsx', '.yarramate/projections/everything.yaml', MANIFEST, '--out', join(cwd, 'book.xlsx')],
+      cwd,
+    )
+    expect(exported.exitCode, exported.stdout + exported.stderr).toBe(0)
+    const read = await readWorkbook(new Uint8Array(readFileSync(join(cwd, 'book.xlsx'))))
+    if (!read.ok) throw new Error(read.reason)
+    const sheets = new Map([...read.sheets].map(([name, rows]) => [name, rows.map((row) => [...row])]))
+    const rows = sheets.get('01 Concepts')!
+    const row = rows.find((one) => one[0] === 'checkout')!
+    row[rows[0]!.indexOf('Name')] = 'Checkout service'
+    writeFileSync(
+      join(cwd, 'edited.xlsx'),
+      writeXlsx(
+        [...sheets].map(([name, sheetRows]): WorkbookSheet => ({
+          name,
+          rows: sheetRows,
+          ...(name === '~Baseline'
+            ? { state: 'veryHidden' as const }
+            : name.startsWith('~')
+              ? { state: 'hidden' as const }
+              : {}),
+        })),
+      ),
+    )
+    const result = await runImportCommand(['xlsx', 'edited.xlsx', MANIFEST], cwd)
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    // The import really wrote: the control that makes "identical" mean something.
+    expect(result.stdout).toContain('Imported 1 change')
+    expect(readFileSync(join(cwd, '.yarramate/architecture/main.yaml'), 'utf8')).toContain('Checkout service')
+    expect(manifestBytes()).toBe(before)
+  })
+})
+
+describe('the manifest is written by init and by nothing else that names it (by name only)', () => {
+  // ADR 0173's decision is that no command writes the manifest on its own,
+  // which is what lets the map and its comments stay as written. This scan
+  // enforces it BY NAME ONLY: it looks for a write, rename or copy call whose
+  // destination text mentions the manifest, under any of the names the code
+  // uses for its path (`manifest`, `workspacePath`, `workspaceFile`,
+  // `workspace.yaml`). A writer that calls the path something else, or builds
+  // it from parts, is not seen, and the behavioural tests above and in the
+  // session-server file are what cover that. An export writes the path it is
+  // given even when that is the manifest (#716); that is an output path, not a
+  // writer of the manifest, and the scan does not claim otherwise.
   const walk = (directory: string): string[] =>
     readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const path = join(directory, entry.name)
@@ -404,16 +531,35 @@ describe('only init writes the manifest', () => {
           ? [path]
           : []
     })
-  // A write, rename or copy call whose destination argument names the manifest.
-  const WRITE_CALL = /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|renameSync|rename|copyFileSync|copyFile|createWriteStream)\(\s*([^,)]*)/g
+  // A write, rename or copy call, and the WHOLE first argument it names: read
+  // to the first comma that is not inside a nested call. (A pattern that
+  // stopped at the first `,` or `)` saw `resolve(cwd` in
+  // `writeFileSync(resolve(cwd, workspacePath), ...)` and never the name.)
+  const WRITE_CALL = /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|renameSync|rename|copyFileSync|copyFile|createWriteStream)\(/g
+  const destinationsOf = (source: string): string[] =>
+    [...source.matchAll(WRITE_CALL)].map((match) => {
+      const start = match.index! + match[0].length
+      let depth = 0
+      let end = start
+      for (; end < source.length; end += 1) {
+        const character = source[end]!
+        if (character === '(' || character === '[' || character === '{') depth += 1
+        else if (character === ')' || character === ']' || character === '}') {
+          if (depth === 0) break
+          depth -= 1
+        } else if (character === ',' && depth === 0) break
+      }
+      return source.slice(start, end)
+    })
+  const NAMES_THE_MANIFEST = /manifest|workspace\.ya?ml|workspacePath|workspaceFile|workspaceSource/i
 
   it('no source file but cli.ts writes to a path that names the manifest', () => {
     const offenders: string[] = []
     const writers: string[] = []
     for (const file of walk(join(repositoryRoot, 'src'))) {
       const source = readFileSync(file, 'utf8')
-      for (const [, destination] of source.matchAll(WRITE_CALL)) {
-        if (/manifest|workspace\.ya?ml/i.test(destination!)) {
+      for (const destination of destinationsOf(source)) {
+        if (NAMES_THE_MANIFEST.test(destination)) {
           writers.push(file.slice(repositoryRoot.length + 1))
           if (!file.endsWith('src/cli.ts')) offenders.push(`${file}: ${destination}`)
         }
@@ -425,6 +571,21 @@ describe('only init writes the manifest', () => {
     expect(readFileSync(join(repositoryRoot, 'src/cli.ts'), 'utf8')).toMatch(
       /writeFileSync\(\s*manifestPath,\s*'format: yarramate\/workspace\/v1\\n'/,
     )
+  })
+
+  it('the scan sees the names it claims to: workspacePath, as the import command calls it', () => {
+    // The pin is only as good as its pattern. The reviewer's W1 used this name.
+    const calls = [
+      'writeFileSync(resolve(cwd, workspacePath), text)',
+      'writeFileSync(manifestPath, text)',
+      "writeFileSync(join(dir, 'workspace.yaml'), text)",
+    ]
+    for (const call of calls) {
+      const [destination] = destinationsOf(call)
+      expect(NAMES_THE_MANIFEST.test(destination!), call).toBe(true)
+    }
+    const [other] = destinationsOf('writeFileSync(resolve(cwd, outputPath), text)')
+    expect(NAMES_THE_MANIFEST.test(other!)).toBe(false)
   })
 
   it('init refuses to overwrite a manifest, so a map written later is never replaced', () => {

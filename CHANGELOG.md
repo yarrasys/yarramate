@@ -18,8 +18,15 @@ adopter:
     - templates/hld.md
 ```
 
-- An empty map is accepted. A string, a list, a number or null is refused
-  (`YM201` at `/adopter`).
+- The value must be a plain map. An empty map (`adopter: {}`) is accepted
+  because an empty map is a map. A string, a list, a number, a boolean or null is
+  refused (`YM201` at `/adopter`), and so is a YAML tag that makes the loader
+  build something else: `!!set`, `!!omap`, `!!binary` and `!!pairs` on the value
+  itself. **`adopter:` with every entry commented out is null and is refused;
+  write `adopter: {}`.**
+- What is under it is any YAML map the loader accepts, and its keys come back as
+  strings (a duplicate key is refused, `YM101`). Values come back as the loader
+  gives them: a `!!set` nested inside the map reaches a host as a `Set`.
 - Every other unknown top-level key is still `YM201`: `templates`, `extensions`,
   `x-templates`, `Adopter`, `adopters` and a misspelled real key are refused as
   before. The message on the manifest now ends with where a key of your own
@@ -29,10 +36,12 @@ adopter:
 - `loadWorkspaceManifest` and `resolveWorkspaceFrom` return the map in
   `WorkspaceManifestResult.manifest` (`WorkspaceManifest.adopter`, typed
   `Readonly<Record<string, unknown>>`), never in `ResolvedWorkspace`.
-- Nothing writes the manifest after `init`, so the map and its comments stay as
-  written. A file that should not depend on the YarraMate version can sit beside
-  the manifest instead; YarraMate ignores anything there its patterns do not
-  name.
+- No command writes the manifest on its own, so the map and its comments stay
+  as written. An export writes the output path it is given, even when that path
+  is the manifest (`--out workspace.yaml` replaces it, as in every earlier
+  version; #716). A file that should not depend on the YarraMate version can sit
+  beside the manifest instead; YarraMate ignores anything there its patterns do
+  not name, except the layout sidecars and views the editor keeps there.
 - **The published JSON Schema `yarramate/schema/workspace` changes** (a new
   optional property). A manifest that uses `adopter:` is refused by every
   earlier version of YarraMate and by an older copy of the schema, as

@@ -20,18 +20,38 @@ Decision: **the manifest has one key of its own for the adopter, `adopter:`, a
 map, and nothing below it is YarraMate's.**
 
 - **The key.** `adopter` is an optional top-level property of
-  `yarramate/workspace/v1`. Its value must be a map. An empty map is accepted
-  (it is a map, and a manifest that has been emptied of its entries should still
-  open). A string, a list, a number and null are refused, as `YM201` at
-  `/adopter`: those are shapes a hand-edit produces by mistake, and nothing
-  below the key is checked, so the one thing the key can be wrong about is
-  being a map.
-- **Opaque below it.** Anything may be written under `adopter:`, to any depth,
-  with any keys, including keys named like real ones (`documents`, `coverage`).
-  YarraMate never reads, validates, resolves, expands or reports it, and never
-  defines a key inside it, so a later release cannot take a name an adopter is
-  using. A path written there is not matched against files, not checked for
-  traversal, and not required to exist.
+  `yarramate/workspace/v1`. Its value must be a plain map. An empty map,
+  `adopter: {}`, is accepted because an empty map is a map. A string, a list, a
+  number, a boolean and null are refused, as `YM201` at `/adopter`: those are
+  shapes a hand-edit produces by mistake, and nothing below the key is checked,
+  so the one thing the key can be wrong about is being a map. **Null is
+  refused, and that includes the block map whose every entry has been commented
+  out**: `adopter:` followed by nothing but comments is null in YAML, so write
+  `adopter: {}` to empty it. Accepting null as "no entries" would be additive,
+  so it can be decided later without breaking a manifest that opens today.
+  **A YAML tag that makes the loader build something other than a map is
+  refused too**: `!!set` (a `Set`), `!!omap` (a `Map`), `!!binary` (a `Buffer`)
+  and `!!pairs` (a list) at the top of the value, with the same message every
+  other non-map gets. `!!map`, an untagged map and a map under a tag the loader
+  does not know are plain maps and are accepted. The schema's `type: object` is
+  not enough on its own, because Ajv's `object` is any non-null non-array value,
+  and the manifest type promises a host a `Record`.
+- **Opaque below it.** What is under `adopter:` is any YAML map the loader
+  accepts, and its keys come back as strings. That includes keys named like real
+  ones (`documents`, `coverage`) and keys that start with a digit, a dot or a
+  dash. YarraMate never reads, validates, resolves, expands or reports it, and
+  never defines a key inside it, so a later release cannot take a name an
+  adopter is using. A path written there is not matched against files, not
+  checked for traversal, and not required to exist. The loader's own limits
+  apply as they do to any document: a duplicate key inside the map is refused
+  (`YM101`, `Map keys must be unique`), a nesting deep enough to exhaust the
+  stack is refused, and a non-string key (a number, a boolean, `~`) comes back
+  as a string. **Values come back as the YAML loader gives them.** Only the
+  value of `adopter:` itself is held to being a plain map; inside it a tag is
+  the adopter's, so a nested `!!set` reaches a host as a `Set`, a nested
+  `!!omap` as a `Map`, a nested `!!binary` as a `Uint8Array` and a nested
+  `!!pairs` as a list of one-key maps. A host that serialises the map must
+  expect those.
 - **Every other unknown key is still `YM201`.** `Adopter`, `adopters`,
   `x-templates`, `templates`, `extensions` and a misspelled `documents` or
   `coverage` are refused exactly as before, at the same position. The message of
@@ -44,14 +64,23 @@ map, and nothing below it is YarraMate's.**
   `Readonly<Record<string, unknown>>`). It is never in `ResolvedWorkspace`: that
   holds what the manifest expands to, and this expands to nothing, so no
   command, tool or export can come to depend on it.
-- **Nothing writes the manifest after `init`.** `init` creates it and refuses to
-  overwrite one; `apply`, `import` and the editor's commit write documents,
-  views and sidecars through a store that touches only the paths the manifest
-  names, an export writes only to the output its caller names, and an operation
-  aimed at the manifest itself is refused (`YM912`). So the map and its comments stay as the adopter wrote them. A
-  later decision that adds a writer must preserve the map and the comments it
-  finds, and a test pins that no source file other than `init` writes to a path
-  that names the manifest, so adding one is a decision that fails first.
+- **No command writes the manifest on its own.** `init` creates it and refuses
+  to overwrite one; `apply`, `import` and the editor's commit write documents,
+  views and sidecars and leave the manifest's bytes as they were, and an
+  operation aimed at the manifest itself is refused (`YM912`). An export writes
+  the output path it is given, **even when that path is the manifest**
+  (`export markdown ... --out workspace.yaml` replaces it; that is the
+  behaviour of every earlier version and is tracked as #716, not decided here).
+  So the map and its comments stay as the adopter wrote them unless the adopter
+  names the manifest as an output. A later decision that adds a writer must
+  preserve the map and the comments it finds. Two things guard this, and what
+  each can and cannot see is stated: behavioural tests run `import xlsx` and an
+  editor commit over a manifest with comments and the map and compare its bytes
+  afterwards; and a source scan fails when a write, rename or copy call other
+  than `init`'s names the manifest, **by name only** (`manifest`,
+  `workspacePath`, `workspaceFile`, `workspace.yaml`). A writer that reaches
+  the path under another name, or builds it from parts, is not seen by the scan
+  and is what the behavioural tests are for.
 - **Versions.** A manifest that uses `adopter:` is refused by every version
   before the one that ships this (`YM201 Property "adopter" is not allowed`). The
   published JSON Schema `yarramate/schema/workspace` changes with it, and an
@@ -59,9 +88,11 @@ map, and nothing below it is YarraMate's.**
   The CHANGELOG says both.
 - **A file that should not depend on the YarraMate version** belongs beside the
   manifest, not in it. YarraMate reads the manifest and the files its patterns
-  name and nothing else in that directory, so an adopter's own file there is
-  ignored by every command, the MCP tools and the editor; this needs no release
-  and stays available. `docs/WORKSPACES.md` says so.
+  name, and nothing else in that directory except what the editor keeps there
+  for itself (the layout sidecars under `visual-layout/`, and the views it
+  writes under `projections/`), so an adopter's own file there is ignored by
+  every command, the MCP tools and the editor; this needs no release and stays
+  available. `docs/WORKSPACES.md` says so.
 
 ## Consequences
 

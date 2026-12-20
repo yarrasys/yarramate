@@ -1,5 +1,6 @@
 import type { Diagnostic, WorkspaceSource } from './compiler.js'
 import { diagnosticOrder, loadSourceDocument } from './source-document.js'
+import type { ErrorObject, ValidateFunction } from 'ajv'
 import { validateWorkspace } from './schema-validation.js'
 
 /** The directory of a `/`-separated path, `''` at the root. Both separators by hand: no `node:path` here. */
@@ -139,13 +140,57 @@ const withAdopterHint = (diagnostic: Diagnostic): Diagnostic =>
     ? { ...diagnostic, message: `${diagnostic.message} (${ADOPTER_HINT})` }
     : diagnostic
 
+/**
+ * `adopter:` must be a plain map (#640, ADR 0173).
+ *
+ * The schema says `type: object`, and Ajv's `object` is any non-null value
+ * that is not an array. The YAML loader hands back a `Set` for `!!set`, a `Map`
+ * for `!!omap` and a `Buffer` for `!!binary`, all of which pass that test and
+ * none of which is the `Record` the manifest type promises a host. They are
+ * refused at `/adopter` with the message every other non-map gets. Only the
+ * value ITSELF is held to this: what sits inside the map is the adopter's and
+ * comes back as the loader gives it, so a nested `!!set` is a `Set`.
+ */
+const isPlainMap = (value: object): boolean => {
+  const prototype = Object.getPrototypeOf(value) as unknown
+  return prototype === Object.prototype || prototype === null
+}
+
+const validateManifestShape = Object.assign(
+  (data: unknown): boolean => {
+    const valid = validateWorkspace(data)
+    const errors: ErrorObject[] = valid ? [] : [...(validateWorkspace.errors ?? [])]
+    const adopter =
+      typeof data === 'object' && data !== null
+        ? (data as { readonly adopter?: unknown }).adopter
+        : undefined
+    if (
+      typeof adopter === 'object' &&
+      adopter !== null &&
+      !Array.isArray(adopter) &&
+      !isPlainMap(adopter)
+    ) {
+      errors.push({
+        instancePath: '/adopter',
+        schemaPath: '#/properties/adopter/type',
+        keyword: 'type',
+        params: { type: 'object' },
+        message: 'must be object',
+      })
+    }
+    validateManifestShape.errors = errors.length === 0 ? null : errors
+    return errors.length === 0
+  },
+  { errors: null as ErrorObject[] | null },
+) as unknown as ValidateFunction
+
 export const resolveManifest = (
   source: WorkspaceSource,
   expand: PatternExpander,
 ): WorkspaceManifestResult => {
   const loaded = loadSourceDocument<WorkspaceManifest>(
     source,
-    validateWorkspace,
+    validateManifestShape,
     'Workspace',
   )
   if (!loaded.ok) {

@@ -3467,6 +3467,52 @@ presentation:
     socket.close();
   });
 
+  // #640, ADR 0173: the manifest carries the adopter's own map and comments,
+  // and a commit that writes a document, a view and (through the server) the
+  // layout sidecar must leave the manifest's bytes exactly as they were.
+  it("leaves the manifest's bytes identical across a commit that writes a document and a view (#640)", async () => {
+    await withWorkspace();
+    const adopterManifest = `# the adopter's own, kept as written\n${manifest}adopter:\n  templates:   # read by the adopter's own loader\n    - templates/hld.md\n  nested: { a: [1, 2] }\n`;
+    await writeFile(join(baseDir, ".yarramate/workspace.yaml"), adopterManifest, "utf8");
+    const server = await start();
+    const { cookie } = await bootstrap(server);
+    const socket = await openBrowserSocket(server, cookie);
+
+    const frame = await sendCommit(socket, {
+      operations: [
+        {
+          op: "update-concept",
+          document: ".yarramate/architecture/main.yaml",
+          concept: { id: "user", name: "Renamed User" },
+        },
+      ],
+      viewOperations: [
+        {
+          op: "write-view",
+          path: ".yarramate/projections/with-map.yaml",
+          projection: projection("with-map", "With map"),
+        },
+      ],
+      sourceDigests: {
+        ".yarramate/architecture/main.yaml": await digestOfFile(
+          ".yarramate/architecture/main.yaml",
+        ),
+      },
+    });
+    // The control: the commit really wrote both, so "identical" says something.
+    expect(frame.result).toMatchObject({ ok: true });
+    expect(
+      await readFile(join(baseDir, ".yarramate/architecture/main.yaml"), "utf8"),
+    ).toContain("Renamed User");
+    expect(
+      await readFile(join(baseDir, ".yarramate/projections/with-map.yaml"), "utf8"),
+    ).toContain("With map");
+    expect(
+      await readFile(join(baseDir, ".yarramate/workspace.yaml"), "utf8"),
+    ).toBe(adopterManifest);
+    socket.close();
+  });
+
   it("lands a view and a subject as one batch, or neither", async () => {
     // The property the whole adapter-level shape exists for: one `writeAll`,
     // so a view and the subjects it shows cannot half arrive.
