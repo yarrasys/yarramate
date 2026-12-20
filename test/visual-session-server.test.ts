@@ -470,6 +470,31 @@ afterEach(async () => {
   await rm(baseDir, { recursive: true, force: true });
 });
 
+describe("startVisualServer and the adopter's own manifest key (#640)", () => {
+  const withManifest = async (extra: string) =>
+    writeFile(
+      join(baseDir, ".yarramate/workspace.yaml"),
+      `${minimalWorkspaceManifest}# the adopter's own\n${extra}`,
+      "utf8",
+    );
+
+  it("starts on a manifest that carries an adopter map, with comments", async () => {
+    await withManifest(
+      "adopter:\n  templates:   # read by the adopter's own loader\n    - templates/hld.md\n  nested: { a: [1, 2] }\n",
+    );
+    const server = await start();
+    const response = await fetch(server.started.browserUrl, {
+      redirect: "manual",
+    });
+    expect(response.status).toBe(303);
+  });
+
+  it("still refuses a manifest with any other unknown key", async () => {
+    await withManifest("templates:\n  - templates/hld.md\n");
+    await expect(start()).rejects.toThrow(/^YMVS132: /);
+  });
+});
+
 describe("startVisualServer bootstrap and browser authentication", () => {
   it("exchanges the bootstrap token and accepts an authenticated browser socket", async () => {
     const server = await start();
@@ -3439,6 +3464,52 @@ presentation:
       readFile(join(baseDir, ".yarramate/projections/seeded.yaml"), "utf8"),
     ).rejects.toThrow();
     expect(await sessionViews(server, cookie)).toEqual([]);
+    socket.close();
+  });
+
+  // #640, ADR 0173: the manifest carries the adopter's own map and comments,
+  // and a commit that writes a document, a view and (through the server) the
+  // layout sidecar must leave the manifest's bytes exactly as they were.
+  it("leaves the manifest's bytes identical across a commit that writes a document and a view (#640)", async () => {
+    await withWorkspace();
+    const adopterManifest = `# the adopter's own, kept as written\n${manifest}adopter:\n  templates:   # read by the adopter's own loader\n    - templates/hld.md\n  nested: { a: [1, 2] }\n`;
+    await writeFile(join(baseDir, ".yarramate/workspace.yaml"), adopterManifest, "utf8");
+    const server = await start();
+    const { cookie } = await bootstrap(server);
+    const socket = await openBrowserSocket(server, cookie);
+
+    const frame = await sendCommit(socket, {
+      operations: [
+        {
+          op: "update-concept",
+          document: ".yarramate/architecture/main.yaml",
+          concept: { id: "user", name: "Renamed User" },
+        },
+      ],
+      viewOperations: [
+        {
+          op: "write-view",
+          path: ".yarramate/projections/with-map.yaml",
+          projection: projection("with-map", "With map"),
+        },
+      ],
+      sourceDigests: {
+        ".yarramate/architecture/main.yaml": await digestOfFile(
+          ".yarramate/architecture/main.yaml",
+        ),
+      },
+    });
+    // The control: the commit really wrote both, so "identical" says something.
+    expect(frame.result).toMatchObject({ ok: true });
+    expect(
+      await readFile(join(baseDir, ".yarramate/architecture/main.yaml"), "utf8"),
+    ).toContain("Renamed User");
+    expect(
+      await readFile(join(baseDir, ".yarramate/projections/with-map.yaml"), "utf8"),
+    ).toContain("With map");
+    expect(
+      await readFile(join(baseDir, ".yarramate/workspace.yaml"), "utf8"),
+    ).toBe(adopterManifest);
     socket.close();
   });
 

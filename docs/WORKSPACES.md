@@ -41,6 +41,38 @@ no evidence observation claims (#175, ADR 0130). Load-time validation covers
 pattern safety alone, with the same `YM701` every other category uses. See
 [docs/EVIDENCE.md](EVIDENCE.md).
 
+`adopter` is a map that belongs to whoever adopted the workspace (#640, ADR
+0173). What is under it is any YAML map the loader accepts, and its keys come
+back as strings:
+
+```yaml
+adopter:
+  templates:
+    - templates/hld.md
+    - templates/lld.md
+```
+
+YarraMate never reads, validates, resolves or reports anything inside it, and
+never defines a key there, so a path under it is not matched against files and a
+typo inside it is not caught. The value of `adopter:` must be a plain map. An
+empty map is accepted, so write `adopter: {}` to empty it; a string, a list, a
+number, a boolean or null is refused, and **`adopter:` with every entry commented
+out is null, so it is refused too**. So are the YAML tags `!!set`, `!!omap`,
+`!!binary` and `!!pairs` on the value itself. A duplicate key inside the map is
+refused (`YM101`), as it is in any document. A library host receives it in
+`loadWorkspaceManifest(...).manifest.adopter`, never in the resolved workspace,
+and plain maps, lists, strings, numbers, booleans and null inside it arrive as
+written. A value under a YAML tag, a merge key (`<<`) and a key that is not a
+string are passed through as the YAML loader produces them today and may change
+with the loader: do not use them.
+Every other unknown top-level key is still `YM201`, and its message says where a
+key of your own goes. A manifest that uses `adopter` is refused by versions of
+YarraMate before the one that added it. If a file should not depend on the
+YarraMate version, put it beside the manifest instead: YarraMate reads the
+manifest and the files its patterns name and nothing else in that directory,
+except the layout sidecars the editor keeps under `visual-layout/` and the views
+it writes under `projections/`.
+
 Patterns are relative to the directory containing the manifest and use
 forward-slash paths. Resolution:
 
@@ -113,7 +145,10 @@ analyzing a third-party clone.
 The manifest is deterministic input configuration, not architecture or
 governance. It does not contain claims, ownership, approvals, output paths,
 layout, adapter-specific options, secrets, remote dependencies, or generated
-graph artifacts.
+graph artifacts. The one thing it carries that it does not own is the
+`adopter` map, which YarraMate does not read (ADR 0173). No command writes the
+manifest on its own, so that map and its comments stay as written; an export
+writes the output path it is given, even when that is the manifest (#716).
 
 Resolution diagnostics use:
 
