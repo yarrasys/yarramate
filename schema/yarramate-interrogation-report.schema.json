@@ -514,6 +514,15 @@
                 "$ref": "#/$defs/qualifiedKind"
               }
             },
+            "subjectKinds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/qualifiedKind"
+              },
+              "description": "The kinds the near end of the link may be (#648, ADR 0174), matched like counterpartKinds, including kindMatching. Absent means any kind."
+            },
             "kindMatching": {
               "enum": [
                 "exact",
@@ -558,6 +567,15 @@
               "items": {
                 "$ref": "#/$defs/qualifiedKind"
               }
+            },
+            "subjectKinds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/qualifiedKind"
+              },
+              "description": "The kinds the near end of the link may be (#648, ADR 0174), matched like counterpartKinds, including kindMatching. Absent means any kind."
             },
             "kindMatching": {
               "enum": [

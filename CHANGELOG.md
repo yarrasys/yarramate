@@ -1,5 +1,53 @@
 # Changelog
 
+## Unreleased
+
+### A stage can open on one particular pair: `exists-linkage` and `no-linkage-exists` take `subjectKinds` (#648)
+
+**feat:** the two workspace-scope linkage conditions name the kinds of the
+FAR end of a link (`counterpartKinds`) and never the near end, and a wave gate
+may only use workspace-scope conditions, so no condition a stage could use
+could name both ends of one link. Two conditions were met by two different
+links and the stage opened with no such pair in the model. Measured on 1.49.0:
+a "Runtime plane" stage gated on "something is served by a technology service"
+and "something serves an application component" opened on a model where a
+technology service served only a business actor and an unrelated application
+service served the component.
+
+Both conditions now take an optional `subjectKinds`, the kinds the near end may
+be, matched exactly as `counterpartKinds` is (lineage, and `kindMatching`):
+
+```yaml
+opensWhen:
+  - condition: exists-linkage
+    kinds: ["yarramate/core@0.1#serving"]
+    direction: outgoing
+    subjectKinds: ["yarramate/core@0.1#technologyService"]
+    counterpartKinds: ["yarramate/core@0.1#applicationComponent"]
+```
+
+- **Absent means any kind**, which is what both conditions have always meant.
+  No catalogue changes meaning, the shipped `core-enrichment` is unchanged
+  (its four `exists-linkage` uses give identical answers before and after, on
+  this repository's own workspace and on a model that opens all four), and
+  `INTERROGATION_SEMANTICS_VERSION` stays `2`.
+- **`direction: either`** tries the pair both ways round, and `subjectKinds`
+  names the near end of whichever way is tried, so
+  `subjectKinds: [A]` with `counterpartKinds: [B]` finds a link between an A and
+  a B whichever way it points.
+- **`has-linkage` and `missing-linkage` do not take it.** Their near end is the
+  question's own subject, which `subjects.kinds` already narrows, and a second
+  way to say it would let the two sets fail to meet and the question never fire.
+  The closed schema refuses the field there.
+- It gets the checks `counterpartKinds` has: a kind of a loaded profile that
+  does not exist is `YM914`, and a kind of a profile that is not selected makes
+  the question dormant.
+- The interrogation report and the design step echo the field, so
+  `yarramate/interrogation-report/v1` and `yarramate/design-step/v1` accept it.
+  A question catalogue that uses it is refused by versions before this one
+  (`YM201`), and a consumer validating a report against an older copy of either
+  schema will refuse an echo of it.
+
 ## 1.49.0
 
 ### A list edited more than once before a commit keeps what it should, and Undo and Discard take a whole list edit (#697, #698)
