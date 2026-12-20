@@ -304,6 +304,46 @@ CORE kind, not the authored one: a profile's `mule-api-operation` is an
 `applicationService` and the containment rules read what a subject IS rather
 than what it was called.
 
+### Drawing what replaces what
+
+A subject records a succession on the SUCCESSOR and names what it replaces
+(`supersedes`), so on the graph it is a field of a node and never an edge. The
+editor draws no line for it today: a view shows the serving or flow
+relationships between two subjects and nothing says that one replaces the
+other. A host that draws its own picture can draw that line itself, and
+`successionPairs` gives it the pairs:
+
+```ts
+import { projectGraphForCanvas, successionPairs } from 'yarramate/adapter/visual-graph'
+
+const graph = projectGraphForCanvas(semanticGraph, profileContext)
+for (const { from, to, inRespectOf } of successionPairs(graph)) {
+  // `from` replaces `to`: draw a dashed line, open arrow, labelled "replaces",
+  // and add `inRespectOf` to the label when it is present.
+}
+```
+
+- **One pair per succession**, from the successor to what it replaces, with
+  `inRespectOf` for a partial succession and no such key for a total one.
+- **Both ends or nothing.** A pair is returned only when both subjects are in
+  the graph you pass, so pass the nodes the view draws (`{ nodes }` is enough)
+  and a view that shows the successor without what it replaces gets no pair.
+- **Stable order.** By the successor's position in `graph.nodes`, then by
+  predecessor id.
+- **It is not a relationship.** A pair has no id, is in no `graph.edges`, no
+  relationship count and no export, and is nothing a user can select as one. If
+  your picture folds a box, lift a pair onto the box yourself: the pairs are
+  plain ids, and `foldGraph` does not see them.
+- **Decide the cost yourself.** Feeding these pairs to a layout engine pulls a
+  replacement next to what it replaces and also makes the picture larger and
+  slower to lay out (measured on a synthetic migration: about 1.2x to 2.5x the
+  area, and up to 5x the layout time at 400 nodes where every node carries a
+  succession). Drawing them over a layout computed without them costs the
+  layout nothing.
+
+The editor does not draw this line yet, and nothing here makes it. Whether it
+should, behind which switch, is a separate decision.
+
 These subpaths are Workers/browser-safe: no Node built-ins, no `ws`, and no
 visual session server. The local `yarramate-visual` runtime remains the
 optional loopback conversation product and is not required for projection.
