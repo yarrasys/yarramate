@@ -1112,8 +1112,29 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   the reviewer has panned or zoomed, their viewport stays. The reviewer's
   viewport is a pan or a zoom: dragging a subject or selecting one does not
   hold the framing, and the next resize reframes the whole drawing, the
-  dragged subject included. Folding or unfolding one box does not refit, and a
-  resize after it leaves the framing alone until the next layout or Fit. `fit()` frames what
+  dragged subject included. Folding or unfolding one box does not refit (the
+  box stays where it was on screen and the scale stays as it was). The viewport
+  a fold leaves is no framing of the whole drawing, so it is not the canvas's
+  own: for a reviewer who never touched the viewport, a resize after a fold does
+  not refit, and a `refresh()` after it keeps the fold's pan, until a layout
+  that frames (a first open, a switch of view, Direction, Layout mode, Discard),
+  `fit()` or the Fit button. A layout that lands after the reviewer has
+  panned or zoomed leaves their viewport alone when it comes from a
+  `refresh()`, a commit that redraws the same view, or a fold or unfold of every
+  instance: the boxes move, the viewport does not. The drawing is re-framed
+  (fitted with a margin of 40) only when no box of it would be left in view. It
+  is asked box by box, not of the drawing's outline: a reviewer zoomed into the
+  gap between boxes, or onto a box another writer removed, sees nothing and is
+  re-framed, though the outline still contains the viewport. A box touching the
+  viewport by a pixel is in view. A leaf, a folded box and a compound with no
+  part showing count; an expanded compound does not (its box spans the gaps
+  between its parts) and an edge alone does not (a stub shows nothing to read).
+  A box counts by its body: a label that runs into the viewport, or an expanded
+  container's title, with no box of the drawing behind it, does not, so a
+  reviewer looking only at that is re-framed.
+  A first open, a switch of view, a change of Direction or
+  Layout mode, Discard and a quick filter cleared on a view with no layout of
+  its own replace what is drawn, so they re-frame as they always did. `fit()` frames what
   is visible the way the "Fit diagram" button does, and a later resize refits
   that framing too. Every fit keeps the drawing clear of the "Saved layout in
   force" notice while it shows (#666), as it does of the toolbar: no box is
@@ -1269,7 +1290,8 @@ to the same store a reviewer is watching is the case it exists for: before it,
 the only way to show new content was `unmount` plus mounting again, which
 discards whatever the reviewer had staged. A clean refresh keeps their staged
 rows, their zoom, their selection and their filter — only the compilation is
-replaced. It hands the store no bytes: your host already owns the store and the
+replaced. (A viewport they panned or zoomed stays where it is; the drawing is
+re-framed only if nothing of it would be left in view.) It hands the store no bytes: your host already owns the store and the
 editor reads through it, so this asks for a re-read rather than opening a
 second way in.
 

@@ -759,6 +759,11 @@ const DiagramWorkspace = ({
             }}
             onContextMenu={onCanvasMenu}
             matchedIds={state.activeFilter?.matchedIds ?? null}
+            matchedQueryKey={
+              state.activeFilter === null
+                ? undefined
+                : JSON.stringify(state.activeFilter.query)
+            }
             quickFilterText={state.quickFilterText}
             nesting={nesting}
             folded={folded}
