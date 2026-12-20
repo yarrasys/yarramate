@@ -1129,6 +1129,9 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   viewport by a pixel is in view. A leaf, a folded box and a compound with no
   part showing count; an expanded compound does not (its box spans the gaps
   between its parts) and an edge alone does not (a stub shows nothing to read).
+  A box counts by its body: a label that runs into the viewport, or an expanded
+  container's title, with no box of the drawing behind it, does not, so a
+  reviewer looking only at that is re-framed.
   A first open, a switch of view, a change of Direction or
   Layout mode, Discard and a quick filter cleared on a view with no layout of
   its own replace what is drawn, so they re-frame as they always did. `fit()` frames what

@@ -889,6 +889,116 @@ describe('a rescue asks what is in view, box by box (#636)', () => {
     expect(cy.zoom()).not.toBe(before.zoom)
     expect(leavesInView(cy).length).toBeGreaterThan(0)
   })
+
+  it('an anchored fold rescues after its pan, not before: the pan would strand the folded box off screen at the fit\'s scale', async () => {
+    // Zoomed onto the part `cart`; its parent `checkout` is folded, which leaves
+    // the folded box at the compound's centre, 360 model units to the right of
+    // where they were looking and off the screen at this scale.
+    const cy = drawing()
+    cy.getElementById('pay').position({ x: 720, y: 0 })
+    lookAt(cy, 0, 0, 2.5)
+    const anchor = { ...cy.getElementById('checkout').renderedPosition() }
+    expect(anchor.x).toBeGreaterThan(763)
+    cy.getElementById('cart').remove()
+    cy.getElementById('pay').remove()
+    // The relayout leaves nothing in view at the scale they have.
+    expect(leavesInView(cy)).toEqual([])
+    const pins = { store: { x: -1000, y: 0 }, checkout: { x: 360, y: 0 } }
+    const rescued = await relayoutAfterFold(
+      cy,
+      'left-right',
+      'layered',
+      false,
+      'checkout',
+      { pins: () => ({ positions: pins, routes: {} }), landed: () => {} },
+      anchor,
+    )
+    // Rescued once, after the pan: every box is in view. A rescue asked before
+    // the pan fits at a smaller scale, and the pan then puts the folded box back
+    // at its old screen place, off screen, with `store` alone in view, which is
+    // in view, so nothing rescues it again.
+    expect(rescued).toBe(true)
+    expect(leavesInView(cy).sort()).toEqual(['checkout', 'store'])
+  })
+})
+
+describe('the rescue counts bodies: a label or a container\'s title alone is not a box in view (#636)', () => {
+  // A headless cytoscape measures no labels (the renderer does) and leaves them
+  // out of every bounding box. What the renderer would have measured is given
+  // to it here: a label's size and place on the elements that have one, and the
+  // instance is told it is not headless, so `boundingBox` includes them as it
+  // does in a browser. A test of the rescue, not of cytoscape: the claim is that
+  // the rescue asks for the body, whatever the box says about the label.
+  const labelled = () => {
+    const cy = cytoscape({
+      styleEnabled: true,
+      style: [{ selector: 'node', style: { width: 120, height: 60 } }],
+      layout: { name: 'null' },
+      elements: [
+        { data: { id: 'far' }, group: 'nodes' as const },
+        { data: { id: 'other' }, group: 'nodes' as const },
+        { data: { id: 'billing' }, group: 'nodes' as const },
+        { data: { id: 'a', parent: 'billing' }, group: 'nodes' as const },
+        { data: { id: 'b', parent: 'billing' }, group: 'nodes' as const },
+      ],
+    })
+    cy.width = () => 763
+    cy.height = () => 699
+    cy.getElementById('far').position({ x: 0, y: 0 })
+    cy.getElementById('other').position({ x: -3000, y: 0 })
+    cy.getElementById('a').position({ x: 0, y: 2000 })
+    cy.getElementById('b').position({ x: 4000, y: 2000 })
+    cy.style().selector('#far, #billing').style({ label: 'a long name' }).update()
+    const measured = (id: string, x: number, y: number, width: number) => {
+      const rstyle = (cy.getElementById(id) as unknown as { _private: { rstyle: Record<string, number> } })._private.rstyle
+      Object.assign(rstyle, { labelWidth: width, labelHeight: 14, labelX: x, labelY: y })
+    }
+    // `far`'s label runs 3000 units either way from its centre, over the body's top edge.
+    measured('far', 0, -30, 3000)
+    // `billing`'s title sits above the container, 400 units wide, over empty space.
+    measured('billing', 2000, 1900, 400)
+    ;(cy as unknown as { headless: () => boolean }).headless = () => false
+    // What a box asks the renderer for besides labels: a node's shape, a plain
+    // rectangle with no border or outline to widen it.
+    Object.assign((cy as unknown as { renderer(): object }).renderer(), { getNodeShape: () => 'rectangle', nodeShapes: { rectangle: {} } })
+    return cy
+  }
+  const look = (cy: cytoscape.Core, x: number, y: number, zoom: number) =>
+    cy.viewport({ zoom, pan: { x: 763 / 2 - zoom * x, y: 699 / 2 - zoom * y } })
+  const meets = (box: { x1: number; x2: number; y1: number; y2: number }, cy: cytoscape.Core) =>
+    !nothingInView([box], cy.extent())
+
+  it('rescues a reviewer who is looking at the overhang of a long label and no box', () => {
+    const cy = labelled()
+    look(cy, 1400, -35, 2.5)
+    const far = cy.getElementById('far')
+    // The fixture says what it means to: the label is in view, no body is.
+    expect(meets(far.boundingBox({ includeLabels: true }), cy)).toBe(true)
+    expect(meets(far.boundingBox({ includeLabels: false }), cy)).toBe(false)
+    expect(meets(cy.getElementById('other').boundingBox({ includeLabels: false }), cy)).toBe(false)
+    expect(rescueIfOffScreen(cy)).toBe(true)
+    expect(cy.zoom()).toBeLessThan(2.5)
+  })
+
+  it('rescues a reviewer who is looking at an expanded container\'s title and none of its parts', () => {
+    const cy = labelled()
+    look(cy, 2000, 1900, 20)
+    const billing = cy.getElementById('billing')
+    expect(billing.isParent()).toBe(true)
+    expect(meets(billing.boundingBox({ includeLabels: true }), cy)).toBe(true)
+    expect(meets(cy.getElementById('a').boundingBox({ includeLabels: false }), cy)).toBe(false)
+    expect(meets(cy.getElementById('b').boundingBox({ includeLabels: false }), cy)).toBe(false)
+    expect(rescueIfOffScreen(cy)).toBe(true)
+    expect(cy.zoom()).toBeLessThan(20)
+  })
+
+  it('leaves a reviewer alone who can see the body of a box with a label', () => {
+    const cy = labelled()
+    look(cy, 10, 0, 2.5)
+    const was = { zoom: cy.zoom(), pan: { ...cy.pan() } }
+    expect(rescueIfOffScreen(cy)).toBe(false)
+    expect({ zoom: cy.zoom(), pan: { ...cy.pan() } }).toEqual(was)
+  })
 })
 
 describe('whether a landing keeps the viewport is decided from the picture on screen (#636)', () => {

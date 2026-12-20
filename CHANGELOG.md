@@ -19,7 +19,8 @@ are now.
   canvas's own, so a resize does not refit it. This is asked of each box, not of
   the drawing's outline, which contains the viewport of a reviewer zoomed into a
   gap: a leaf, a folded box and a compound with no part showing count, an
-  expanded compound (its box spans the gaps) and an edge alone do not, and a box
+  expanded compound (its box spans the gaps) and an edge alone do not, nor does
+  a label or a container's title alone (a box counts by its body), and a box
   touching the viewport by a pixel is in view. The same rescue follows an
   anchored fold.
 - Folding or unfolding one box keeps the box where it was on screen, as 1.45.0
