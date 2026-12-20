@@ -297,3 +297,4 @@ reviewer's recommendations, not separate decisions of the owner.
   down to one box zooms that box in to the limit (3.2 in the harness), where it
   was already so before this decision. Keeping the reader's zoom is a separate
   question from keeping the box's place, and it is left for its own slice.
+  (Settled by #636: an anchored fold keeps the scale the reader has.)

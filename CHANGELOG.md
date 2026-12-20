@@ -52,6 +52,44 @@ scrolls inside it. A host with a `MutationObserver` on the shell sees one more
 `style` record on a read of a host at the floor that shrank. No option, export
 or protocol change.
 
+### A layout that lands, a refresh and a fold keep the viewport the reviewer made (#636)
+
+**fix:** a layout always ended by fitting the drawing, so a zoom or pan the
+reviewer made was thrown away whenever one landed: a host `refresh()`, a commit
+that redrew the same view, a fold. `mount().refresh()` is documented to keep the
+reviewer's zoom, and a fold to leave the framing alone; neither was true. Both
+are now.
+
+- A `refresh()`, a commit that redraws the same view and a fold or unfold of
+  every instance re-frame the drawing only while the framing on screen is still
+  the one the canvas left. Once the reviewer has panned or zoomed, the boxes are
+  laid out under their viewport and it stays. If no box of the drawing would be
+  left in view (what they were looking at is gone, or they were zoomed into a
+  gap), it is fitted with the rescue margin; that fit does not count as the
+  canvas's own, so a resize does not refit it. This is asked of each box, not of
+  the drawing's outline, which contains the viewport of a reviewer zoomed into a
+  gap: a leaf, a folded box and a compound with no part showing count, an
+  expanded compound (its box spans the gaps) and an edge alone do not, nor does
+  a label or a container's title alone (a box counts by its body), and a box
+  touching the viewport by a pixel is in view. The same rescue follows an
+  anchored fold.
+- Folding or unfolding one box keeps the box where it was on screen, as 1.45.0
+  did, and now keeps the scale as well. A run of folds keeps the scale the
+  reviewer has instead of re-fitting each time. The viewport a fold leaves is not
+  the canvas's own, so for a reviewer who never touched the viewport the next
+  `refresh()` keeps the fold's pan and a resize does not refit it, until
+  Direction, Layout mode, Discard, a view switch, Fit or `fit()`.
+- Unchanged, and re-framing as before: the first open, a switch of view,
+  Direction, Layout mode, Discard, and a quick filter cleared on a view this
+  editor has not laid out (#662). The Fit button and a host's `fit()` re-frame
+  and make the framing the canvas's own again, so the next refresh re-frames.
+  The rule for a resize (#619) is as it was.
+- The first `refresh()` or commit after a view opens or is switched to keeps a
+  zoomed reviewer's viewport too, whether the filter's answer lands in the same
+  render as the model or later (a slow host, a large re-ask). The canvas
+  remembers the view it last framed, not the view its graph was last built for.
+- Nothing changes for a host: no new option, frame or call.
+
 ### A stage can open on one particular pair: `exists-linkage` and `no-linkage-exists` take `subjectKinds` (#648)
 
 **feat:** the two workspace-scope linkage conditions name the kinds of the

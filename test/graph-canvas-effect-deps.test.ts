@@ -310,7 +310,9 @@ describe('a fold pans the viewport and never slides a box (#647)', () => {
     const read = effect.indexOf('touched.renderedPosition()')
     expect(read).toBeGreaterThan(-1)
     expect(read).toBeLessThan(effect.indexOf('cy.elements().remove()'))
-    expect(effect).toContain('anchorScreen,\n    )')
+    // The call ends with the screen place and then, for a fold with no anchor,
+    // the answer a landing gives (#636).
+    expect(effect).toContain('anchorScreen,\n      framesWhileOurs(framingRef),\n    )')
   })
 
   it('gives a fold of several boxes no anchor, and passes the one anchor it has to both reads', () => {
@@ -609,5 +611,68 @@ describe('the saved-layout notice reserves its band (#666)', () => {
     // The refit is not the effect's to make: only the function that knows what is under the notice makes it.
     expect(body).not.toContain('refitIfOurs')
     expect(body).toContain('pill === null ? null : pill.getBoundingClientRect()')
+  })
+})
+
+// #636: which triggers keep a viewport the reviewer has moved and which frame.
+// The effects run only in a browser, so the wiring is pinned here from the
+// source; what a landing does with the answer it is given is in
+// `visual-canvas-fit.test.ts`, and the browser pass is the proof of both.
+describe('which layout triggers keep the reviewer\'s viewport (#636)', () => {
+  const KEEPS = 'framesWhileOurs(framingRef)'
+  /** The text of one `relayoutVisible(` or `runLayout(` call that starts at `from`. */
+  const callAt = (from: number): string => {
+    const open = SOURCE.indexOf('(', from)
+    let depth = 0
+    for (let at = open; at < SOURCE.length; at += 1) {
+      if (SOURCE[at] === '(') depth += 1
+      if (SOURCE[at] === ')' && (depth -= 1) === 0) return SOURCE.slice(from, at + 1)
+    }
+    throw new Error('unbalanced call')
+  }
+
+  // What each effect DECIDES is `decideLanding`'s, and test/visual-canvas-fit
+  // runs the real sequences of events through it. What these pin is that both
+  // effects ask it, and with the picture on screen and not with the view the
+  // last graph rebuild happened to be for (#636, review B2).
+  it('the graph effect and the filter effect both ask decideLanding, and stamp what it returns', () => {
+    const graph = SOURCE.slice(SOURCE.indexOf("kind: 'graph',") - 80)
+    expect(graph.slice(0, 220)).toContain('decideLanding(landingMemoryRef.current')
+    expect(graph.slice(0, 260)).toContain('pictureView: pictureRef.current.viewId')
+    const call = callAt(SOURCE.indexOf('void runLayout(', SOURCE.indexOf("kind: 'graph',")))
+    expect(call).toContain(`landing.keeps ? ${KEEPS} : undefined`)
+    const matched = SOURCE.slice(SOURCE.indexOf("kind: 'matched',") - 80)
+    expect(matched.slice(0, 200)).toContain('decideLanding(landingMemoryRef.current')
+    for (const field of ['pictureView: picture.viewId', 'previousPictureView', 'queryKey: matchedQueryKey', 'previousQueryKey', 'viewChanged']) {
+      expect(matched.slice(0, 500)).toContain(field)
+    }
+    const relayout = callAt(SOURCE.indexOf('void relayoutVisible(', SOURCE.indexOf("kind: 'matched',")))
+    expect(relayout).toContain(`landing.keeps ? ${KEEPS} : undefined`)
+    expect(SOURCE.split('landingMemoryRef.current = landing.memory').length - 1).toBe(2)
+    // No second memory of "the view": that was the defect.
+    expect(SOURCE).not.toContain('graphViewRef')
+  })
+
+  it('Discard, Direction, Layout mode, a view switch and the #662 clear pass no answer, so they frame', () => {
+    const discard = callAt(
+      SOURCE.indexOf('void relayoutVisible(', SOURCE.indexOf('const discardSavedLayout')) - 0,
+    )
+    expect(discard).not.toContain('framesWhileOurs')
+    const cleared = callAt(
+      SOURCE.indexOf('void relayoutVisible(', SOURCE.indexOf('layOutOnFilterCleared(\n        quickBefore')),
+    )
+    expect(cleared).not.toContain('framesWhileOurs')
+    // The only other users of the answer are the graph effect, the filter
+    // effect's re-delivered answer and the fold: three, and the definition.
+    expect(SOURCE.split(KEEPS).length - 1).toBe(3)
+  })
+
+  it('an anchored fold never fits, and a fold with no anchor frames only while the framing is ours', () => {
+    const fold = SOURCE.slice(SOURCE.indexOf('export async function relayoutAfterFold('))
+    const body = fold.slice(0, fold.indexOf('\n}\n'))
+    expect(body).toContain("? () => 'keep'")
+    expect(body).toContain(': mayFitUnanchored')
+    const effect = SOURCE.slice(SOURCE.indexOf('void relayoutAfterFold('))
+    expect(effect.slice(0, effect.indexOf('}, [folded])'))).toContain(KEEPS)
   })
 })

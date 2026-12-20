@@ -112,6 +112,20 @@ vi.mock('../src/visual-app/workspace-state.js', async (importOriginal) => {
   }
 })
 
+// The canvas is real; what it was handed is recorded, so a test can say what
+// the APP gave it (#636: the answer's query key is the app's to supply).
+const canvasProps = vi.hoisted(() => ({ seen: [] as { matchedQueryKey?: string }[] }))
+vi.mock('../src/visual-app/graph-canvas.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/visual-app/graph-canvas.js')>()
+  return {
+    ...actual,
+    GraphCanvas: (props: Parameters<typeof actual.GraphCanvas>[0]) => {
+      canvasProps.seen.push(props)
+      return actual.GraphCanvas(props)
+    },
+  }
+})
+
 import { App } from '../src/visual-app/App.js'
 import { KIND_MIME } from '../src/visual-app/kind-palette.js'
 import { panesOf, shellOpening } from '../src/visual-app/workspace-state.js'
@@ -1523,3 +1537,43 @@ describe('the panes a mount kept under its key (#619)', () => {
     expect(markup).toContain('class="section-stack"')
   })
 })
+
+/**
+ * #636: a refresh re-sends the structural answer for the query the reviewer
+ * already has, as a fresh array. The canvas keeps the reviewer's viewport only
+ * if it can tell "the same query answered again" from "a different query", and
+ * it cannot see the query: the app hands it a key. The key is the query's, not
+ * the matches': the matches are exactly what changes on a refresh.
+ */
+describe('the app tells the canvas which query an answer is for (#636)', () => {
+  const filter = (query: object, matchedIds: string[]) => ({
+    query,
+    matchedIds,
+    excluded: [],
+    source: 'view' as const,
+    picture: { viewId: 'v1', own: true },
+  })
+  const keyFor = (activeFilter: ReturnType<typeof filter> | null): string | undefined => {
+    canvasProps.seen.length = 0
+    renderSession({ model: renderedModel, activeView: 'v1', activeFilter })
+    expect(canvasProps.seen.length).toBeGreaterThan(0)
+    return canvasProps.seen[canvasProps.seen.length - 1]!.matchedQueryKey
+  }
+
+  it('is the query, whatever it matched', () => {
+    const query = { layers: ['application'] }
+    expect(keyFor(filter(query, ['app.checkout']))).toBe(JSON.stringify(query))
+  })
+
+  it('is the same for the same query answered with other matches, and differs for another query', () => {
+    const query = { layers: ['application'] }
+    const first = keyFor(filter(query, ['app.checkout']))
+    expect(keyFor(filter({ layers: ['application'] }, ['app.checkout', 'app.ledger']))).toBe(first)
+    expect(keyFor(filter({ layers: ['technology'] }, ['app.checkout']))).not.toBe(first)
+  })
+
+  it('is nothing when there is no filter', () => {
+    expect(keyFor(null)).toBeUndefined()
+  })
+})
+
