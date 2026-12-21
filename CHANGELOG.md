@@ -20,14 +20,28 @@ layout answers are the previous drawing, and the layout moves what it moves when
 it lands. A box with no place in either, a new subject or a renamed one, is not
 drawn until the layout places it, with its edges, and takes no pointer events
 meanwhile. A first open draws nothing until its first layout has placed the
-boxes, where it used to show the stack at the corner of the canvas. A box the
-filter hides when the canvas is rebuilt stays on the origin as before. A box
-that the next filter answer shows (a subject new to the view is hidden at the
-rebuild, because the standing answer predates it) waits unpainted among its
-placed siblings, or at the mean of the drawing when it has none, so a new part
-of a container does not stretch the container to the origin, until the layout
-that answer asks for has placed it. The photograph Export PNG takes leaves the
-boxes still waiting out of its bounds, so it has no blank margin for them. What
+boxes, where it used to show the stack at the corner of the canvas.
+
+A box the filter hides when the canvas is rebuilt is left on the origin, as it
+has always been, and the place it had is kept as the rebuild's own record
+(never written to a file) for a filter answer that shows it while the layout is
+out: it is then drawn where it was, or where the arrangement record pins it. A
+box that has no place anywhere and is shown that way (a subject new to the
+view is hidden at the rebuild, because the standing answer predates it) waits
+unpainted, parked in this order: among its placed siblings, else at the place
+its container had (a leaf that gains its first parts keeps its place, and the
+box that was the leaf is not moved), else at the mean of the drawing, until the
+layout that answer asks for has placed it. Those places are read from the
+record made before the rebuild, never from a live position the rebuild has
+touched. A leaf that becomes a container still takes the padding of a container
+around its parts: its centre stays, its box grows, and so does the box around
+it, once, before the layout lands. A run that finds nothing to lay out ends
+the wait. Export PNG takes the picture of what is drawn when it is asked: the
+boxes still waiting are left out of its bounds so it has no blank margin for
+them, only the elements that are drawn are touched and each gets back the
+display it had (a box the filter hides stays hidden, and a picture that fails
+gives them back too), and with nothing drawn it writes no file, where it used
+to download an empty one. What
 a layout computes, the viewport rules of 1.50.0, the drop hold and what a save
 writes are unchanged. No second layout is asked for. The two further frames a
 first open still shows (the whole model, then the view's boxes at those places)

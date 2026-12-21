@@ -1151,16 +1151,22 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   While a layout is being asked for, a `refresh()`, a commit that redraws the
   canvas and a fold or unfold keep every box where it was on screen, with its
   edges routed as they were, and the layout moves them when it answers: no
-  frame in between shows the boxes stacked at the origin, and the frames are
-  the previous drawing. A box that is new to the canvas, with no place in the
-  arrangement record and none on screen, is not drawn until the layout places
-  it, its edges with it, and a click where it waits reaches what is
-  underneath; it waits among its placed siblings, so a new part of a container
-  does not stretch the container. A first open draws nothing until its first
+  frame in between shows the boxes stacked at the origin. A box that is new to
+  the canvas, with no place in the arrangement record and none on screen, is
+  not drawn until the layout places it, its edges with it, and a click where it
+  waits reaches what is underneath. It waits among its placed siblings, else at
+  the place its container had (a leaf that gains its first parts keeps its
+  place), else at the mean of the drawing, and the places are those read before
+  the rebuild. A box the standing filter hides, then an answer shows, while the
+  layout is out, is drawn where it was before the rebuild, or where the record
+  pins it. A leaf that becomes a container takes the padding of a container
+  around its parts: its centre stays and its box grows, once, before the layout
+  lands. A first open draws nothing until its first
   layout has placed the boxes. `fit()`, the Fit button and a resize refit
   frame what is placed (the boxes waiting for a place are not counted); with
-  nothing placed they do nothing. Export PNG photographs what is drawn, the
-  boxes still waiting left out. A layout engine that never answers leaves the
+  nothing placed they do nothing. Export PNG photographs what is drawn when it
+  is asked, the boxes still waiting left out and a box the filter hides left
+  hidden, and writes no file when nothing is drawn. A layout engine that never answers leaves the
   boxes that wait for it unpainted. A box the arrangement record pins is drawn at its
   pinned place straight away, a box dropped but not yet saved included, and the
   layout leaves it there.

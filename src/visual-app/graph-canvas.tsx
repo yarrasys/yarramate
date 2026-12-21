@@ -1108,9 +1108,9 @@ export function viewNodeIds(cy: Core): ReadonlySet<string> | null {
 // The scratch key a layout run stamps its generation under, so a run that
 // resolves after a later one was requested applies nothing.
 const LAYOUT_GENERATION = '_layoutGeneration'
-// The boxes a rebuild left with no place, hidden ones too: a filter answer that
-// arrives while the layout is out can show them, and they wait with the rest.
-const NO_PLACE = '_noPlace'
+// What a rebuild left behind until its layout lands (`Rebuilt`): a filter answer
+// that arrives while the layout is out can show a box the rebuild hid.
+const REBUILT = '_rebuilt'
 
 // The band at the top of the canvas the toolbar overlays (#533), in CSS px,
 // kept in cytoscape's scratch so every fit - the first placement, the Fit
@@ -1485,23 +1485,36 @@ export const decideLanding = (
 }
 
 /**
+ * What a rebuild left behind while its layout is out (#726), kept on the canvas
+ * until a run lands or finds nothing to lay out: where every box was before
+ * (the record's pins, then the places on screen, read once, before the
+ * rebuild), the boxes that have no place anywhere, and the boxes the standing
+ * filter answer hid, which wait on the origin as a rebuild has always left
+ * them.
+ */
+interface Rebuilt {
+  readonly places: Places
+  readonly unplaced: ReadonlySet<string>
+  readonly held: Set<string>
+}
+
+/**
  * Every box and edge a layout has just placed is drawn from here on (#726).
  * Called by the run that landed, in the task that placed the boxes, and by a
  * run that failed: a class that nothing removes is a box nobody sees.
  */
 export function stripUnplaced(cy: Core): void {
   cy.elements().removeClass(UNPLACED)
-  cy.removeScratch(NO_PLACE)
+  cy.removeScratch(REBUILT)
 }
 
 /**
  * Marks these boxes, where they are visible, and the visible edges that touch
  * them, as having no place yet (#726). Called after the filter has been
- * applied: a box the filter hides is not part of any frame and is left as it
+ * applied: a box the filter hides is not part of any frame, and is left as it
  * always was, so nothing can be left unpainted by a filter that clears later.
  */
 export function markUnplaced(cy: Core, ids: ReadonlySet<string>): void {
-  cy.scratch(NO_PLACE, ids)
   if (ids.size === 0) return
   const boxes = cy.nodes().filter((node) => ids.has(node.id()) && node.visible())
   boxes.addClass(UNPLACED)
@@ -1512,58 +1525,51 @@ export function markUnplaced(cy: Core, ids: ReadonlySet<string>): void {
  * A filter answer that arrives while a rebuild's layout is out (#726). Called
  * only where a layout is asked for right after, so the class has a run to end it.
  *
- * - A box the answer shows that the rebuild left with no place is parked where
- *   `withPlaces` parks a box with no place (among its placed siblings, so the
- *   box around them does not stretch to the origin) and marked, and the layout
- *   that answer asks for places it.
- * - A box the answer hides goes back to the origin, where a rebuild has always
- *   left a box no frame draws: a place it was only carried to would reach the
- *   record, and the window is the rebuild's, not the filter's.
+ * A box the answer shows that the rebuild hid is put where the rebuild's own
+ * record of places says (the pin, or where it stood on screen); with no place
+ * there it is parked as `withPlaces` parks a box with no place (among its
+ * placed siblings, else at its container's place, else at the mean of the
+ * drawing) and marked, and the layout that answer asks for places it. Nothing
+ * else is moved, and nothing is read from a live position the rebuild touched.
  *
  * Outside such a window (no rebuild waiting on its layout) it does nothing.
  */
 export function markWaiting(cy: Core): void {
-  const waiting = cy.scratch(NO_PLACE) as ReadonlySet<string> | undefined
-  if (waiting === undefined) return
-  cy.nodes()
-    .filter((node) => !node.visible() && !node.isParent())
-    .forEach((node) => {
-      const { x, y } = node.position()
-      if (x !== 0 || y !== 0) node.position({ x: 0, y: 0 })
-    })
-  const shown = cy
-    .nodes()
-    .filter((node) => waiting.has(node.id()) && node.visible() && !node.isParent() && !node.hasClass(UNPLACED))
+  const rebuilt = cy.scratch(REBUILT) as Rebuilt | undefined
+  if (rebuilt === undefined) return
+  const shown = cy.nodes().filter((node) => rebuilt.held.has(node.id()) && node.visible())
   if (shown.nonempty()) {
-    const placed = new Map<string, { x: number; y: number }>()
     const boxes: Parkable[] = []
     cy.nodes()
       .filter((node) => node.visible())
       .forEach((node) => {
         const parent = node.parent()
         boxes.push({ id: node.id(), parent: parent.nonempty() ? parent.first().id() : null })
-        if (!waiting.has(node.id()) && !node.hasClass(UNPLACED)) {
-          const { x, y } = node.position()
-          placed.set(node.id(), { x, y })
-        }
       })
     const showing = new Set(shown.map((node) => node.id()))
-    // Every spot is worked out before any box moves: a box parked here is not
-    // a sibling another is parked among.
-    const spots = boxes.filter((box) => showing.has(box.id)).map((box) => [box.id, parkedAt(box, boxes, placed)] as const)
-    for (const [id, at] of spots) cy.getElementById(id).position({ x: at.x, y: at.y })
+    // Every spot is worked out before any box moves.
+    const spots = boxes
+      .filter((box) => showing.has(box.id))
+      .map((box) => [box.id, rebuilt.places.get(box.id) ?? parkedAt(box, boxes, rebuilt.places)] as const)
+    for (const [id, at] of spots) {
+      cy.getElementById(id).position({ x: at.x, y: at.y })
+      rebuilt.held.delete(id)
+    }
   }
-  markUnplaced(cy, waiting)
+  markUnplaced(cy, rebuilt.unplaced)
 }
 
 /**
  * Runs `read` with the boxes that have no place left out of the drawing, the
  * way `display: none` leaves them out (#726): a photograph of the canvas takes
  * the bounds of every element that is not display-none, and an invisible box
- * parked at the origin would put a blank margin round the picture.
+ * parked at the origin would put a blank margin round the picture. Only the
+ * elements that are drawn when it starts are touched (a drawn element has the
+ * display `element`, which is what it is given back, and a `read` that throws
+ * gives them back too); a box the filter hides keeps the display it has.
  */
 export function withoutUnplaced<T>(cy: Core, read: () => T): T {
-  const parked = cy.elements(`.${UNPLACED}`)
+  const parked = cy.elements(`.${UNPLACED}`).filter((ele) => ele.visible())
   if (parked.empty()) return read()
   parked.style('display', 'none')
   try {
@@ -1571,6 +1577,17 @@ export function withoutUnplaced<T>(cy: Core, read: () => T): T {
   } finally {
     parked.style('display', 'element')
   }
+}
+
+/**
+ * The photograph of what is drawn: with the boxes still waiting left out of its
+ * bounds, and `null` when nothing is drawn, so the menu writes no file (a canvas
+ * with nothing in it gives a 0-byte image) (#726).
+ */
+export function drawnPicture(cy: Core, take: () => string): string | null {
+  return withoutUnplaced(cy, () =>
+    cy.elements().filter((ele) => ele.visible()).empty() ? null : take(),
+  )
 }
 
 /**
@@ -1594,8 +1611,9 @@ export function placesOnScreen(cy: Core): Places {
  * remove and add as ever, except that each box is added where it stood (the
  * record's pin first, the canvas's place second), the routes the edges had are
  * drawn again on the edges whose two ends have not moved, and a box with no
- * place anywhere is parked and not painted until a layout places it. No frame
- * rendered before the layout answers shows anything but the previous drawing.
+ * place anywhere is parked and not painted until a layout places it. The
+ * places it read are kept in `Rebuilt`, for the filter answer that may show a
+ * box the filter hides now.
  * `filter` applies the standing filter to the rebuilt elements, and runs
  * before the boxes are marked so that only a visible box can wear the mark.
  */
@@ -1607,18 +1625,23 @@ export function rebuildElements(
 ): void {
   const onScreen = placesOnScreen(cy)
   const routes = buildRouteMap(cy.edges())
-  const { elements, unplaced } = withPlaces(definitions, mergePlaces(onScreen, pins))
+  const merged = mergePlaces(onScreen, pins)
+  const { elements, unplaced } = withPlaces(definitions, merged)
   cy.elements().remove()
   cy.add(elements)
   filter()
   // A box the filter hides is no part of any frame, and stays on the origin as
   // a rebuild has always left it: a place it was only carried to would let an
   // edge to it take a route, and the record save one nobody draws.
+  const held = new Set<string>()
   cy.nodes()
     .filter((node) => !node.visible() && !node.isParent())
     .forEach((node) => {
       node.position({ x: 0, y: 0 })
+      held.add(node.id())
     })
+  const rebuilt: Rebuilt = { places: merged, unplaced, held }
+  cy.scratch(REBUILT, rebuilt)
   markUnplaced(cy, unplaced)
   if (Object.keys(routes).length === 0) return
   // Eligible where both ends are where the route was computed for: a box the
@@ -1637,7 +1660,11 @@ async function runLayout(
 ): Promise<void> {
   const cy: Core = 'elements' in eles ? eles : eles.cy()
   const collection = 'elements' in eles ? eles.elements() : eles
-  if (collection.nodes().empty()) return
+  if (collection.nodes().empty()) {
+    // Nothing is drawn, so no run follows to end what a rebuild left waiting (#726).
+    cy.removeScratch(REBUILT)
+    return
+  }
   // Withhold ancestor-descendant edges from ELK; see `nestedPairEdges`.
   const degenerate = nestedPairEdges(collection)
   const forLayout = degenerate.empty()
@@ -2544,11 +2571,12 @@ interface GraphCanvasProps {
    * A way to take a picture of what is drawn, handed up once the instance
    * exists and withdrawn when it goes. The shell holds it so a menu item can
    * export a PNG without reaching into cytoscape itself; `null` means there is
-   * no canvas to photograph, which is what the menu reads to stay honest.
+   * no canvas to photograph, which is what the menu reads to stay honest. The
+   * picture it takes is `null` when nothing is drawn yet (#726).
    * Handed with it, the Fit button's own fit, for a host's `fit()` (#619).
    */
   readonly onCanvasReady?: (
-    png: (() => string) | null,
+    png: (() => string | null) | null,
     fit?: () => void,
     saveNow?: (connected: boolean) => boolean,
   ) => void
@@ -2859,7 +2887,9 @@ function GraphCanvasDrawing({
     // pasted onto a dark surface with transparent gaps is not a picture of
     // what was on screen.
     onCanvasReadyRef.current?.(
-      () => withoutUnplaced(cy, () => cy.png({ full: true, scale: 2, bg: '#ffffff' })),
+      // Nothing placed yet means nothing to photograph: `null`, and the menu
+      // writes no file, where a canvas with nothing in it gives a 0-byte one.
+      () => drawnPicture(cy, () => cy.png({ full: true, scale: 2, bg: '#ffffff' })),
       () => framingRef.current?.fitAndRemember(),
       // `saveLayout()` (#642): through the same send a drop's save goes
       // through, for the picture on screen when it is called.
@@ -3053,7 +3083,10 @@ function GraphCanvasDrawing({
       filterNow()
       // A first open has no previous drawing and every box is on the origin:
       // none is painted until the first layout places it (#726).
-      markUnplaced(cyRef.current, new Set(cyRef.current.nodes().map((node) => node.id())))
+      const everyone = new Set(cyRef.current.nodes().map((node) => node.id()))
+      const rebuilt: Rebuilt = { places: new Map(), unplaced: everyone, held: new Set() }
+      cyRef.current.scratch(REBUILT, rebuilt)
+      markUnplaced(cyRef.current, everyone)
     } else {
       // Each box is added where it stood, so the frames before the layout
       // answers are the previous drawing, not a stack at the origin (#726).

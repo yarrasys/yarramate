@@ -495,7 +495,7 @@ const DiagramWorkspace = ({
   readonly onHostFolds: (viewId: string, folds: Folds) => void;
   readonly onDiscardLayout: () => void;
   readonly onCanvasReady: (
-    png: (() => string) | null,
+    png: (() => string | null) | null,
     fit?: () => void,
     saveNow?: (connected: boolean) => boolean,
   ) => void;
@@ -1698,7 +1698,7 @@ export const App = ({
   // A way to photograph the canvas, handed up by `GraphCanvas` while one
   // exists. A ref rather than state: nothing renders differently because of
   // it, and a menu item reads it at the moment it is chosen.
-  const canvasPngRef = useRef<(() => string) | null>(null);
+  const canvasPngRef = useRef<(() => string | null) | null>(null);
   // The Fit button's fit, handed up beside the picture, for a host's `fit()`
   // (#619). Null while there is no canvas, so the host's call does nothing.
   const canvasFitRef = useRef<(() => void) | null>(null);
@@ -2538,9 +2538,15 @@ export const App = ({
       case "canvas.export-png": {
         const png = canvasPngRef.current;
         if (png === null) return;
+        const href = png();
+        // Nothing is drawn yet: no file, rather than a 0-byte one.
+        if (href === null) {
+          dispatchWorkspace({ type: "menu.dismissed" });
+          return;
+        }
         // A local page, so an anchor with a data: href is the whole download.
         const link = document.createElement("a");
-        link.href = png();
+        link.href = href;
         link.download = `${state.activeView === "" ? "all-subjects" : state.activeView}.png`;
         link.click();
         dispatchWorkspace({ type: "menu.dismissed" });

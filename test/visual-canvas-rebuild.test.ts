@@ -14,6 +14,7 @@ import {
   relayoutAfterFold,
   relayoutVisible,
   graphToElements,
+  drawnPicture,
   stripUnplaced,
   withoutUnplaced,
 } from '../src/visual-app/graph-canvas.js'
@@ -206,6 +207,17 @@ describe('the places a rebuild starts from (#726)', () => {
     expect(loose.elements.find((el) => el.data.id === 'x')!.position).toEqual({ x: 7, y: 9 })
     const nothing = withPlaces(definitions(spec), new Map())
     expect(nothing.elements.find((el) => el.data.id === 'x')!.position).toEqual({ x: 0, y: 0 })
+  })
+
+  it('a parked box waits among its placed siblings before it waits at its container', () => {
+    const spec: Spec = { nodes: ['box', ['x', 'box'], ['y', 'box'], ['z', 'box']] }
+    const places = new Map([
+      ['box', { x: 0, y: 0 }],
+      ['y', { x: 100, y: 100 }],
+      ['z', { x: 300, y: 100 }],
+    ])
+    const { elements } = withPlaces(definitions(spec), places)
+    expect(elements.find((el) => el.data.id === 'x')!.position).toEqual({ x: 200, y: 100 })
   })
 
   it('a container is unplaced only when it has no place and every part of it is', () => {
@@ -637,25 +649,89 @@ describe('a box new to the view, shown by the answer that follows the rebuild (#
     expect(unplacedIds(cy)).toEqual([])
   })
 
-  it('a box carried to its place that the answer hides goes back to the origin, as a rebuild leaves it; after the landing a hide moves nothing', async () => {
+  it('a box carried to its place that an answer hides, and the next answer shows, is at the place it had the whole time', async () => {
+    const { it_, cy, w } = await setup()
+    const placed = at(cy)
+    it_.hold.on = true
+    const first = w.refresh(NESTED)
+    const second = w.answer(OLD.filter((id) => id !== 'q'))
+    expect(cy.getElementById('q').visible()).toBe(false)
+    expect(cy.getElementById('q').position()).toEqual(placed.q)
+    const third = w.answer(OLD)
+    expect(cy.getElementById('q').visible()).toBe(true)
+    expect(cy.getElementById('q').position()).toEqual(placed.q)
+    expect(cy.getElementById('q').hasClass(UNPLACED)).toBe(false)
+    expect(painted(cy).map((node) => node.id())).toContain('q')
+    for (const call of it_.asked) call.resolve()
+    await Promise.all([first, second, third])
+    expect(unplacedIds(cy)).toEqual([])
+  })
+
+  it('a box the reviewer dragged in the window, hidden by the quick filter and shown again, is where it was dropped', async () => {
     const { it_, cy, w } = await setup()
     it_.hold.on = true
     const first = w.refresh(NESTED)
-    expect(cy.getElementById('q').position()).not.toEqual({ x: 0, y: 0 })
-    const second = w.answer(OLD.filter((id) => id !== 'q'))
+    cy.getElementById('q').position({ x: 321, y: 654 })
+    w.state.quick = 'zzz'
+    w.filter()
     expect(cy.getElementById('q').visible()).toBe(false)
-    expect(cy.getElementById('q').position()).toEqual({ x: 0, y: 0 })
+    w.state.quick = ''
+    w.filter()
+    expect(cy.getElementById('q').position()).toEqual({ x: 321, y: 654 })
+    const second = w.answer(OLD)
+    expect(cy.getElementById('q').position()).toEqual({ x: 321, y: 654 })
+    for (const call of it_.asked) call.resolve()
+    await Promise.all([first, second])
+  })
+
+  it('a box the rebuild hid that the record pins is shown at its pin, never at the origin, and is not marked', async () => {
+    const { it_, cy, w } = await setup()
+    // q is not in the view the standing answer names, and the record pins it.
+    w.state.matched = OLD.filter((id) => id !== 'q')
+    w.filter()
+    w.arrangements.dropped('A', { q: { x: 777, y: 888 } }, new Set(), boxInfoOf(cy))
+    it_.hold.on = true
+    const first = w.refresh(NESTED)
+    expect(cy.getElementById('q').visible()).toBe(false)
+    const second = w.answer(OLD)
+    expect(cy.getElementById('q').visible()).toBe(true)
+    expect(cy.getElementById('q').position()).toEqual({ x: 777, y: 888 })
+    expect(cy.getElementById('q').hasClass(UNPLACED)).toBe(false)
+    for (const call of it_.asked) call.resolve()
+    await Promise.all([first, second])
+    expect(cy.getElementById('q').position()).toEqual({ x: 777, y: 888 })
+  })
+
+  it('a placed leaf that gains its first parts keeps its place: the new parts wait where it stood, and nothing changes in the window', async () => {
+    const { it_, cy, w } = await setup()
+    const before = at(cy)
+    const boxes = Object.fromEntries(['k', 'o', 'q'].map((id) => [id, boxOf(cy, id)]))
+    it_.hold.on = true
+    const first = w.refresh({ nodes: [...NESTED.nodes.filter((id) => id !== 'q'), 'q', ['q1', 'q'], ['q2', 'q']], edges: NESTED.edges })
+    const second = w.answer([...OLD, 'q1', 'q2'])
+    expect(cy.getElementById('q1').position()).toEqual(before.q)
+    expect(cy.getElementById('q2').position()).toEqual(before.q)
+    expect(unplacedIds(cy)).toEqual(['q1', 'q2'])
+    expect(boxOf(cy, 'k')).toEqual(boxes.k)
+    expect(boxOf(cy, 'o')).toEqual(boxes.o)
+    expect(cy.getElementById('q').position().x).toBeCloseTo(before.q!.x, 5)
+    expect(cy.getElementById('q').position().y).toBeCloseTo(before.q!.y, 5)
+    for (const id of ['p1', 'p2', 'o']) expect(cy.getElementById(id).position()).toEqual(before[id])
+    for (const call of it_.asked) call.resolve()
+    await Promise.all([first, second])
+    expect(unplacedIds(cy)).toEqual([])
+  })
+
+  it('nothing visible: a run that finds nothing to lay out ends the wait, so a later answer marks nothing', async () => {
+    const { it_, cy, w } = await setup()
+    w.state.matched = []
+    w.filter()
+    await w.refresh(NESTED)
+    it_.hold.on = true
+    const landing = w.answer(OLD)
+    expect(unplacedIds(cy)).toEqual([])
     it_.asked[0]!.resolve()
-    await first
-    it_.asked[1]!.resolve()
-    await second
-    // The window is closed: a hide now is the filter's, and keeps the place.
-    it_.hold.on = false
-    await w.answer(OLD)
-    const placed = cy.getElementById('p1').position()
-    await w.answer(OLD.filter((id) => id !== 'p1'))
-    expect(cy.getElementById('p1').visible()).toBe(false)
-    expect(cy.getElementById('p1').position()).toEqual(placed)
+    await landing
   })
 
   it('the export leaves the unplaced out of the photograph\'s bounds, and puts them back', async () => {
@@ -676,6 +752,44 @@ describe('a box new to the view, shown by the answer that follows the rebuild (#
     await first
     it_.asked[1]!.resolve()
     await second
+  })
+
+  it('the export touches only the boxes that are drawn: one the filter hides stays hidden, and a read that throws gives the others back', async () => {
+    const it_ = engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(FLAT)
+    // A first open: every box is marked, then the filter answer hides some.
+    w.state.matched = ['a', 'b', 'c', 'ab', 'bc', 'ac']
+    w.filter()
+    // d and e carry the class and are hidden: the export must not show them.
+    expect(cy.getElementById('d').hasClass(UNPLACED)).toBe(true)
+    expect(cy.getElementById('d').visible()).toBe(false)
+    expect(it_.hold.calls).toBe(0)
+    const seen = withoutUnplaced(cy, () => cy.nodes(':visible').length)
+    expect(seen).toBe(0)
+    expect(cy.getElementById('d').visible()).toBe(false)
+    expect(cy.getElementById('a').visible()).toBe(true)
+    expect(() =>
+      withoutUnplaced(cy, () => {
+        expect(cy.getElementById('a').visible()).toBe(false)
+        throw new Error('png failed')
+      }),
+    ).toThrow('png failed')
+    expect(cy.getElementById('a').visible()).toBe(true)
+    expect(cy.getElementById('d').visible()).toBe(false)
+  })
+
+  it('nothing drawn: no photograph, and one that is drawn is taken without the waiting boxes', () => {
+    const cy = canvas()
+    cy.add(definitions(FLAT))
+    const none = canvas()
+    expect(drawnPicture(none, () => 'data:image/png;base64,AAAA')).toBeNull()
+    markUnplaced(cy, new Set(IDS))
+    expect(cy.nodes(':visible').length).toBe(5)
+    expect(drawnPicture(cy, () => 'x')).toBeNull()
+    cy.getElementById('a').removeClass(UNPLACED)
+    expect(drawnPicture(cy, () => 'x')).toBe('x')
   })
 })
 
@@ -1200,7 +1314,7 @@ describe('the effects and the layout run are wired as the plan says (#726)', () 
   })
 
   it('the photograph is taken without the unplaced boxes', () => {
-    expect(SOURCE).toContain("withoutUnplaced(cy, () => cy.png({ full: true, scale: 2, bg: '#ffffff' }))")
+    expect(SOURCE).toContain("drawnPicture(cy, () => cy.png({ full: true, scale: 2, bg: '#ffffff' }))")
   })
 
   it('both rebuild sites hand the record\'s pins for the picture on screen, and no view means no pins', () => {
