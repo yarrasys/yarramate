@@ -1,12 +1,15 @@
 import cytoscape from 'cytoscape'
 import type { ElementDefinition } from 'cytoscape'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   applyFilter,
   arrangementTicket,
   boxInfoOf,
   buildStylesheet,
   fitVisible,
+  REVEAL_AFTER_MS,
+  endWait,
+  markFirstOpen,
   markUnplaced,
   markWaiting,
   placesOnScreen,
@@ -128,10 +131,10 @@ const world = (cy: cytoscape.Core, picture: Picture = A) => {
   const pins = () =>
     state.picture.viewId === '' ? undefined : arrangements.pins(state.picture.viewId)?.positions
   /** The first open: the elements as the mount makes them, then the effect's marking. */
-  const open = (spec: Spec) => {
+  const open = (spec: Spec, answerPending: () => boolean = () => false) => {
     cy.add(definitions(spec))
     filter()
-    markUnplaced(cy, new Set(cy.nodes().map((node) => node.id())))
+    markFirstOpen(cy, answerPending)
   }
   const lay = (mode: Parameters<typeof relayoutVisible>[2] = 'layered') =>
     relayoutVisible(
@@ -1349,11 +1352,26 @@ describe('the effects and the layout run are wired as the plan says (#726)', () 
     expect(body).toContain('arrangements.pins(pictureRef.current.viewId)?.positions')
   })
 
-  it('the first open marks every visible box, after the filter', () => {
+  it('the first open marks every visible box, after the filter, and asks whether the view it was opened for has answered', () => {
     const effect = SOURCE.slice(SOURCE.indexOf('if (isInitialSyncRef.current) {', SOURCE.indexOf('const filterNow')))
     const first = effect.slice(0, effect.indexOf('} else {'))
     expect(first.indexOf('filterNow()')).toBeGreaterThan(-1)
-    expect(first.indexOf('markUnplaced(')).toBeGreaterThan(first.indexOf('filterNow()'))
+    expect(first.indexOf('markFirstOpen(')).toBeGreaterThan(first.indexOf('filterNow()'))
+    expect(first).toContain('markFirstOpen(cyRef.current, viewPending)')
+    const pending = SOURCE.slice(SOURCE.indexOf('const viewPending = () =>'))
+    expect(pending.slice(0, pending.indexOf('\n  const dragSaveHandleRef'))).toContain(
+      "activeViewIdRef.current !== '' && pictureRef.current.viewId !== activeViewIdRef.current",
+    )
+    // Both rebuild sites hand it on, so a refresh or a fold under a pending view holds too.
+    expect(SOURCE.split('viewPending').length - 1).toBe(4)
+    const marks = bodyOf('export function markFirstOpen(')
+    expect(marks).toContain('markUnplaced(cy, everyone)')
+  })
+
+  it('the canvas ends the wait before it destroys the instance', () => {
+    const gone = SOURCE.slice(SOURCE.indexOf('framingRef.current = null\n'))
+    const cleanup = gone.slice(0, gone.indexOf('cy.destroy()'))
+    expect(cleanup).toContain('endWait(cy)')
   })
 
   it('a run strips once, in its finally, for the latest run only and before it reports to the record', () => {
@@ -1390,6 +1408,271 @@ describe('the effects and the layout run are wired as the plan says (#726)', () 
       'line-opacity': 0,
       'target-arrow-shape': 'none',
       'text-opacity': 0,
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// One bounded wait for every run (#726): the boxes that wait for a layout are
+// drawn where they are when it has not answered in time, and a first open is
+// not drawn over the whole model while the view it was opened for is out.
+// ---------------------------------------------------------------------------
+
+describe('the wait for a layout is bounded, and ended on every path (#726)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const NESTED: Spec = {
+    nodes: ['k', ['p1', 'k'], ['p2', 'k'], 'o', 'q'],
+    edges: [['po', 'p1', 'o']],
+  }
+  const OLD = ['k', 'p1', 'p2', 'o', 'q', 'po']
+
+  const setup = async () => {
+    vi.useFakeTimers()
+    const it_ = engine()
+    const cy = canvas()
+    // The instance keeps a timer of its own: the wait's are the ones counted over it.
+    const base = vi.getTimerCount()
+    const w = world(cy)
+    w.open(NESTED)
+    w.state.matched = OLD
+    w.filter()
+    await w.lay()
+    return { it_, cy, w, base }
+  }
+  const fresh = { nodes: [...NESTED.nodes, 'n'], edges: NESTED.edges }
+
+  it('a layout that never answers: the waiting boxes are drawn where they are at the bound, not before, and a late answer lands as usual', async () => {
+    const { it_, cy, w, base } = await setup()
+    const placed = at(cy)
+    it_.hold.on = true
+    const run = w.refresh(fresh)
+    w.state.matched = [...OLD, 'n']
+    w.filter()
+    markWaiting(cy)
+    expect(unplacedIds(cy)).toEqual(['n'])
+    vi.advanceTimersByTime(REVEAL_AFTER_MS - 1)
+    expect(unplacedIds(cy)).toEqual(['n'])
+    vi.advanceTimersByTime(1)
+    expect(unplacedIds(cy)).toEqual([])
+    expect(painted(cy).map((node) => node.id())).toContain('n')
+    for (const id of Object.keys(placed)) expect(cy.getElementById(id).position()).toEqual(placed[id])
+    // The answer that comes late lands as usual: placed by the layout, nothing left marked.
+    it_.hold.shift = 7
+    it_.asked[0]!.resolve()
+    await run
+    expect(unplacedIds(cy)).toEqual([])
+    expect(cy.getElementById('n').position()).not.toEqual({ x: 0, y: 0 })
+    expect(vi.getTimerCount() - base).toBe(0)
+  })
+
+  it('a first open whose engine never answers draws the stack at the bound, as it was drawn before this change, and a late answer places it', async () => {
+    vi.useFakeTimers()
+    const it_ = engine()
+    it_.hold.on = true
+    const cy = canvas()
+    const base = vi.getTimerCount()
+    const w = world(cy)
+    w.open(FLAT)
+    const run = w.lay()
+    expect(painted(cy)).toHaveLength(0)
+    vi.advanceTimersByTime(REVEAL_AFTER_MS)
+    expect(painted(cy)).toHaveLength(IDS.length)
+    expect(spots(cy)).toBe(1)
+    it_.asked[0]!.resolve()
+    await run
+    expect(spots(cy)).toBe(IDS.length)
+    expect(unplacedIds(cy)).toEqual([])
+  })
+
+  it('a slow layout is not cut short: nothing is drawn before it lands, and each box moves once', async () => {
+    const { it_, cy, w, base } = await setup()
+    const before = at(cy)
+    it_.hold.on = true
+    it_.hold.shift = 50
+    const run = w.refresh(fresh)
+    w.state.matched = [...OLD, 'n']
+    w.filter()
+    markWaiting(cy)
+    vi.advanceTimersByTime(1500)
+    expect(unplacedIds(cy)).toEqual(['n'])
+    expect(at(cy)).toMatchObject(before)
+    it_.asked[0]!.resolve()
+    await run
+    expect(unplacedIds(cy)).toEqual([])
+    const after = at(cy)
+    expect(Object.keys(after).filter((id) => id in before && (after[id]!.x !== before[id]!.x || after[id]!.y !== before[id]!.y)).length).toBeGreaterThan(0)
+    expect(vi.getTimerCount() - base).toBe(0)
+  })
+
+  it('landed: the timer is gone', async () => {
+    const { cy, w, base } = await setup()
+    await w.refresh(fresh)
+    expect(unplacedIds(cy)).toEqual([])
+    expect(vi.getTimerCount() - base).toBe(0)
+  })
+
+  it('thrown: the boxes are drawn and the timer is gone', async () => {
+    const { it_, cy, w, base } = await setup()
+    it_.hold.on = true
+    w.state.matched = [...OLD, 'n']
+    const run = w.refresh(fresh)
+    expect(vi.getTimerCount() - base).toBe(1)
+    it_.asked[0]!.reject(new Error('engine failed'))
+    await expect(run).rejects.toThrow('engine failed')
+    expect(unplacedIds(cy)).toEqual([])
+    expect(vi.getTimerCount() - base).toBe(0)
+  })
+
+  it('superseded: a newer rebuild replaces the timer, the older run ends nothing, the newer one does', async () => {
+    const { it_, cy, w, base } = await setup()
+    it_.hold.on = true
+    w.state.matched = [...OLD, 'n']
+    const older = w.refresh(fresh)
+    expect(vi.getTimerCount() - base).toBe(1)
+    vi.advanceTimersByTime(REVEAL_AFTER_MS - 10)
+    const newer = w.refresh(fresh)
+    expect(vi.getTimerCount() - base).toBe(1)
+    // The older bound would have fired by now: the replaced timer is the newer one's.
+    vi.advanceTimersByTime(20)
+    expect(unplacedIds(cy)).toEqual(['n'])
+    it_.asked[0]!.resolve()
+    await older
+    expect(unplacedIds(cy)).toEqual(['n'])
+    expect(vi.getTimerCount() - base).toBe(1)
+    it_.asked[1]!.resolve()
+    await newer
+    expect(unplacedIds(cy)).toEqual([])
+    expect(vi.getTimerCount() - base).toBe(0)
+  })
+
+  it('early return: a rebuild with nothing visible starts no run, and leaves no timer', async () => {
+    const { cy, w, base } = await setup()
+    w.state.matched = []
+    await w.refresh(fresh)
+    expect(unplacedIds(cy)).toEqual([])
+    expect(vi.getTimerCount() - base).toBe(0)
+  })
+
+  it('unmount: ending the wait clears the timer, and a timer that fires on a destroyed canvas does nothing', async () => {
+    const { it_, cy, w, base } = await setup()
+    it_.hold.on = true
+    void w.refresh(fresh)
+    expect(vi.getTimerCount() - base).toBe(1)
+    endWait(cy)
+    expect(vi.getTimerCount() - base).toBe(0)
+    const other = canvas()
+    const otherBase = vi.getTimerCount()
+    const w2 = world(other)
+    w2.open(FLAT)
+    expect(vi.getTimerCount() - otherBase).toBe(1)
+    other.destroy()
+    const waiting = vi.getTimerCount()
+    expect(() => vi.advanceTimersByTime(REVEAL_AFTER_MS)).not.toThrow()
+    expect(vi.getTimerCount()).toBeLessThan(waiting)
+  })
+
+  describe('a first open under the view the host asked for', () => {
+    const opening = async (pending: { on: boolean }) => {
+      vi.useFakeTimers()
+      const it_ = engine()
+      const cy = canvas()
+      const base = vi.getTimerCount()
+      const w = world(cy)
+      w.open(NESTED, () => pending.on)
+      return { it_, cy, w, base }
+    }
+
+    it('the whole model landing keeps the boxes unpainted, and the view\'s own landing draws them', async () => {
+      const pending = { on: true }
+      const { cy, w, base } = await opening(pending)
+      await w.lay()
+      // Placed and framed as always, but not drawn.
+      expect(new Set(cy.nodes().leaves().map((node) => `${node.position().x},${node.position().y}`)).size).toBe(4)
+      expect(painted(cy)).toHaveLength(0)
+      expect(unplacedIds(cy).length).toBeGreaterThan(0)
+      expect(vi.getTimerCount() - base).toBe(1)
+      // The view's answer arrives and its layout lands.
+      pending.on = false
+      await w.answer(OLD)
+      expect(unplacedIds(cy)).toEqual([])
+      expect(painted(cy).length).toBeGreaterThan(0)
+      expect(vi.getTimerCount() - base).toBe(0)
+    })
+
+    it('a refresh or a fold while a view is out holds its new boxes the same way, until the view lands', async () => {
+      vi.useFakeTimers()
+      const it_ = engine()
+      const cy = canvas()
+      const base = vi.getTimerCount()
+      const w = world(cy)
+      w.open(NESTED)
+      w.state.matched = OLD
+      w.filter()
+      await w.lay()
+      const pending = { on: true }
+      rebuildElements(cy, definitions({ nodes: [...NESTED.nodes, 'n'], edges: NESTED.edges }), w.pins(), w.filter, () => pending.on)
+      w.state.matched = [...OLD, 'n']
+      w.filter()
+      markWaiting(cy)
+      await w.lay()
+      expect(unplacedIds(cy)).toEqual(['n'])
+      expect(it_.hold.calls).toBeGreaterThan(0)
+      expect(vi.getTimerCount() - base).toBe(1)
+      pending.on = false
+      await w.lay()
+      expect(unplacedIds(cy)).toEqual([])
+      expect(vi.getTimerCount() - base).toBe(0)
+    })
+
+    it('with no view asked for the landing draws at once', async () => {
+      const { cy, w, base } = await opening({ on: false })
+      await w.lay()
+      expect(unplacedIds(cy)).toEqual([])
+      expect(painted(cy).length).toBeGreaterThan(0)
+      expect(vi.getTimerCount() - base).toBe(0)
+    })
+
+    it('the view being asked for is read when the layout lands, not when the canvas opens', async () => {
+      const pending = { on: false }
+      const { it_, cy, w } = await opening(pending)
+      it_.hold.on = true
+      const run = w.lay()
+      // The host opens its view after the canvas has its model, before the layout answers.
+      pending.on = true
+      it_.asked[0]!.resolve()
+      await run
+      expect(painted(cy)).toHaveLength(0)
+      expect(unplacedIds(cy).length).toBeGreaterThan(0)
+    })
+
+    it('the bound is above the slowest layout measured working', () => {
+      expect(REVEAL_AFTER_MS).toBe(3000)
+    })
+
+    it('a view that never answers: the whole model is drawn at the bound, where the layout put it', async () => {
+      const pending = { on: true }
+      const { cy, w, base } = await opening(pending)
+      await w.lay()
+      const placed = at(cy)
+      expect(painted(cy)).toHaveLength(0)
+      vi.advanceTimersByTime(REVEAL_AFTER_MS)
+      expect(unplacedIds(cy)).toEqual([])
+      expect(painted(cy).length).toBeGreaterThan(0)
+      expect(at(cy)).toEqual(placed)
+    })
+
+    it('a layout that fails under the gate draws what is there', async () => {
+      const pending = { on: true }
+      const { it_, cy, w, base } = await opening(pending)
+      it_.hold.on = true
+      const run = w.lay()
+      it_.asked[0]!.reject(new Error('engine failed'))
+      await expect(run).rejects.toThrow('engine failed')
+      expect(unplacedIds(cy)).toEqual([])
+      expect(vi.getTimerCount() - base).toBe(0)
     })
   })
 })

@@ -43,14 +43,41 @@ display it had (a box the filter hides stays hidden, and a picture that fails
 gives them back too), and with nothing drawn it writes no file, where it used
 to download an empty one. What
 a layout computes, the viewport rules of 1.50.0, the drop hold and what a save
-writes are unchanged. No second layout is asked for. The two further frames a
-first open still shows (the whole model, then the view's boxes at those places)
-are not part of this change.
+writes are unchanged. No second layout is asked for.
 
-Known: a layout engine that never answers leaves the boxes that wait for it
-unpainted for good, where it used to leave the stack drawn. An engine that
-throws is fine: the boxes are drawn where they are, as before. The next change
-bounds the wait.
+### A first open draws once, and a layout that never answers cannot leave boxes unpainted (#726)
+
+**fix:** a first open used to show up to three pictures before the view the
+host opened was on screen: the whole model laid out, then the opening view's
+boxes at those places, then the view's own layout. The host opens its view a
+commit after the canvas has its model, and the view's boxes follow once its
+query is answered, so the first layout over the whole model landed in between.
+A layout that lands while a view is asked for and its own picture is not on
+screen now positions and frames the boxes as it did, and leaves them unpainted
+for the view's own landing. The same holds for a refresh or a fold that lands in
+that state: its new boxes wait for the view. Measured on the code before this
+change with a worker layout, in WebKit: 6 frames in 5 of 60 library-host opens,
+and 23 frames in 19 of 20 session-server opens, showed a drawing with a
+different shape from the final one (a different count of painted pixels or a
+different outline); both are 0 now. Chromium showed none to begin with.
+
+Every wait is bounded, first open included. The boxes that wait for a layout
+are drawn where they are 3000 ms after the rebuild that made them wait, if no
+layout has landed by then, and a layout that answers later lands as usual: at
+most one more move per box. A layout engine that never answers used to leave the
+whole canvas blank at a first open and the new boxes missing after a refresh,
+for good. Now a first open shows its boxes stacked at the origin after 3 s, as
+it did before #726, and a refresh shows the previous drawing with the new boxes
+parked among their siblings. The bound is above the slowest layout measured
+working (1500 ms with the layout slowed in tests; a 200-box model takes 113 to
+174 ms), so a layout that is merely slow is not cut short. A view that never
+answers shows the whole model at the same bound. One timer ends with the wait:
+when a layout lands, throws, finds nothing to lay out, is replaced by a newer
+rebuild, or the canvas unmounts.
+
+What a layout computes, the viewport rules of 1.50.0 and the sidecar a first
+open, a view switch, a fold and a refresh write are unchanged, and no second
+layout is asked for.
 
 ## 1.50.0
 
