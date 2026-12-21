@@ -702,6 +702,30 @@ describe('a box new to the view, shown by the answer that follows the rebuild (#
     expect(cy.getElementById('q').position()).toEqual({ x: 777, y: 888 })
   })
 
+  it('a second answer in the same window leaves a box where the reviewer dropped it after the first answer showed it', async () => {
+    const { it_, cy, w } = await setup()
+    const kept = at(cy).q!
+    // q is on screen, and the answer the rebuild applies hides it: it has a kept place.
+    w.state.matched = OLD.filter((id) => id !== 'q')
+    it_.hold.on = true
+    const first = w.refresh(NESTED)
+    expect(cy.getElementById('q').visible()).toBe(false)
+    // The first answer shows q: it goes to the place it had.
+    const second = w.answer(OLD)
+    expect(cy.getElementById('q').visible()).toBe(true)
+    expect(cy.getElementById('q').position()).toEqual(kept)
+    // The reviewer drops it elsewhere: the record takes the drop and the canvas shows it.
+    const drop = { x: 555, y: 444 }
+    w.arrangements.dropped('A', { q: drop }, new Set(), boxInfoOf(cy))
+    cy.getElementById('q').position(drop)
+    // A second answer for the same query, in the same window.
+    const third = w.answer([...OLD])
+    expect(cy.getElementById('q').position()).toEqual(drop)
+    for (const call of it_.asked) call.resolve()
+    await Promise.all([first, second, third])
+    expect(cy.getElementById('q').position()).toEqual(drop)
+  })
+
   it('a placed leaf that gains its first parts keeps its place: the new parts wait where it stood, and nothing changes in the window', async () => {
     const { it_, cy, w } = await setup()
     const before = at(cy)
