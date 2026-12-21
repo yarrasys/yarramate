@@ -1,5 +1,57 @@
 # Changelog
 
+## Unreleased
+
+### A rebuild of the canvas keeps the previous drawing until the layout answers (#726, part of)
+
+**fix:** every rebuild of the canvas (a host's `refresh()`, a commit's redraw,
+a fold or unfold) removed the boxes and added them again with no position, and
+the layout that places them is asynchronous, so every frame drawn before it
+answered showed the visible boxes stacked at the model origin, and a canvas
+zoomed so that the origin was off screen showed nothing. Measured on 1.50.0 in
+Chromium and WebKit: 20 of 20 refreshes in Chromium showed it for one to three
+frames, and a layout answer delayed by 300 or 1500 ms showed it for the whole
+wait. A fit, a fold or an export inside that window read the stack.
+
+Each box is now added where it already was: the place the arrangement record
+pins for the view on screen, else the place it had on the canvas before the
+rebuild, and its edges are routed again as they were. The frames before the
+layout answers are the previous drawing, and the layout moves what it moves when
+it lands. A box with no place in either, a new subject or a renamed one, is not
+drawn until the layout places it, with its edges, and takes no pointer events
+meanwhile. A first open draws nothing until its first layout has placed the
+boxes, where it used to show the stack at the corner of the canvas.
+
+A box the filter hides when the canvas is rebuilt is left on the origin, as it
+has always been, and the place it had is kept as the rebuild's own record
+(never written to a file) for a filter answer that shows it while the layout is
+out: it is then drawn where it was, or where the arrangement record pins it. A
+box that has no place anywhere and is shown that way (a subject new to the
+view is hidden at the rebuild, because the standing answer predates it) waits
+unpainted, parked in this order: among its placed siblings, else at the place
+its container had (a leaf that gains its first parts keeps its place, and the
+box that was the leaf is not moved), else at the mean of the drawing, until the
+layout that answer asks for has placed it. Those places are read from the
+record made before the rebuild, never from a live position the rebuild has
+touched. A leaf that becomes a container still takes the padding of a container
+around its parts: its centre stays, its box grows, and so does the box around
+it, once, before the layout lands. A run that finds nothing to lay out ends
+the wait. Export PNG takes the picture of what is drawn when it is asked: the
+boxes still waiting are left out of its bounds so it has no blank margin for
+them, only the elements that are drawn are touched and each gets back the
+display it had (a box the filter hides stays hidden, and a picture that fails
+gives them back too), and with nothing drawn it writes no file, where it used
+to download an empty one. What
+a layout computes, the viewport rules of 1.50.0, the drop hold and what a save
+writes are unchanged. No second layout is asked for. The two further frames a
+first open still shows (the whole model, then the view's boxes at those places)
+are not part of this change.
+
+Known: a layout engine that never answers leaves the boxes that wait for it
+unpainted for good, where it used to leave the stack drawn. An engine that
+throws is fine: the boxes are drawn where they are, as before. The next change
+bounds the wait.
+
 ## 1.50.0
 
 ### A host with a share under 600px is stacked, not drawn wide with a 6px canvas (#639)
