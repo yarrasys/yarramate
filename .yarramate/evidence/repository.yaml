@@ -1247,6 +1247,10 @@ observations:
     result: confirmed
     evidence:
       uri: repo:src/visual-app/edge-routes.ts
+  - subject: visual-places-source
+    result: confirmed
+    evidence:
+      uri: repo:src/visual-app/places.ts
   - subject: visual-arrangements-source
     result: confirmed
     evidence:

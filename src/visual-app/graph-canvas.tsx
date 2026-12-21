@@ -55,6 +55,7 @@ import {
   type Folds,
   type Picture,
 } from './arrangements.js'
+import { UNPLACED, UNPLACED_OPACITY, mergePlaces, withPlaces, type Places } from './places.js'
 import {
   applyEdgeRoutes,
   applySavedRoutes,
@@ -673,6 +674,44 @@ export function buildStylesheet(
     // The style preset dresses the notation (ADR 0148); the marks still win last.
     ...presetBlocks(stylePreset),
     ...markStylesheet,
+    {
+      // A box with no place yet (#726): added by a rebuild or a first open
+      // before any layout has answered, parked out of the way. Not painted, label
+      // and edges included (not at an opacity of 0: see `UNPLACED_OPACITY`),
+      // and deaf to the pointer so a click where it is parked reaches what is
+      // underneath. The run that places it removes the class in the task that
+      // places it.
+      selector: `.${UNPLACED}`,
+      style: { opacity: UNPLACED_OPACITY, events: 'no' },
+    },
+    {
+      // The same for a box: at that opacity a browser still leaves a few
+      // faint pixels of fill, border, label and icon, so each is switched off.
+      selector: `node.${UNPLACED}`,
+      style: {
+        'background-opacity': 0,
+        'border-opacity': 0,
+        'background-image-opacity': 0,
+        'text-opacity': 0,
+        'text-background-opacity': 0,
+        'text-border-opacity': 0,
+        'underlay-opacity': 0,
+      },
+    },
+    {
+      // An edge at that opacity still left a pixel of its line behind in a
+      // browser, so its line, arrowheads and label are switched off outright:
+      // the edge stays visible to cytoscape, and so in the layout's input.
+      selector: `edge.${UNPLACED}`,
+      style: {
+        'line-opacity': 0,
+        'source-arrow-shape': 'none',
+        'target-arrow-shape': 'none',
+        'text-opacity': 0,
+        'text-background-opacity': 0,
+        'text-border-opacity': 0,
+      },
+    },
   ]
 }
 
@@ -1069,6 +1108,9 @@ export function viewNodeIds(cy: Core): ReadonlySet<string> | null {
 // The scratch key a layout run stamps its generation under, so a run that
 // resolves after a later one was requested applies nothing.
 const LAYOUT_GENERATION = '_layoutGeneration'
+// The boxes a rebuild left with no place, hidden ones too: a filter answer that
+// arrives while the layout is out can show them, and they wait with the rest.
+const NO_PLACE = '_noPlace'
 
 // The band at the top of the canvas the toolbar overlays (#533), in CSS px,
 // kept in cytoscape's scratch so every fit - the first placement, the Fit
@@ -1442,6 +1484,94 @@ export const decideLanding = (
   return { keeps, memory: keeps ? memory : { framedView: event.pictureView } }
 }
 
+/**
+ * Every box and edge a layout has just placed is drawn from here on (#726).
+ * Called by the run that landed, in the task that placed the boxes, and by a
+ * run that failed: a class that nothing removes is a box nobody sees.
+ */
+export function stripUnplaced(cy: Core): void {
+  cy.elements().removeClass(UNPLACED)
+  cy.removeScratch(NO_PLACE)
+}
+
+/**
+ * Marks these boxes, where they are visible, and the visible edges that touch
+ * them, as having no place yet (#726). Called after the filter has been
+ * applied: a box the filter hides is not part of any frame and is left as it
+ * always was, so nothing can be left unpainted by a filter that clears later.
+ */
+export function markUnplaced(cy: Core, ids: ReadonlySet<string>): void {
+  cy.scratch(NO_PLACE, ids)
+  if (ids.size === 0) return
+  const boxes = cy.nodes().filter((node) => ids.has(node.id()) && node.visible())
+  boxes.addClass(UNPLACED)
+  boxes.connectedEdges().filter((edge) => edge.visible()).addClass(UNPLACED)
+}
+
+/**
+ * A filter answer that shows a box the rebuild left with no place: it waits
+ * with the others, and the layout that answer asks for places it (#726). Called
+ * only where a layout is asked for right after, so the class has a run to end it.
+ */
+export function markWaiting(cy: Core): void {
+  const waiting = cy.scratch(NO_PLACE) as ReadonlySet<string> | undefined
+  if (waiting !== undefined) markUnplaced(cy, waiting)
+}
+
+/**
+ * Where the boxes the reviewer can see are, read before a rebuild takes them
+ * away (#726). Only boxes that are visible and have a place: a hidden box keeps
+ * whatever coordinate an earlier picture left it, and a parked one has none.
+ */
+export function placesOnScreen(cy: Core): Places {
+  const places = new Map<string, { x: number; y: number }>()
+  cy.nodes()
+    .filter((node) => node.visible() && !node.hasClass(UNPLACED))
+    .forEach((node) => {
+      const { x, y } = node.position()
+      places.set(node.id(), { x, y })
+    })
+  return places
+}
+
+/**
+ * The element rebuild of a refresh, a commit and a fold (#726): the same
+ * remove and add as ever, except that each box is added where it stood (the
+ * record's pin first, the canvas's place second), the routes the edges had are
+ * drawn again on the edges whose two ends have not moved, and a box with no
+ * place anywhere is parked and not painted until a layout places it. No frame
+ * rendered before the layout answers shows anything but the previous drawing.
+ * `filter` applies the standing filter to the rebuilt elements, and runs
+ * before the boxes are marked so that only a visible box can wear the mark.
+ */
+export function rebuildElements(
+  cy: Core,
+  definitions: readonly ElementDefinition[],
+  pins: Readonly<Record<string, { readonly x: number; readonly y: number }>> | undefined,
+  filter: () => void,
+): void {
+  const onScreen = placesOnScreen(cy)
+  const routes = buildRouteMap(cy.edges())
+  const { elements, unplaced } = withPlaces(definitions, mergePlaces(onScreen, pins))
+  cy.elements().remove()
+  cy.add(elements)
+  filter()
+  // A box the filter hides is no part of any frame, and stays on the origin as
+  // a rebuild has always left it: a place it was only carried to would let an
+  // edge to it take a route, and the record save one nobody draws.
+  cy.nodes()
+    .filter((node) => !node.visible() && !node.isParent())
+    .forEach((node) => {
+      node.position({ x: 0, y: 0 })
+    })
+  markUnplaced(cy, unplaced)
+  if (Object.keys(routes).length === 0) return
+  // Eligible where both ends are where the route was computed for: a box the
+  // record moved is on its pinned place and its edges stay straight until the
+  // layout draws them.
+  applySavedRoutes(cy, routes, Object.fromEntries(onScreen))
+}
+
 async function runLayout(
   eles: Core | CollectionReturnValue,
   direction: LayoutDirection,
@@ -1458,7 +1588,6 @@ async function runLayout(
   const forLayout = degenerate.empty()
     ? collection
     : collection.difference(degenerate)
-  clearEdgeRoutes(cy.edges())
   const generation =
     ((cy.scratch(LAYOUT_GENERATION) as number | undefined) ?? 0) + 1
   cy.scratch(LAYOUT_GENERATION, generation)
@@ -1476,6 +1605,9 @@ async function runLayout(
     const laid = await layoutWithElk(graph)
     if (cy.destroyed() || cy.scratch(LAYOUT_GENERATION) !== generation) return
     const placement = readElkLayout(laid, reversed)
+    // Every run first hands every edge back to the stylesheet: a route belongs
+    // to the placement it was computed for, and the placement changes now.
+    clearEdgeRoutes(cy.edges())
     forLayout
       .layout({
         name: 'preset',
@@ -1526,6 +1658,9 @@ async function runLayout(
     // moved stays on the straight line (ADR 0147).
     if (pins !== null) applySavedRoutes(cy, pins.routes, pins.positions)
   } finally {
+    // A run that failed, or landed with its boxes hidden, must not leave a box
+    // unpainted for good (#726). A superseded run leaves it to the newer one.
+    if (!cy.destroyed() && cy.scratch(LAYOUT_GENERATION) === generation) stripUnplaced(cy)
     if (ids !== null && !cy.destroyed()) ticket?.landed(forLayout, ids)
   }
 }
@@ -1640,7 +1775,9 @@ export async function relayoutAfterFold(
   anchorScreen?: { readonly x: number; readonly y: number } | null,
   mayFitUnanchored?: MayFit,
 ): Promise<boolean> {
-  const anchor = anchorId === null ? null : cy.getElementById(anchorId)
+  const found = anchorId === null ? null : cy.getElementById(anchorId)
+  // A box that only has a parked place has no place to keep under the eye (#726).
+  const anchor = found !== null && found.hasClass(UNPLACED) ? null : found
   const before =
     anchorScreen !== undefined
       ? anchorScreen
@@ -1749,7 +1886,9 @@ export function rescueIfOffScreen(cy: Core): boolean {
 // visible means nothing to frame, and the shell's empty-state pill is what
 // explains a blank canvas.
 export function fitVisible(cy: Core): boolean {
-  const visible = cy.elements(':visible')
+  // A box with no place yet (#726) is not there to frame; at a first open
+  // nothing is, and a Fit then does nothing rather than frame the origin.
+  const visible = cy.elements(':visible').not(`.${UNPLACED}`)
   if (visible.empty()) return false
   fitReserved(cy, visible, FIT_PADDING)
   return true
@@ -2505,6 +2644,12 @@ function GraphCanvasDrawing({
   const quickFilterTextForTicket = () => quickFilterTextRef.current
   const ticketFor = (cy: Core): LayoutTicket =>
     arrangementTicket(cy, arrangements, pictureRef.current, quickFilterTextForTicket())
+  // The places the record pins for the picture on screen, which a rebuild adds
+  // its boxes at (#726). The same record a layout leaves in place when it lands.
+  const pinsOnScreen = () =>
+    pictureRef.current.viewId === ''
+      ? undefined
+      : arrangements.pins(pictureRef.current.viewId)?.positions
   const dragSaveHandleRef = useRef<DragSaveHandle | null>(null)
   // The viewport a layout (or a resize refit) last left behind. Anything else
   // on screen is the reviewer's own pan/zoom, which a resize must not discard.
@@ -2841,25 +2986,30 @@ function GraphCanvasDrawing({
   useEffect(() => {
     if (!cyRef.current) return
 
+    // Laid out over what the standing filter leaves visible, never over every
+    // element: the first paint used to lay out the whole model and then hide
+    // most of it, which sprawled the survivors (the filter effect below
+    // measured it) and, with routing, would spend seconds placing a graph
+    // nobody sees. The refs hold what the filter effect last applied.
+    const filterNow = () =>
+      applyFilter(cyRef.current!, matchedIdsRef.current, quickFilterTextRef.current)
     if (isInitialSyncRef.current) {
       isInitialSyncRef.current = false
+      filterNow()
+      // A first open has no previous drawing and every box is on the origin:
+      // none is painted until the first layout places it (#726).
+      markUnplaced(cyRef.current, new Set(cyRef.current.nodes().map((node) => node.id())))
     } else {
+      // Each box is added where it stood, so the frames before the layout
+      // answers are the previous drawing, not a stack at the origin (#726).
       const elements = graphToElements(graph, nesting, openQuestionCounts, {
         nextQuestionSubjectId,
         folded: folded ?? new Set(),
         memberships,
         showResponsibility,
       })
-      cyRef.current.elements().remove()
-      cyRef.current.add(elements)
+      rebuildElements(cyRef.current, elements, pinsOnScreen(), filterNow)
     }
-
-    // Laid out over what the standing filter leaves visible, never over every
-    // element: the first paint used to lay out the whole model and then hide
-    // most of it, which sprawled the survivors (the filter effect below
-    // measured it) and, with routing, would spend seconds placing a graph
-    // nobody sees. The refs hold what the filter effect last applied.
-    applyFilter(cyRef.current, matchedIdsRef.current, quickFilterTextRef.current)
     // The same view's graph arriving again (a host refresh, a model that moved
     // under the reviewer) re-frames only a viewport that is still the canvas's
     // own: a reviewer who zoomed or panned keeps it (#636). A first paint and a
@@ -2934,16 +3084,19 @@ function GraphCanvasDrawing({
     const touched = anchorId === null ? null : cy.getElementById(anchorId)
     const anchorScreen =
       touched !== null && touched.nonempty() ? { ...touched.renderedPosition() } : null
-    cy.elements().remove()
-    cy.add(
+    // Every box stays where it stood while the layout runs, the folded or
+    // unfolded one included (#726); the anchor was read above, before it.
+    rebuildElements(
+      cy,
       graphToElements(graph, nesting, openQuestionCounts, {
         nextQuestionSubjectId,
         folded: current,
         memberships,
         showResponsibility,
-      })
+      }),
+      pinsOnScreen(),
+      () => applyFilter(cy, matchedIds, quickFilterText),
     )
-    applyFilter(cy, matchedIds, quickFilterText)
     void relayoutAfterFold(
       cy,
       direction,
@@ -3068,6 +3221,7 @@ function GraphCanvasDrawing({
         viewChanged,
       })
       landingMemoryRef.current = landing.memory
+      markWaiting(cyRef.current)
       void relayoutVisible(
         cyRef.current,
         direction,

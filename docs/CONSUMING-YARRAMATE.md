@@ -1148,6 +1148,18 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   A box counts by its body: a label that runs into the viewport, or an expanded
   container's title, with no box of the drawing behind it, does not, so a
   reviewer looking only at that is re-framed.
+  While a layout is being asked for, a `refresh()`, a commit that redraws the
+  canvas and a fold or unfold keep every box where it was on screen, with its
+  edges routed as they were, and the layout moves them when it answers: no
+  frame in between shows the boxes stacked at the origin. A box that is new to
+  the canvas, with no place in the arrangement record and none on screen, is
+  not drawn until the layout places it, its edges with it, and a click where
+  it waits reaches what is underneath. A first open draws nothing until its
+  first layout has placed the boxes. `fit()`, the Fit button and a resize refit
+  frame what is placed; with nothing placed they do nothing, and Export PNG
+  photographs what is drawn. A box the arrangement record pins is drawn at its
+  pinned place straight away, a box dropped but not yet saved included, and the
+  layout leaves it there.
   A first open, a switch of view, a change of Direction or
   Layout mode, Discard and a quick filter cleared on a view with no layout of
   its own replace what is drawn, so they re-frame as they always did. `fit()` frames what

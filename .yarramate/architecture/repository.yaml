@@ -722,6 +722,10 @@ concepts:
     kind: repository-file
     name: src/visual-app/edge-routes.ts
     status: current
+  - id: visual-places-source
+    kind: repository-file
+    name: src/visual-app/places.ts
+    status: current
   - id: visual-arrangements-source
     kind: repository-file
     name: src/visual-app/arrangements.ts
@@ -1678,6 +1682,10 @@ relationships:
   - id: visual-edge-routes-realizes-browser
     kind: realization
     from: visual-edge-routes-source
+    to: visual-browser
+  - id: visual-places-realizes-browser
+    kind: realization
+    from: visual-places-source
     to: visual-browser
   - id: visual-arrangements-realizes-browser
     kind: realization

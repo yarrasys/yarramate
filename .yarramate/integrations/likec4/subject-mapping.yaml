@@ -2208,6 +2208,9 @@ mappings:
   - native: visual-edge-routes-source
     external: visualEdgeRoutesSource
     type: concept
+  - native: visual-places-source
+    external: visualPlacesSource
+    type: concept
   - native: visual-arrangements-source
     external: visualArrangementsSource
     type: concept
@@ -2477,6 +2480,9 @@ mappings:
     type: relationship
   - native: visual-edge-routes-realizes-browser
     external: visualEdgeRoutesRealizesBrowser
+    type: relationship
+  - native: visual-places-realizes-browser
+    external: visualPlacesRealizesBrowser
     type: relationship
   - native: visual-arrangements-realizes-browser
     external: visualArrangementsRealizesBrowser

@@ -54,7 +54,9 @@ const propNames = (): readonly string[] => {
 const elementsEffect = (): { readonly deps: readonly string[]; readonly call: string; readonly line: number } => {
   const at = SOURCE.indexOf('const elements = graphToElements(')
   expect(at).toBeGreaterThan(-1)
-  const callEnd = SOURCE.indexOf('cyRef.current.elements().remove()', at)
+  // The rebuild itself (the remove and the add) is `rebuildElements`'s since
+  // #726; the call that hands it the definitions ends the element build.
+  const callEnd = SOURCE.indexOf('rebuildElements(cyRef.current', at)
   const depsOpen = SOURCE.indexOf('}, [', callEnd)
   const depsClose = SOURCE.indexOf(']', depsOpen)
   return {
@@ -309,7 +311,8 @@ describe('a fold pans the viewport and never slides a box (#647)', () => {
     )
     const read = effect.indexOf('touched.renderedPosition()')
     expect(read).toBeGreaterThan(-1)
-    expect(read).toBeLessThan(effect.indexOf('cy.elements().remove()'))
+    // The remove is `rebuildElements`'s (#726): the read comes before that call.
+    expect(read).toBeLessThan(effect.indexOf('rebuildElements('))
     // The call ends with the screen place and then, for a fold with no anchor,
     // the answer a landing gives (#636).
     expect(effect).toContain('anchorScreen,\n      framesWhileOurs(framingRef),\n    )')
