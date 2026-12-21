@@ -1161,13 +1161,20 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   layout is out, is drawn where it was before the rebuild, or where the record
   pins it. A leaf that becomes a container takes the padding of a container
   around its parts: its centre stays and its box grows, once, before the layout
-  lands. A first open draws nothing until its first
-  layout has placed the boxes. `fit()`, the Fit button and a resize refit
+  lands. A first open draws nothing until the
+  layout of the view it was opened for has placed the boxes: a layout that lands
+  over the whole model while the view is still being asked for (the host opens
+  its view a commit after it has the model, and the query answers a commit
+  later) positions and frames as ever and is not drawn. A refresh or a fold that
+  lands in that state waits the same way for its new boxes. `fit()`, the Fit button and a resize refit
   frame what is placed (the boxes waiting for a place are not counted); with
   nothing placed they do nothing. Export PNG photographs what is drawn when it
   is asked, the boxes still waiting left out and a box the filter hides left
-  hidden, and writes no file when nothing is drawn. A layout engine that never answers leaves the
-  boxes that wait for it unpainted. A box the arrangement record pins is drawn at its
+  hidden, and writes no file when nothing is drawn. Boxes that wait for a
+  layout are drawn where they are 3 seconds after the rebuild that made them
+  wait, if no layout has answered: a first open shows its boxes stacked at the
+  origin, a refresh the previous drawing with the new boxes among their
+  siblings. A layout that answers later lands as usual. A box the arrangement record pins is drawn at its
   pinned place straight away, a box dropped but not yet saved included, and the
   layout leaves it there.
   A first open, a switch of view, a change of Direction or
