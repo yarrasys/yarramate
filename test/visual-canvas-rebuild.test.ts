@@ -15,6 +15,7 @@ import {
   relayoutVisible,
   graphToElements,
   stripUnplaced,
+  withoutUnplaced,
 } from '../src/visual-app/graph-canvas.js'
 import { buildRouteMap } from '../src/visual-app/edge-routes.js'
 import { installLayoutEngine } from '../src/visual-app/elk-layout.js'
@@ -501,6 +502,180 @@ describe('a rebuild keeps the previous drawing until the layout lands (#726)', (
     await w.refresh({ nodes: [...IDS, 'f'], edges: [] })
     expect(it_.hold.calls).toBe(calls)
     expect(unplacedIds(cy)).toEqual([])
+  })
+})
+
+describe('a box new to the view, shown by the answer that follows the rebuild (#726)', () => {
+  // The standing answer predates the new box, so the rebuild hides it; the next
+  // answer shows it while the layout is still out.
+  const NESTED: Spec = {
+    nodes: ['k', ['p1', 'k'], ['p2', 'k'], 'o', 'q'],
+    edges: [['po', 'p1', 'o']],
+  }
+  const OLD = ['k', 'p1', 'p2', 'o', 'q', 'po']
+  const boxOf = (cy: cytoscape.Core, id: string) => {
+    const box = cy.getElementById(id).boundingBox({ includeLabels: false })
+    return [box.x1, box.y1, box.x2, box.y2].map(Math.round)
+  }
+  const setup = async () => {
+    const it_ = engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(NESTED)
+    w.state.matched = OLD
+    w.filter()
+    await w.lay()
+    return { it_, cy, w }
+  }
+
+  it('a new part of a placed container waits inside its siblings, the container box is the one it had, and it is not painted', async () => {
+    const { it_, cy, w } = await setup()
+    const before = boxOf(cy, 'k')
+    const placed = at(cy)
+    it_.hold.on = true
+    const first = w.refresh({ nodes: [...NESTED.nodes, ['p3', 'k']], edges: NESTED.edges })
+    expect(cy.getElementById('p3').visible()).toBe(false)
+    const second = w.answer([...OLD, 'p3'])
+    const p3 = cy.getElementById('p3')
+    expect(p3.visible()).toBe(true)
+    expect(p3.hasClass(UNPLACED)).toBe(true)
+    expect(painted(cy).map((node) => node.id())).not.toContain('p3')
+    // The mean of its two siblings, so inside their hull.
+    expect(p3.position()).toEqual({
+      x: (placed.p1!.x + placed.p2!.x) / 2,
+      y: (placed.p1!.y + placed.p2!.y) / 2,
+    })
+    expect(boxOf(cy, 'k')).toEqual(before)
+    for (const id of ['p1', 'p2', 'o', 'q']) expect(cy.getElementById(id).position()).toEqual(placed[id])
+    it_.asked[0]!.resolve()
+    await first
+    it_.asked[1]!.resolve()
+    await second
+    expect(unplacedIds(cy)).toEqual([])
+    expect(painted(cy).map((node) => node.id())).toContain('p3')
+  })
+
+  it('a new top-level box waits at the mean of everything placed, inside the drawing', async () => {
+    const { it_, cy, w } = await setup()
+    const placed = at(cy)
+    it_.hold.on = true
+    const first = w.refresh({ nodes: [...NESTED.nodes, 'n'], edges: NESTED.edges })
+    const second = w.answer([...OLD, 'n'])
+    const n = cy.getElementById('n')
+    expect(n.hasClass(UNPLACED)).toBe(true)
+    const leaves = ['p1', 'p2', 'o', 'q', 'k']
+    const xs = leaves.map((id) => placed[id]!.x)
+    const ys = leaves.map((id) => placed[id]!.y)
+    expect(n.position().x).toBeGreaterThanOrEqual(Math.min(...xs))
+    expect(n.position().x).toBeLessThanOrEqual(Math.max(...xs))
+    expect(n.position().y).toBeGreaterThanOrEqual(Math.min(...ys))
+    expect(n.position().y).toBeLessThanOrEqual(Math.max(...ys))
+    expect(n.position()).not.toEqual({ x: 0, y: 0 })
+    it_.asked[0]!.resolve()
+    await first
+    it_.asked[1]!.resolve()
+    await second
+    expect(unplacedIds(cy)).toEqual([])
+  })
+
+  it('a new container with new parts waits as one point, unpainted, and every part and the container are placed together', async () => {
+    const { it_, cy, w } = await setup()
+    const placed = at(cy)
+    it_.hold.on = true
+    const spec: Spec = { nodes: [...NESTED.nodes, 'nk', ['n1', 'nk'], ['n2', 'nk']], edges: NESTED.edges }
+    const first = w.refresh(spec)
+    const second = w.answer([...OLD, 'nk', 'n1', 'n2'])
+    expect(unplacedIds(cy)).toEqual(['n1', 'n2', 'nk'])
+    const spot = cy.getElementById('n1').position()
+    expect(cy.getElementById('n2').position()).toEqual(spot)
+    expect(spot).not.toEqual({ x: 0, y: 0 })
+    for (const id of ['p1', 'p2', 'o', 'q']) expect(cy.getElementById(id).position()).toEqual(placed[id])
+    it_.asked[0]!.resolve()
+    await first
+    it_.asked[1]!.resolve()
+    await second
+    expect(unplacedIds(cy)).toEqual([])
+    expect(spots(cy)).toBe(8)
+  })
+
+  it('fifty new boxes wait unpainted, none moves an old box, and all are placed by the one layout', async () => {
+    const { it_, cy, w } = await setup()
+    const placed = at(cy)
+    const before = boxOf(cy, 'k')
+    const fresh = Array.from({ length: 50 }, (_, i) => `x${i}`)
+    it_.hold.on = true
+    const first = w.refresh({ nodes: [...NESTED.nodes, ...fresh], edges: NESTED.edges })
+    const calls = it_.hold.calls
+    const second = w.answer([...OLD, ...fresh])
+    expect(unplacedIds(cy)).toEqual([...fresh].sort())
+    expect(painted(cy)).toHaveLength(5)
+    for (const id of ['p1', 'p2', 'o', 'q']) expect(cy.getElementById(id).position()).toEqual(placed[id])
+    expect(boxOf(cy, 'k')).toEqual(before)
+    it_.asked[0]!.resolve()
+    await first
+    it_.asked[it_.asked.length - 1]!.resolve()
+    await second
+    expect(it_.hold.calls).toBe(calls + 1)
+    expect(unplacedIds(cy)).toEqual([])
+    expect(painted(cy)).toHaveLength(55)
+    expect(spots(cy)).toBe(55)
+  })
+
+  it('a box the answer never shows stays where a rebuild leaves it, on the origin, unmarked and unmoved', async () => {
+    const { it_, cy, w } = await setup()
+    it_.hold.on = true
+    const first = w.refresh({ nodes: [...NESTED.nodes, 'h', 'n'], edges: NESTED.edges })
+    const second = w.answer([...OLD, 'n'])
+    expect(cy.getElementById('h').visible()).toBe(false)
+    expect(cy.getElementById('h').position()).toEqual({ x: 0, y: 0 })
+    expect(cy.getElementById('h').hasClass(UNPLACED)).toBe(false)
+    it_.asked[0]!.resolve()
+    await first
+    it_.asked[1]!.resolve()
+    await second
+    expect(cy.getElementById('h').position()).toEqual({ x: 0, y: 0 })
+    expect(unplacedIds(cy)).toEqual([])
+  })
+
+  it('a box carried to its place that the answer hides goes back to the origin, as a rebuild leaves it; after the landing a hide moves nothing', async () => {
+    const { it_, cy, w } = await setup()
+    it_.hold.on = true
+    const first = w.refresh(NESTED)
+    expect(cy.getElementById('q').position()).not.toEqual({ x: 0, y: 0 })
+    const second = w.answer(OLD.filter((id) => id !== 'q'))
+    expect(cy.getElementById('q').visible()).toBe(false)
+    expect(cy.getElementById('q').position()).toEqual({ x: 0, y: 0 })
+    it_.asked[0]!.resolve()
+    await first
+    it_.asked[1]!.resolve()
+    await second
+    // The window is closed: a hide now is the filter's, and keeps the place.
+    it_.hold.on = false
+    await w.answer(OLD)
+    const placed = cy.getElementById('p1').position()
+    await w.answer(OLD.filter((id) => id !== 'p1'))
+    expect(cy.getElementById('p1').visible()).toBe(false)
+    expect(cy.getElementById('p1').position()).toEqual(placed)
+  })
+
+  it('the export leaves the unplaced out of the photograph\'s bounds, and puts them back', async () => {
+    const { it_, cy, w } = await setup()
+    const drawing = cy.elements().boundingBox()
+    it_.hold.on = true
+    const first = w.refresh({ nodes: [...NESTED.nodes, 'n'], edges: NESTED.edges })
+    const second = w.answer([...OLD, 'n'])
+    // Far from the drawing, so the bounds would show it.
+    cy.getElementById('n').position({ x: 5000, y: 5000 })
+    expect(cy.elements().boundingBox().x2).toBeGreaterThan(drawing.x2 + 1000)
+    const inside = withoutUnplaced(cy, () => cy.elements().boundingBox())
+    expect(inside.x2).toBeLessThan(drawing.x2 + 100)
+    expect(inside.y2).toBeLessThan(drawing.y2 + 100)
+    expect(cy.getElementById('n').visible()).toBe(true)
+    expect(cy.getElementById('n').hasClass(UNPLACED)).toBe(true)
+    it_.asked[0]!.resolve()
+    await first
+    it_.asked[1]!.resolve()
+    await second
   })
 })
 
@@ -1022,6 +1197,10 @@ describe('the effects and the layout run are wired as the plan says (#726)', () 
     expect(call).toBeGreaterThan(at)
     expect(SOURCE.slice(at, call)).not.toContain('}')
     expect(SOURCE.lastIndexOf('applyFilter(cyRef.current, matchedIds, quickFilterText)', at)).toBeGreaterThan(-1)
+  })
+
+  it('the photograph is taken without the unplaced boxes', () => {
+    expect(SOURCE).toContain("withoutUnplaced(cy, () => cy.png({ full: true, scale: 2, bg: '#ffffff' }))")
   })
 
   it('both rebuild sites hand the record\'s pins for the picture on screen, and no view means no pins', () => {

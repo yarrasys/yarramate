@@ -1151,13 +1151,17 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   While a layout is being asked for, a `refresh()`, a commit that redraws the
   canvas and a fold or unfold keep every box where it was on screen, with its
   edges routed as they were, and the layout moves them when it answers: no
-  frame in between shows the boxes stacked at the origin. A box that is new to
-  the canvas, with no place in the arrangement record and none on screen, is
-  not drawn until the layout places it, its edges with it, and a click where
-  it waits reaches what is underneath. A first open draws nothing until its
-  first layout has placed the boxes. `fit()`, the Fit button and a resize refit
-  frame what is placed; with nothing placed they do nothing, and Export PNG
-  photographs what is drawn. A box the arrangement record pins is drawn at its
+  frame in between shows the boxes stacked at the origin, and the frames are
+  the previous drawing. A box that is new to the canvas, with no place in the
+  arrangement record and none on screen, is not drawn until the layout places
+  it, its edges with it, and a click where it waits reaches what is
+  underneath; it waits among its placed siblings, so a new part of a container
+  does not stretch the container. A first open draws nothing until its first
+  layout has placed the boxes. `fit()`, the Fit button and a resize refit
+  frame what is placed (the boxes waiting for a place are not counted); with
+  nothing placed they do nothing. Export PNG photographs what is drawn, the
+  boxes still waiting left out. A layout engine that never answers leaves the
+  boxes that wait for it unpainted. A box the arrangement record pins is drawn at its
   pinned place straight away, a box dropped but not yet saved included, and the
   layout leaves it there.
   A first open, a switch of view, a change of Direction or

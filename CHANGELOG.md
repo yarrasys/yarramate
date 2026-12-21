@@ -21,13 +21,22 @@ it lands. A box with no place in either, a new subject or a renamed one, is not
 drawn until the layout places it, with its edges, and takes no pointer events
 meanwhile. A first open draws nothing until its first layout has placed the
 boxes, where it used to show the stack at the corner of the canvas. A box the
-filter hides when the canvas is rebuilt stays on the origin as before, and one
-that the next filter answer shows waits with the others until the layout that
-answer asks for has placed it. What a
-layout computes, the viewport rules of 1.50.0, the drop hold and what a save
+filter hides when the canvas is rebuilt stays on the origin as before. A box
+that the next filter answer shows (a subject new to the view is hidden at the
+rebuild, because the standing answer predates it) waits unpainted among its
+placed siblings, or at the mean of the drawing when it has none, so a new part
+of a container does not stretch the container to the origin, until the layout
+that answer asks for has placed it. The photograph Export PNG takes leaves the
+boxes still waiting out of its bounds, so it has no blank margin for them. What
+a layout computes, the viewport rules of 1.50.0, the drop hold and what a save
 writes are unchanged. No second layout is asked for. The two further frames a
 first open still shows (the whole model, then the view's boxes at those places)
 are not part of this change.
+
+Known: a layout engine that never answers leaves the boxes that wait for it
+unpainted for good, where it used to leave the stack drawn. An engine that
+throws is fine: the boxes are drawn where they are, as before. The next change
+bounds the wait.
 
 ## 1.50.0
 

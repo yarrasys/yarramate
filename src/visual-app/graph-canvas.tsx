@@ -55,7 +55,7 @@ import {
   type Folds,
   type Picture,
 } from './arrangements.js'
-import { UNPLACED, UNPLACED_OPACITY, mergePlaces, withPlaces, type Places } from './places.js'
+import { UNPLACED, UNPLACED_OPACITY, mergePlaces, parkedAt, withPlaces, type Parkable, type Places } from './places.js'
 import {
   applyEdgeRoutes,
   applySavedRoutes,
@@ -1509,13 +1509,68 @@ export function markUnplaced(cy: Core, ids: ReadonlySet<string>): void {
 }
 
 /**
- * A filter answer that shows a box the rebuild left with no place: it waits
- * with the others, and the layout that answer asks for places it (#726). Called
+ * A filter answer that arrives while a rebuild's layout is out (#726). Called
  * only where a layout is asked for right after, so the class has a run to end it.
+ *
+ * - A box the answer shows that the rebuild left with no place is parked where
+ *   `withPlaces` parks a box with no place (among its placed siblings, so the
+ *   box around them does not stretch to the origin) and marked, and the layout
+ *   that answer asks for places it.
+ * - A box the answer hides goes back to the origin, where a rebuild has always
+ *   left a box no frame draws: a place it was only carried to would reach the
+ *   record, and the window is the rebuild's, not the filter's.
+ *
+ * Outside such a window (no rebuild waiting on its layout) it does nothing.
  */
 export function markWaiting(cy: Core): void {
   const waiting = cy.scratch(NO_PLACE) as ReadonlySet<string> | undefined
-  if (waiting !== undefined) markUnplaced(cy, waiting)
+  if (waiting === undefined) return
+  cy.nodes()
+    .filter((node) => !node.visible() && !node.isParent())
+    .forEach((node) => {
+      const { x, y } = node.position()
+      if (x !== 0 || y !== 0) node.position({ x: 0, y: 0 })
+    })
+  const shown = cy
+    .nodes()
+    .filter((node) => waiting.has(node.id()) && node.visible() && !node.isParent() && !node.hasClass(UNPLACED))
+  if (shown.nonempty()) {
+    const placed = new Map<string, { x: number; y: number }>()
+    const boxes: Parkable[] = []
+    cy.nodes()
+      .filter((node) => node.visible())
+      .forEach((node) => {
+        const parent = node.parent()
+        boxes.push({ id: node.id(), parent: parent.nonempty() ? parent.first().id() : null })
+        if (!waiting.has(node.id()) && !node.hasClass(UNPLACED)) {
+          const { x, y } = node.position()
+          placed.set(node.id(), { x, y })
+        }
+      })
+    const showing = new Set(shown.map((node) => node.id()))
+    // Every spot is worked out before any box moves: a box parked here is not
+    // a sibling another is parked among.
+    const spots = boxes.filter((box) => showing.has(box.id)).map((box) => [box.id, parkedAt(box, boxes, placed)] as const)
+    for (const [id, at] of spots) cy.getElementById(id).position({ x: at.x, y: at.y })
+  }
+  markUnplaced(cy, waiting)
+}
+
+/**
+ * Runs `read` with the boxes that have no place left out of the drawing, the
+ * way `display: none` leaves them out (#726): a photograph of the canvas takes
+ * the bounds of every element that is not display-none, and an invisible box
+ * parked at the origin would put a blank margin round the picture.
+ */
+export function withoutUnplaced<T>(cy: Core, read: () => T): T {
+  const parked = cy.elements(`.${UNPLACED}`)
+  if (parked.empty()) return read()
+  parked.style('display', 'none')
+  try {
+    return read()
+  } finally {
+    parked.style('display', 'element')
+  }
 }
 
 /**
@@ -2804,7 +2859,7 @@ function GraphCanvasDrawing({
     // pasted onto a dark surface with transparent gaps is not a picture of
     // what was on screen.
     onCanvasReadyRef.current?.(
-      () => cy.png({ full: true, scale: 2, bg: '#ffffff' }),
+      () => withoutUnplaced(cy, () => cy.png({ full: true, scale: 2, bg: '#ffffff' })),
       () => framingRef.current?.fitAndRemember(),
       // `saveLayout()` (#642): through the same send a drop's save goes
       // through, for the picture on screen when it is called.

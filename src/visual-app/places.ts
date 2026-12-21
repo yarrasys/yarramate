@@ -48,13 +48,36 @@ export function mergePlaces(
   return merged
 }
 
-const meanOf = (spots: readonly Place[]): Place | null =>
+export const meanOf = (spots: readonly Place[]): Place | null =>
   spots.length === 0
     ? null
     : {
         x: spots.reduce((sum, at) => sum + at.x, 0) / spots.length,
         y: spots.reduce((sum, at) => sum + at.y, 0) / spots.length,
       }
+
+/** A box to park, with the container it is in. */
+export interface Parkable {
+  readonly id: string
+  readonly parent: string | null
+}
+
+/**
+ * Where a box with no place waits (#726): at the mean of its placed siblings (a
+ * mean of centres lies inside their hull, so the box around them does not
+ * stretch), else at its container's place, else at the mean of everything
+ * placed, else at the origin. `places` holds only boxes that really are placed.
+ */
+export function parkedAt(box: Parkable, boxes: readonly Parkable[], places: Places): Place {
+  const placedOf = (among: readonly Parkable[]): Place[] =>
+    among.flatMap((other) => {
+      const at = places.get(other.id)
+      return at === undefined ? [] : [at]
+    })
+  const siblings = meanOf(placedOf(boxes.filter((other) => other.parent === box.parent && other.id !== box.id)))
+  const container = box.parent === null ? undefined : places.get(box.parent)
+  return siblings ?? container ?? meanOf(placedOf(boxes)) ?? { x: 0, y: 0 }
+}
 
 /**
  * Gives every node definition a position, and says which ones have no place.
@@ -76,20 +99,12 @@ export function withPlaces(
   const containerOf = (definition: ElementDefinition): string | null =>
     typeof definition.data.parent === 'string' ? definition.data.parent : null
   const partsOf = new Map<string | null, string[]>()
-  for (const definition of nodes) {
-    const parent = containerOf(definition)
-    const held = partsOf.get(parent)
-    if (held === undefined) partsOf.set(parent, [idOf(definition)])
-    else held.push(idOf(definition))
+  const boxes: Parkable[] = nodes.map((definition) => ({ id: idOf(definition), parent: containerOf(definition) }))
+  for (const box of boxes) {
+    const held = partsOf.get(box.parent)
+    if (held === undefined) partsOf.set(box.parent, [box.id])
+    else held.push(box.id)
   }
-  const placedOf = (ids: readonly string[] | undefined): Place[] =>
-    (ids ?? []).flatMap((id) => {
-      const at = places.get(id)
-      return at === undefined ? [] : [at]
-    })
-  const everyone = meanOf(
-    placedOf(nodes.map((definition) => idOf(definition))),
-  )
 
   const unplaced = new Set<string>()
   const settled = new Map<string, boolean>()
@@ -115,10 +130,7 @@ export function withPlaces(
     const own = places.get(id)
     if (own !== undefined) return { ...definition, position: { x: own.x, y: own.y } }
     if (lacksAPlace(id, new Set())) unplaced.add(id)
-    const parent = containerOf(definition)
-    const siblings = meanOf(placedOf(partsOf.get(parent)?.filter((other) => other !== id)))
-    const container = parent === null ? undefined : places.get(parent)
-    const parked: Place = siblings ?? container ?? everyone ?? { x: 0, y: 0 }
+    const parked = parkedAt({ id, parent: containerOf(definition) }, boxes, places)
     return { ...definition, position: { x: parked.x, y: parked.y } }
   })
   return { elements, unplaced }
