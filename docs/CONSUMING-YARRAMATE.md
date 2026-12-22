@@ -1187,7 +1187,14 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   unless the reviewer moved the viewport after the clear; that later pan or
   zoom stays, rescued if it would show nothing. At the bound, waiting boxes are
   revealed where they stand and visibility is checked again, even without an
-  answer. Saved pins stay in force; unsaved places may change. With no filtered
+  answer. A box already at a bad place and still matching a new filter stays
+  drawn there until landing. Retyping during the wait can leave a newly matching
+  box unpainted until landing or the bound. A clear interrupted by another
+  filter or picture does not count as whole; the next own clear repairs.
+  A whole landing applies saved pins. Unsaved places may change, including a read-only
+  viewer's drag since the filtered refresh, even with an all-matching filter.
+  The fact is per canvas: another view's whole landing consumes it, so returning
+  to the earlier view under a filter does not repair it. With no filtered
   rebuild and a whole-view landing already behind it, a clear behaves as
   before. `fit()` frames what is visible the way the "Fit diagram" button does, and a later resize refits
   that framing too. Every fit keeps the drawing clear of the "Saved layout in
@@ -1232,7 +1239,8 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
     quick filter, clearing it runs one whole-view layout (#729): a narrow drawing and older whole places
     cannot safely be combined. Saved pins stay in force, while unsaved places
     may change. Returning boxes wait unpainted for the landing or the existing
-    3-second bound; survivors stay drawn. A clear sends no save or sidecar write.
+    3-second bound; survivors stay drawn. A clear sends no save or sidecar write;
+    an already scheduled drag save can still write before or after the landing.
     A `false` changes nothing the editor holds, including when the send itself
     throws or goes nowhere: the view is not pinned, a drag still waiting is
     still queued, and the boxes you moved are still marked as not yet written.

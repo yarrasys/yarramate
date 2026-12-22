@@ -169,7 +169,9 @@ const world = (cy: cytoscape.Core, picture: Picture = A) => {
     const before = state.quick
     state.quick = next
     filter()
-    return clearQuickFilter(cy, before, next, state.picture, arrangements, 'top-down', 'layered', true, framing, survivors)
+    const picture = state.picture
+    return clearQuickFilter(cy, before, next, picture, arrangements, 'top-down', 'layered', true, framing, survivors,
+      () => state.quick.trim() === '' && state.picture.own && state.picture.viewId === picture.viewId)
   }
   return { arrangements, state, filter, pins, open, lay, refresh, answer, retype, framing }
 }
@@ -1916,6 +1918,30 @@ describe('the whole drawing after a filtered rebuild (#729, #732)', () => {
     expect(hasFilteredRebuild(cy)).toBe(false)
   })
 
+  it('whitespace in a rebuild is not a filtered rebuild, even before its answer', async () => {
+    const { it_, cy, w } = await setup()
+    await w.retype(' \t ')
+    it_.hold.on = true
+    const run = w.refresh(TWO)
+    expect(hasFilteredRebuild(cy)).toBe(false)
+    it_.asked[0]!.resolve()
+    await run
+  })
+
+  it('returning leaves are parked among survivors before the wait can reveal them', async () => {
+    const { it_, cy, w } = await setup()
+    await w.retype('b')
+    await w.refresh(TWO)
+    it_.hold.on = true
+    const run = w.retype('')
+    expect(cy.getElementById('a').position()).toEqual(cy.getElementById('b').position())
+    expect(unplacedIds(cy)).toEqual(['a'])
+    vi.advanceTimersByTime(REVEAL_AFTER_MS)
+    expect(inView(cy)).toBe(2)
+    it_.asked[0]!.resolve()
+    await run
+  })
+
   it('saved pins apply at the whole landing', async () => {
     const { cy, w } = await setup()
     expect(w.arrangements.pinWhole('A')).toBe(true)
@@ -1925,5 +1951,91 @@ describe('the whole drawing after a filtered rebuild (#729, #732)', () => {
     expect(await w.retype('')).toBe(true)
     expect(at(cy)).toEqual(pins)
     expect(centres(cy)).toBe(2)
+  })
+})
+
+describe('interrupted quick-filter clear (#732)', () => {
+  afterEach(() => vi.useRealTimers())
+  const init = async () => {
+    vi.useFakeTimers()
+    const it_ = engine(), cy = canvas(), w = world(cy)
+    const spec: Spec = { nodes: ['x', 'y', 'z'] }
+    w.open(spec)
+    cy.nodes().forEach((node) => { node.data('wrapLabel', node.id()) })
+    await w.lay()
+    return { it_, cy, w, spec }
+  }
+
+  it('mine: new empty rebuild supersedes old whole answer', async () => {
+    const { it_, cy, w, spec } = await init()
+    const timers = vi.getTimerCount()
+    it_.hold.on = true
+    const old = w.refresh(spec)
+    await w.retype('nothing')
+    await w.refresh({ nodes: [...spec.nodes, 'addition'] })
+    expect(vi.getTimerCount()).toBe(timers) // the empty path still ends its wait
+    expect(hasFilteredRebuild(cy)).toBe(true)
+    it_.asked[0]!.resolve()
+    await old
+    expect(hasFilteredRebuild(cy)).toBe(true)
+    it_.hold.on = false
+    expect(await w.retype('')).toBe(true)
+    expect(cy.getElementById('addition').position().x).not.toEqual(0)
+  })
+
+  it('mine: a pin hidden during a clear survives the next clear', async () => {
+    const { it_, cy, w, spec } = await init()
+    const moved = { x: 777, y: 888 }
+    cy.getElementById('y').position(moved)
+    w.arrangements.dropped('A', { y: moved }, new Set(), boxInfoOf(cy))
+    await w.retype('y')
+    await w.refresh(spec)
+    expect(cy.getElementById('y').position()).toEqual(moved)
+    it_.hold.on = true
+    const run = w.retype('')
+    await w.retype('z')
+    it_.asked[0]!.resolve()
+    await run
+    expect(hasFilteredRebuild(cy)).toBe(true)
+    it_.hold.on = false
+    await w.retype('')
+    expect(w.arrangements.pins('A')!.positions.y).toEqual(moved)
+    expect(cy.getElementById('y').position()).toEqual(moved)
+  })
+
+  it.each([{ viewId: 'A', own: false }, { viewId: 'B', own: true }])('a clear landing over a changed picture does not consume the fact: %j', async (picture) => {
+    const { it_, cy, w, spec } = await init()
+    await w.retype('y')
+    await w.refresh(spec)
+    it_.hold.on = true
+    const run = w.retype('')
+    w.state.picture = picture
+    it_.asked[0]!.resolve()
+    await run
+    expect(hasFilteredRebuild(cy)).toBe(true)
+  })
+
+  it('an empty fold keeps the viewport and asks for no layout as before', async () => {
+    const { it_, cy, w } = await init()
+    await w.retype('nothing')
+    const viewport = { zoom: cy.zoom(), pan: { ...cy.pan() } }
+    const calls = it_.hold.calls
+    const placed = at(cy)
+    await relayoutAfterFold(cy, 'top-down', 'layered', true, 'y')
+    expect({ zoom: cy.zoom(), pan: cy.pan() }).toEqual(viewport)
+    expect(at(cy)).toEqual(placed)
+    expect(it_.hold.calls).toBe(calls)
+  })
+
+  it('an empty run also supersedes the older fold anchor', async () => {
+    const { it_, cy, w, spec } = await init()
+    it_.hold.on = true
+    const old = relayoutAfterFold(cy, 'top-down', 'layered', true, 'y', undefined, { x: -1000, y: -1000 })
+    await w.retype('nothing')
+    await w.refresh(spec)
+    const pan = { ...cy.pan() }
+    it_.asked[0]!.resolve()
+    expect(await old).toBe(false)
+    expect(cy.pan()).toEqual(pan)
   })
 })

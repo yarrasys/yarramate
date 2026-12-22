@@ -1754,6 +1754,10 @@ async function runLayout(
 ): Promise<void> {
   const cy: Core = 'elements' in eles ? eles : eles.cy()
   const collection = 'elements' in eles ? eles.elements() : eles
+  // Even an empty replacement supersedes an older layout and its fold anchor.
+  const generation =
+    ((cy.scratch(LAYOUT_GENERATION) as number | undefined) ?? 0) + 1
+  cy.scratch(LAYOUT_GENERATION, generation)
   if (collection.nodes().empty()) {
     // Nothing is drawn, so no run follows to end what a rebuild left waiting (#726).
     endWait(cy)
@@ -1764,9 +1768,6 @@ async function runLayout(
   const forLayout = degenerate.empty()
     ? collection
     : collection.difference(degenerate)
-  const generation =
-    ((cy.scratch(LAYOUT_GENERATION) as number | undefined) ?? 0) + 1
-  cy.scratch(LAYOUT_GENERATION, generation)
   // Reported in a `finally`: a layout that threw after it had placed the boxes
   // (routing refusing a graph) still placed them, and what is on screen is what
   // the record is told. A run that was superseded, or that failed before it
@@ -2288,6 +2289,7 @@ export function arrangementTicket(
   arrangements: Arrangements,
   picture: Picture,
   quickFilterText: string,
+  stillWhole: () => boolean = () => true,
 ): LayoutTicket {
   // A quick filter that says nothing hides nothing (`applyFilter` trims it), so
   // it is no narrowing for the record either (#662).
@@ -2297,7 +2299,8 @@ export function arrangementTicket(
   return {
     pins: () => (picture.viewId === '' ? null : arrangements.pins(picture.viewId)),
     landed: (placed, ids) => {
-      if (!whole || picture.viewId === '') return
+      // A clear interrupted by another filter or picture has not placed the whole view.
+      if (!whole || picture.viewId === '' || !stillWhole()) return
       cy.removeScratch(FILTERED_REBUILD)
       arrangements.placed(
         picture.viewId,
@@ -2353,6 +2356,7 @@ export async function clearQuickFilter(
   showKindLabels: boolean,
   framing: { current: FramingTracker | null },
   survivors: Places,
+  stillWhole: () => boolean = () => true,
 ): Promise<boolean> {
   if (!layOutOnFilterCleared(before, after, picture, arrangements.laid(picture.viewId), hasFilteredRebuild(cy))) {
     framing.current?.fitAndRemember()
@@ -2370,7 +2374,7 @@ export async function clearQuickFilter(
   startWait(cy, { places: survivors, unplaced, held }, () => rescueIfOffScreen(cy))
   markWaiting(cy)
   await relayoutVisible(cy, direction, mode, showKindLabels,
-    arrangementTicket(cy, arrangements, picture, after),
+    arrangementTicket(cy, arrangements, picture, after, stillWhole),
     () => framingIsOurs({ zoom: cy.zoom(), pan: cy.pan() }, viewport) ? 'frame' : 'rescue',
   )
   return true
@@ -3467,9 +3471,11 @@ function GraphCanvasDrawing({
     } else if (quickFilterChanged) {
       // Held props defer this until release (#667). A filtered rebuild needs
       // one coherent whole layout; a keystroke with no such work only refits.
+      const picture = pictureRef.current
       void clearQuickFilter(
-        cyRef.current, quickBefore, quickFilterText, pictureRef.current,
+        cyRef.current, quickBefore, quickFilterText, picture,
         arrangements, direction, layout, showKindLabels, framingRef, survivors,
+        () => quickFilterTextRef.current.trim() === '' && pictureRef.current.own && pictureRef.current.viewId === picture.viewId,
       )
     }
   }, [matchedIds, quickFilterText, graph, direction, layout])

@@ -16,6 +16,7 @@ import {
   layOutOnFilterCleared,
   clearQuickFilter,
   placesOnScreen,
+  rebuildElements,
   trackFraming,
   relayoutVisible,
   type DragSaveHandle,
@@ -1703,10 +1704,29 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     const before = w.state.quick
     w.state.quick = next
     applyFilter(cy, null, next)
-    return clearQuickFilter(cy, before, next, w.state.picture, w.arrangements, w.state.direction, 'layered', true, w.framing, survivors)
+    const picture = w.state.picture
+    return clearQuickFilter(cy, before, next, picture, w.arrangements, w.state.direction, 'layered', true, w.framing, survivors,
+      () => w.state.quick.trim() === '' && w.state.picture.own && w.state.picture.viewId === picture.viewId)
   }
   const distinct = (cy: cytoscape.Core) =>
     new Set(cy.nodes().map((node) => `${node.position('x')},${node.position('y')}`)).size
+
+  it('a no-match rebuild and clear still allow the next drag save', async () => {
+    gridEngine()
+    const cy = canvas(), w = world(cy)
+    await w.lay()
+    const definitions = cy.nodes().map((node) => ({ group: 'nodes' as const, data: { ...node.data() } }))
+    await retype(w, cy, 'nothing')
+    rebuildElements(cy, definitions, undefined, () => applyFilter(cy, null, w.state.quick), w.state.quick)
+    await w.lay()
+    expect(await retype(w, cy, '')).toBe(true)
+    w.drop('c', 777, 888)
+    w.handle.flush()
+    expect(w.sent).toHaveLength(1)
+    expect(w.sent[0]!.positions.c).toEqual({ x: 777, y: 888 })
+    expect(Object.keys(w.sent[0]!.positions).sort()).toEqual(IDS)
+    w.handle.dispose()
+  })
 
   it('review: a saved view opened under a filter can be saved after clear', async () => {
     gridEngine()

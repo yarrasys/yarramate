@@ -256,6 +256,7 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
 
   it('the quick-filter effect snapshots survivors before applying the clear and delegates its behaviour', () => {
     const effect = SOURCE.slice(at('const survivors = quickFilterTextRef.current'), at('// Discard the saved layout of the view on screen'))
+    expect(effect.indexOf('placesOnScreen(cyRef.current)')).toBeGreaterThanOrEqual(0)
     expect(effect.indexOf('placesOnScreen(cyRef.current)')).toBeLessThan(effect.indexOf('applyFilter(cyRef.current'))
     expect(effect).toContain('void clearQuickFilter(')
     expect(effect).toContain('framingRef, survivors,')

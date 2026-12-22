@@ -226,12 +226,20 @@ once. Rebuilds include a commit, unfold and first construction. One canvas fact
 remembers the filtered rebuild, set before its layout waits and cleared when a
 whole own-picture layout lands. A narrow drawing and older whole-view places
 cannot be stitched together: they can assign the same slot to different boxes.
+A clear whose landing is now filtered or no longer the same whole own picture
+reports no whole arrangement and does not consume the fact. Its next own clear
+repairs. An empty rebuild supersedes older answers too. This fact is per canvas:
+another view's whole landing consumes it, so returning to an earlier view under
+a filter does not repair that view.
 The first-layout exception remains: a view that has not had a whole own-picture
 layout in this editor also runs once on clear, even with a complete saved file.
 A file is not a landing and cannot make `saveLayout()` ready by itself.
 
-Saved pins apply at the landing as always; unsaved places may change. The
-sidecar is unchanged and a clear sends no save. Typing still runs no layout,
+A whole landing applies saved pins; unsaved places may change. The
+clear sends no save; an already scheduled drag save can still write before or
+after its landing. Unsaved places include a read-only viewer's drag since the
+filtered refresh, even with an all-matching filter: that drag can move back to
+its automatic place. Typing alone still runs no layout,
 and an edited query or focus picture is not the view's own and does not take
 this path. With no filtered rebuild and a whole-view landing already behind
 it, a clear behaves as before, including after a Direction or Layout change
@@ -244,7 +252,11 @@ blank until the landing, or the existing 3-second bound. The landing frames the
 whole view unless the viewport changed after the clear. A later pan or zoom is
 kept, rescued if it would show nothing (#636). At the bound, waiting boxes are
 revealed where they stand and the same visibility check runs, even without an
-answer. This rescue belongs to the clear; refresh keep rules are unchanged.
+answer. A survivor already at a bad place after retyping stays drawn there
+until landing. A newly matching waiting box can also stay unpainted after a
+retype until landing or the bound. Working-engine measurements of 22 to 53 ms
+on the 14-box fixture are samples, not a bound. This rescue belongs to the
+clear; refresh keep rules are unchanged.
 
 **Amended after #670.** Older asks are no longer forgotten outright when a newer
 one is answered first: the last 8 passed over are remembered, with their query,

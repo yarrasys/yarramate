@@ -13,17 +13,26 @@ whole in this editor also runs once on clear, even with a complete saved file.
 An edited query or a focus picture does not take this path.
 
 Between the clear and the landing, the survivors stay drawn where they are;
-the boxes the clear brings back wait unpainted. With no survivor the canvas
-stays blank until the answer, or until the existing 3-second bound reveals
-what is there. On the 14-box fixture with a working engine and no added delay,
-the first drawn frame followed the clear in 28 to 45 ms over six runs across
-Chromium and WebKit. The landing frames the whole drawing unless a pan or zoom
-was made after the clear; that later viewport is kept, rescued if it shows nothing.
-At the bound the waiting boxes are revealed and the same visibility check runs,
-even without an answer. Saved pins remain in force, unsaved places may change,
-and the clear sends no save or sidecar write. Typing still lays out and writes
-nothing. With no filtered rebuild and a whole layout already behind it, a clear
-behaves as before.
+boxes hidden immediately before the clear wait unpainted. With no survivor,
+the canvas stays blank until the answer or the existing 3-second bound. A
+survivor already at a bad place after retyping stays drawn there until landing.
+Retyping during the wait can also leave a newly matching box unpainted until
+landing or the bound. Measured samples on the 14-box fixture with a working
+engine and no added delay were 22 to 53 ms across Chromium and WebKit; this is
+a sample, not a time bound. The landing frames the whole drawing unless a pan
+or zoom was made after clear; that later viewport is kept, rescued if it shows
+nothing. At the bound, waiting boxes are revealed and visibility is checked.
+
+If a clear lands after another filter or picture replaced the whole own one,
+it does not report a whole drawing or consume the fact; the next own clear
+repairs. An empty rebuild also supersedes older answers. A whole landing
+applies saved pins. Unsaved places can change, including a read-only viewer's drag since
+the filtered refresh, even when the filter matched every box. The fact is per
+canvas: another view's whole landing consumes it, so a later return under a
+filter does not repair that earlier view. A clear sends no save; a drag save
+already scheduled can still write, before or after landing. Typing alone lays
+out and writes nothing. With no filtered rebuild and a whole layout already
+behind it, a clear behaves as before.
 
 ### A rebuild of the canvas keeps the previous drawing until the layout answers (#726, part of)
 
