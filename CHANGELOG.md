@@ -6,13 +6,22 @@
 
 **fix:** after a refresh added a box under a quick filter, clearing the filter
 left it and other filter-hidden boxes stacked at the origin. A clear on the
-view's own picture now restores the places the arrangement record holds. If a
-visible leaf has no place, one layout places the missing boxes and frames the
-whole view; those boxes wait unpainted for its answer, with the same 3-second
-bound as a rebuild. With every visible leaf recorded, restoring needs no
-layout. Saved positions stay where they were, the clear sends no save, and
-typing in the filter still lays out and writes nothing. An edited query or a
-focus picture does not take this clear path.
+view's own picture now repairs only positions a rebuild left invalid while
+their boxes were hidden. A layout, restore or drop makes a position valid;
+clearing never restores the record over that newer position. Invalid boxes
+with recorded places are restored, and invalid boxes without places wait
+unpainted for one layout. A view that has not had its first whole-view layout
+in this editor also runs that layout, even with a complete saved file (#662).
+
+If a restore leaves no placed box in view, the clear fits the placed boxes
+immediately. When it asks for a layout, it frames the placed boxes at the clear
+and remembers that framing. Its layout frames only while that framing is still the canvas's;
+a pan or zoom made afterward is kept, rescued if it would show nothing. At the
+existing 3-second bound the waiting boxes are revealed and the same visibility
+check runs, even if no layout answered. Saved pins stay in force, the clear
+sends no save, and typing still lays out and writes nothing. An edited query
+or a focus picture does not take this repair path. Unsaved boxes can still be
+placed by the layout; their positions are not promised fixed.
 
 ### A rebuild of the canvas keeps the previous drawing until the layout answers (#726, part of)
 

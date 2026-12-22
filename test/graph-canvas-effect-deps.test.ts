@@ -254,18 +254,18 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(registration).not.toContain('activeViewIdRef.current')
   })
 
-  it('clearing a filter prepares the record places before the one layout (#662, #729)', () => {
+  it('the quick-filter effect delegates to the behaviour-tested clear branch (#662, #729)', () => {
     const effect = SOURCE.slice(at('const quickBefore = '), at('// Discard the saved layout of the view on screen'))
-    // The text before the change is read before it is overwritten.
     expect(effect.indexOf('const quickBefore = quickFilterTextRef.current')).toBeLessThan(
       effect.indexOf('quickFilterTextRef.current = quickFilterText'),
     )
-    const branch = effect.slice(effect.indexOf('quickFilterChanged &&'), effect.indexOf('framingRef.current?.fitAndRemember()'))
-    expect(branch).toContain('prepareFilterClear(')
-    expect(branch).toContain('arrangements.places(pictureRef.current.viewId)')
-    expect(branch).toContain('relayoutVisible(')
-    expect(branch).toContain('ticketFor(cyRef.current)')
-    // The ticket's own rule is the canvas's: a blank filter hides nothing.
+    const branch = effect.slice(effect.indexOf('} else if (quickFilterChanged)'))
+    expect(branch).toContain('void clearQuickFilter(')
+    for (const argument of ['quickBefore', 'quickFilterText', 'pictureRef.current', 'arrangements', 'framingRef']) {
+      expect(branch).toContain(argument)
+    }
+    // This is only the delegation pin; the branch's decision and framing are
+    // exercised through clearQuickFilter in the record and rebuild worlds.
     expect(SOURCE).toContain("const whole = picture.own && quickFilterText.trim() === ''")
   })
 
@@ -656,15 +656,11 @@ describe('which layout triggers keep the reviewer\'s viewport (#636)', () => {
     expect(SOURCE).not.toContain('graphViewRef')
   })
 
-  it('Discard, Direction, Layout mode, a view switch and the #662 clear pass no answer, so they frame', () => {
+  it('Discard, Direction, Layout mode and a view switch retain their framing rules', () => {
     const discard = callAt(
       SOURCE.indexOf('void relayoutVisible(', SOURCE.indexOf('const discardSavedLayout')) - 0,
     )
     expect(discard).not.toContain('framesWhileOurs')
-    const cleared = callAt(
-      SOURCE.indexOf('void relayoutVisible(', SOURCE.indexOf('prepareFilterClear(\n        cyRef.current,')),
-    )
-    expect(cleared).not.toContain('framesWhileOurs')
     // The only other users of the answer are the graph effect, the filter
     // effect's re-delivered answer and the fold: three, and the definition.
     expect(SOURCE.split(KEEPS).length - 1).toBe(3)

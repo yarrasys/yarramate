@@ -1178,10 +1178,18 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   pinned place straight away, a box dropped but not yet saved included, and the
   layout leaves it there.
   A first open, a switch of view, a change of Direction or
-  Layout mode, Discard and a quick filter cleared on the view's own picture
-  with a visible leaf missing from its arrangement record replace what is
-  drawn, so they re-frame. A clear restores recorded places first; if every
-  visible leaf has one, it needs no layout. `fit()` frames what
+  Layout mode and Discard replace what is drawn, so they re-frame. A quick
+  filter clear repairs only positions a rebuild left invalid while their
+  boxes were hidden; a later layout, restore or drop makes them valid. It
+  restores those with record places and runs one layout for invalid leaves
+  without places, or for the view's first whole-view landing in this editor.
+  If no placed box is in sight after a restore, it fits placed boxes at once.
+  When the clear asks for a layout, it frames the placed boxes immediately
+  and remembers that framing. The landing frames only while it is still the canvas's;
+  a later reviewer pan or zoom stays, rescued if it would show nothing. At the
+  3-second bound the wait reveals its boxes and checks visibility again, even
+  without a layout answer. A clear with no invalid positions and a whole-view
+  landing already behind it runs no layout. `fit()` frames what
   is visible the way the "Fit diagram" button does, and a later resize refits
   that framing too. Every fit keeps the drawing clear of the "Saved layout in
   force" notice while it shows (#666), as it does of the toolbar: no box is
@@ -1220,12 +1228,13 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
     view's own is enough (#662): the layout that follows is the view's, and
     the next call answers `true` with the view still open. If it was first
     opened with a quick filter on, clearing the filter lays the view out once,
-    and the call answers `true` once that layout has landed. The same clear
-    places a box a refresh added while the filter hid it (#729): recorded
-    places are restored before anything paints, and a visible leaf with no
-    record place waits unpainted for the one layout. A clear with every visible
-    leaf recorded runs no layout. Saved positions are never rearranged by the
-    filter, and a clear sends no save or sidecar write. A
+    and the call answers `true` once that layout has landed. A complete saved
+    file does not replace that first landing. The same clear repairs a box a
+    rebuild left invalid while the filter hid it (#729): it restores its record
+    place, or waits unpainted for the one layout when it has none. A position
+    made valid by a layout or a drop is left alone, including an unsaved drag
+    in a viewer. Saved pins stay in force, while unsaved boxes can be placed
+    by a layout. A clear sends no save or sidecar write. A
     `false` changes nothing the editor holds, including when the send itself
     throws or goes nowhere: the view is not pinned, a drag still waiting is
     still queued, and the boxes you moved are still marked as not yet written.

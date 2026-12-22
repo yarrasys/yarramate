@@ -16,6 +16,11 @@ import {
   markWaiting,
   placesOnScreen,
   prepareFilterClear,
+  clearQuickFilter,
+  trackFraming,
+  nothingInView,
+  INVALID_PLACE,
+  recordDrop,
   rebuildElements,
   relayoutAfterFold,
   relayoutVisible,
@@ -26,7 +31,7 @@ import {
 } from '../src/visual-app/graph-canvas.js'
 import { buildRouteMap } from '../src/visual-app/edge-routes.js'
 import { installLayoutEngine } from '../src/visual-app/elk-layout.js'
-import { createArrangements, layoutPayload, type Picture } from '../src/visual-app/arrangements.js'
+import { createArrangements, recordedPlaces, layoutPayload, type Picture } from '../src/visual-app/arrangements.js'
 import { UNPLACED, UNPLACED_OPACITY, mergePlaces, withPlaces, type Places } from '../src/visual-app/places.js'
 import type { CanvasEdge, CanvasGraph, CanvasNode } from '../src/graph-projection.js'
 
@@ -129,6 +134,7 @@ const canvas = (mode: Parameters<typeof buildStylesheet>[5] = 'layered') => {
 
 const world = (cy: cytoscape.Core, picture: Picture = A) => {
   const arrangements = createArrangements()
+  const framing = { current: trackFraming(cy) }
   const state = { picture, matched: null as readonly string[] | null, quick: '' }
   const filter = () => applyFilter(cy, state.matched, state.quick)
   const pins = () =>
@@ -160,7 +166,7 @@ const world = (cy: cytoscape.Core, picture: Picture = A) => {
     markWaiting(cy)
     return lay(mode)
   }
-  return { arrangements, state, filter, pins, open, lay, refresh, answer }
+  return { arrangements, state, filter, pins, open, lay, refresh, answer, framing }
 }
 
 const at = (cy: cytoscape.Core) =>
@@ -1737,7 +1743,7 @@ describe('clearing a quick filter after a filtered rebuild (#729)', () => {
 
   const NESTED: Spec = { nodes: ['k', ['a', 'k'], ['b', 'k'], 'o'] }
   const prepare = (cy: cytoscape.Core, w: ReturnType<typeof world>, before = 'a') =>
-    prepareFilterClear(cy, before, w.state.quick, w.state.picture, w.arrangements.places(w.state.picture.viewId))
+    prepareFilterClear(cy, before, w.state.quick, w.state.picture, w.arrangements.places(w.state.picture.viewId), w.arrangements.laid(w.state.picture.viewId))
 
   it('uses drawn places and lets pins win, without pinning the record just by reading it', async () => {
     engine()
@@ -1872,7 +1878,197 @@ describe('clearing a quick filter after a filtered rebuild (#729)', () => {
     w.open(NESTED)
     await w.lay()
     const { k: _container, ...leaves } = w.arrangements.places('A')
-    expect(prepareFilterClear(cy, 'a', '', A, leaves)).toBe(false)
+    w.state.quick = 'o'
+    await w.refresh(NESTED)
+    expect(cy.getElementById('k').hasClass(INVALID_PLACE)).toBe(true)
+    w.state.quick = ''
+    w.filter()
+    expect(prepareFilterClear(cy, 'o', '', A, leaves, true)).toBe(false)
     expect(unplacedIds(cy)).toEqual([])
+  })
+})
+
+
+// #732: the record is a fallback for damaged positions, never a reason to
+// overwrite a live layout or a viewer's unsaved drop.
+describe('the lifetime of an invalid canvas place (#732)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const opened = async () => {
+    vi.useFakeTimers()
+    const it_ = engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(FLAT)
+    await w.lay()
+    return { it_, cy, w }
+  }
+  const fresh: Spec = { nodes: [...FLAT.nodes, 'n'], edges: FLAT.edges }
+  const damaged = async () => {
+    const s = await opened()
+    s.w.state.quick = 'a'
+    await s.w.refresh(fresh)
+    s.w.state.quick = ''
+    s.w.filter()
+    return s
+  }
+  const clear = (cy: cytoscape.Core, w: ReturnType<typeof world>) =>
+    clearQuickFilter(cy, 'a', '', w.state.picture, w.arrangements, 'top-down', 'layered', true, w.framing)
+  const inView = (cy: cytoscape.Core) => !nothingInView(
+    cy.nodes(':visible').filter((node) => !node.hasClass(UNPLACED)).map((node) => node.boundingBox({ includeLabels: false })),
+    cy.extent(),
+  )
+
+  it('a conflicting pin wins over the layout place, not just over a matching copy', () => {
+    expect(recordedPlaces({ a: { x: 10, y: 20 }, b: { x: 30, y: 40 } }, { a: { x: 700, y: 800 } }))
+      .toEqual({ a: { x: 700, y: 800 }, b: { x: 30, y: 40 } })
+  })
+
+  it('marks hidden rebuild positions, keeps the mark after a wait ends, and clears only the boxes a layout places', async () => {
+    const { cy, w } = await opened()
+    w.state.quick = 'a'
+    await w.refresh(fresh)
+    expect(cy.getElementById('a').hasClass(INVALID_PLACE)).toBe(false)
+    expect(cy.getElementById('b').hasClass(INVALID_PLACE)).toBe(true)
+    expect(cy.getElementById('n').hasClass(INVALID_PLACE)).toBe(true)
+    endWait(cy)
+    expect(cy.getElementById('n').hasClass(INVALID_PLACE)).toBe(true)
+    w.state.quick = ''
+    w.filter()
+    rebuildElements(cy, definitions(fresh), w.pins(), w.filter)
+    expect(cy.getElementById('n').hasClass(INVALID_PLACE)).toBe(true)
+    await w.lay()
+    expect(cy.nodes(`.${INVALID_PLACE}`)).toHaveLength(0)
+  })
+
+  it('restores only marked boxes, keeps a live position, and clears a restored mark without a layout', async () => {
+    const { cy, w } = await opened()
+    const known = w.arrangements.places('A')
+    w.state.quick = 'a'
+    await w.refresh(FLAT)
+    cy.getElementById('a').position({ x: 777, y: 888 })
+    w.state.quick = ''
+    w.filter()
+    expect(await clear(cy, w)).toBe(false)
+    expect(cy.getElementById('a').position()).toEqual({ x: 777, y: 888 })
+    expect(cy.getElementById('b').position()).toEqual(known.b)
+    expect(cy.getElementById('b').hasClass(INVALID_PLACE)).toBe(false)
+  })
+
+  it.each([false, true])('a drop at the origin is valid even without a save record, keepsDrops=%s', async (keepsDrops) => {
+    const { cy, w } = await opened()
+    w.state.quick = 'a'
+    await w.refresh(FLAT)
+    w.state.quick = ''
+    w.filter()
+    const b = cy.getElementById('b')
+    expect(b.hasClass(INVALID_PLACE)).toBe(true)
+    b.position({ x: 0, y: 0 })
+    recordDrop(cy, w.arrangements, w.state.picture, keepsDrops, b)
+    expect(b.hasClass(INVALID_PLACE)).toBe(false)
+    expect(await clear(cy, w)).toBe(false)
+    expect(b.position()).toEqual({ x: 0, y: 0 })
+  })
+
+  it('drops routes that touch a restored endpoint, and leaves a route between valid endpoints alone', async () => {
+    const { cy, w } = await opened()
+    w.state.quick = 'a'
+    await w.refresh(FLAT)
+    w.state.quick = ''
+    w.filter()
+    cy.getElementById('ab').addClass('routed')
+    cy.add({ group: 'edges', data: { id: 'aa', source: 'a', target: 'a' }, classes: 'routed' })
+    expect(await clear(cy, w)).toBe(false)
+    expect(cy.getElementById('ab').hasClass('routed')).toBe(false)
+    expect(cy.getElementById('aa').hasClass('routed')).toBe(true)
+  })
+
+  it('rescues placed boxes at the clear, and checks their intersections again when the wait reveals', async () => {
+    const { it_, cy, w } = await damaged()
+    cy.zoom(3.2)
+    cy.pan({ x: -10000, y: -10000 })
+    expect(inView(cy)).toBe(false)
+    it_.hold.on = true
+    const run = clear(cy, w)
+    expect(inView(cy)).toBe(true)
+    expect(unplacedIds(cy)).toContain('n')
+    // A timer is also responsible for the case in which nothing is in sight
+    // when it reveals. The ordinary refresh's timer has no such policy.
+    cy.pan({ x: -10000, y: -10000 })
+    expect(inView(cy)).toBe(false)
+    vi.advanceTimersByTime(REVEAL_AFTER_MS)
+    expect(inView(cy)).toBe(true)
+    expect(unplacedIds(cy)).toEqual([])
+    it_.asked[0]!.resolve()
+    await run
+  })
+
+  it('a complete hosted file restores the first clear before its held whole-view layout lands', async () => {
+    const writer = await opened()
+    expect(writer.w.arrangements.pinWhole('A')).toBe(true)
+    const file = layoutPayload(writer.w.arrangements, 'A', IDS, { folded: [], unfolded: [] })!
+    const it_ = engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.arrangements.hosted('A', { positions: file.positions, routes: undefined, folds: undefined }, () => false)
+    w.state.quick = 'a'
+    w.open(FLAT)
+    await w.lay()
+    expect(w.arrangements.pinWhole('A')).toBe(false)
+    w.state.quick = ''
+    w.filter()
+    it_.hold.on = true
+    const run = clear(cy, w)
+    expect(at(cy)).toEqual(file.positions)
+    expect(painted(cy)).toHaveLength(5)
+    expect(unplacedIds(cy)).toEqual([])
+    it_.asked[0]!.resolve()
+    await run
+    expect(w.arrangements.pinWhole('A')).toBe(true)
+  })
+
+  it('the bound rescues a first clear that had no placed boxes to frame', async () => {
+    vi.useFakeTimers()
+    const it_ = engine()
+    it_.hold.on = true
+    const cy = canvas()
+    const w = world(cy)
+    w.state.quick = 'a'
+    w.open(FLAT)
+    w.state.quick = ''
+    w.filter()
+    cy.pan({ x: -10000, y: -10000 })
+    const run = clear(cy, w)
+    expect(painted(cy)).toHaveLength(0)
+    expect(inView(cy)).toBe(false)
+    vi.advanceTimersByTime(REVEAL_AFTER_MS)
+    expect(painted(cy)).toHaveLength(5)
+    expect(inView(cy)).toBe(true)
+    it_.asked[0]!.resolve()
+    await run
+  })
+
+  it.each([false, true])('the clear landing follows whether the framing is still ours, reviewerMoved=%s', async (reviewerMoved) => {
+    const { it_, cy, w } = await damaged()
+    w.framing.current.fitAndRemember()
+    cy.zoom(cy.zoom() * 1.1)
+    cy.panBy({ x: 5, y: 6 })
+    expect(w.framing.current.isOurs()).toBe(false) // a pre-clear zoom is replaced, as on main
+    it_.hold.on = true
+    const run = clear(cy, w)
+    expect(w.framing.current.isOurs()).toBe(true) // the clear actually frames placed boxes
+    if (reviewerMoved) {
+      cy.zoom(cy.zoom() * 0.8)
+      cy.panBy({ x: 12, y: 15 })
+    }
+    const before = { zoom: cy.zoom(), pan: { ...cy.pan() } }
+    expect(inView(cy)).toBe(true)
+    it_.hold.shift = 30
+    it_.asked[0]!.resolve()
+    await run
+    const after = { zoom: cy.zoom(), pan: { ...cy.pan() } }
+    if (reviewerMoved) expect(after).toEqual(before)
+    else expect(after).not.toEqual(before)
+    expect(inView(cy)).toBe(true)
   })
 })

@@ -1508,6 +1508,9 @@ interface Rebuilt {
   readonly onDestroy: () => void
 }
 
+/** A rebuild left this hidden box with no valid canvas place; a real placement clears it. */
+export const INVALID_PLACE = 'invalid-place'
+
 // The scratch key the canvas keeps its one answer to "has the view the host
 // asked for answered yet?" under (#726), set once when the canvas is made.
 const VIEW_PENDING = '_viewPending'
@@ -1548,9 +1551,16 @@ export const REVEAL_AFTER_MS = 3000
  * newer rebuild replaces. The timer reveals the boxes where they stand when no
  * run has ended the wait, and a layout that answers later lands as usual.
  */
-function startWait(cy: Core, rebuilt: Omit<Rebuilt, 'timer' | 'onDestroy' | 'hold'>): void {
+function startWait(
+  cy: Core,
+  rebuilt: Omit<Rebuilt, 'timer' | 'onDestroy' | 'hold'>,
+  revealed?: () => void,
+): void {
   endWait(cy)
-  const timer = setTimeout(() => stripUnplaced(cy), REVEAL_AFTER_MS)
+  const timer = setTimeout(() => {
+    stripUnplaced(cy)
+    revealed?.()
+  }, REVEAL_AFTER_MS)
   // A canvas that is destroyed takes its wait with it: nothing outside has to
   // remember to end it.
   const onDestroy = () => clearTimeout(timer)
@@ -1567,6 +1577,7 @@ function startWait(cy: Core, rebuilt: Omit<Rebuilt, 'timer' | 'onDestroy' | 'hol
  */
 export function startFirstOpenWait(cy: Core): void {
   const everyone = new Set(cy.nodes().map((node) => node.id()))
+  cy.nodes().filter((node) => !node.visible() && !node.isParent()).addClass(INVALID_PLACE)
   startWait(cy, { places: new Map(), unplaced: everyone, held: new Set() })
   markUnplaced(cy, everyone)
 }
@@ -1636,7 +1647,9 @@ export function markWaiting(cy: Core): void {
       .filter((box) => showing.has(box.id))
       .map((box) => [box.id, rebuilt.places.get(box.id) ?? parkedAt(box, boxes, rebuilt.places)] as const)
     for (const [id, at] of spots) {
-      cy.getElementById(id).position({ x: at.x, y: at.y })
+      const node = cy.getElementById(id)
+      node.position({ x: at.x, y: at.y })
+      if (rebuilt.places.has(id)) node.removeClass(INVALID_PLACE)
       rebuilt.held.delete(id)
     }
   }
@@ -1682,7 +1695,7 @@ export function drawnPicture(cy: Core, take: () => string): string | null {
 export function placesOnScreen(cy: Core): Places {
   const places = new Map<string, { x: number; y: number }>()
   cy.nodes()
-    .filter((node) => node.visible() && !node.hasClass(UNPLACED))
+    .filter((node) => node.visible() && !node.hasClass(UNPLACED) && !node.hasClass(INVALID_PLACE))
     .forEach((node) => {
       const { x, y } = node.position()
       places.set(node.id(), { x, y })
@@ -1708,12 +1721,14 @@ export function rebuildElements(
   filter: () => void,
 ): void {
   const onScreen = placesOnScreen(cy)
+  const invalid = new Set(cy.nodes(`.${INVALID_PLACE}`).map((node) => node.id()))
   const routes = buildRouteMap(cy.edges())
   const merged = mergePlaces(onScreen, pins)
   const { elements, unplaced } = withPlaces(definitions, merged)
   cy.elements().remove()
   cy.add(elements)
   filter()
+  cy.nodes().filter((node) => invalid.has(node.id()) && !merged.has(node.id())).addClass(INVALID_PLACE)
   // A box the filter hides is no part of any frame, and stays on the origin as
   // a rebuild has always left it: a place it was only carried to would let an
   // edge to it take a route, and the record save one nobody draws.
@@ -1722,6 +1737,7 @@ export function rebuildElements(
     .filter((node) => !node.visible() && !node.isParent())
     .forEach((node) => {
       node.position({ x: 0, y: 0 })
+      node.addClass(INVALID_PLACE)
       held.add(node.id())
     })
   startWait(cy, { places: merged, unplaced, held })
@@ -1797,6 +1813,7 @@ async function runLayout(
         .filter((node: NodeSingular) => node.isParent() || placement.nodes.has(node.id()))
         .map((node: NodeSingular) => node.id()),
     )
+    forLayout.nodes().filter((node) => ids!.has(node.id())).removeClass(INVALID_PLACE)
     // The nodes are placed either way. Without the fit the viewport is left
     // exactly as the reviewer has it, and `LAYOUT_FRAMED` is not said, so the
     // canvas does not come to think the framing on screen is its own (#636).
@@ -2113,7 +2130,16 @@ export function applySavedPositions(cy: Core, saved: VisualLayoutPositions | und
   cy.nodes().forEach((node) => {
     if (!node.visible() || node.isParent()) return
     const position = saved[node.id()]
-    if (position !== undefined) node.position(position)
+    if (position !== undefined) {
+      const before = node.position()
+      if (before.x !== position.x || before.y !== position.y) {
+        clearEdgeRoutes(node.union(node.ancestors()).union(node.descendants()).connectedEdges('.routed'))
+      }
+      node.position(position)
+      node.removeClass(INVALID_PLACE)
+      node.ancestors().filter((parent: NodeSingular) => parent.descendants(`.${INVALID_PLACE}`).empty())
+        .removeClass(INVALID_PLACE)
+    }
   })
 }
 
@@ -2302,25 +2328,31 @@ const ownFilterCleared = (before: string, after: string, picture: Picture): bool
   before.trim() !== '' && after.trim() === '' && picture.viewId !== '' && picture.own
 
 /**
- * A clear on the view's own picture asks for one layout only when a visible
- * leaf has no place in the record (#662, #729). This includes a view first
- * opened under the filter and a box added by a refresh while it was hidden.
- * Typing lays nothing out; a picture with every leaf placed needs no layout.
+ * A clear lays out a view that has not had its first whole-view landing (#662),
+ * or has an invalid visible leaf with no record place (#729). A saved file is
+ * not a landing. Typing and a picture that is not the view's own do neither.
  */
 export function layOutOnFilterCleared(
   before: string,
   after: string,
   picture: Picture,
   missingPlace: boolean,
+  laid: boolean,
 ): boolean {
-  return ownFilterCleared(before, after, picture) && missingPlace
+  return ownFilterCleared(before, after, picture) && (!laid || missingPlace)
+}
+
+/** A clear's restore and reveal must leave a placed box in view (#732, B1). */
+function rescueFilterClear(cy: Core): void {
+  const rescued = withoutUnplaced(cy, () => rescueIfOffScreen(cy))
+  if (rescued) cy.emit(LAYOUT_FRAMED)
 }
 
 /**
- * Restores the record before the clear can paint (#729). With every visible
- * leaf placed, restoring is enough. Otherwise the same wait a rebuild starts
- * parks and marks the missing boxes until the one clear layout lands. Parents
- * get their places from their parts, just as they do at a layout's landing.
+ * Repairs only places a rebuild invalidated while their boxes were hidden.
+ * A live layout or a drop is newer than the record and is never restored over.
+ * Missing invalid boxes use the rebuild's one wait; its bound rescues what it
+ * reveals even if no layout ever answers. Parents are derived from their parts.
  */
 export function prepareFilterClear(
   cy: Core,
@@ -2328,29 +2360,69 @@ export function prepareFilterClear(
   after: string,
   picture: Picture,
   positions: VisualLayoutPositions,
+  laid: boolean,
 ): boolean {
   if (!ownFilterCleared(before, after, picture)) return false
   const visible = cy.nodes().filter((node) => node.visible())
-  const leaves = visible.filter((node: NodeSingular) => !node.isParent())
-  const missingPlace = leaves.map((node) => node.id()).some((id) => positions[id] === undefined)
-  if (!layOutOnFilterCleared(before, after, picture, missingPlace)) {
-    applySavedPositions(cy, positions)
-    return false
-  }
-  const places = mergePlaces(new Map(), positions)
-  const { unplaced } = withPlaces(
-    visible.map((node: NodeSingular): ElementDefinition => ({
-      group: 'nodes',
-      data: {
-        id: node.id(),
-        ...(node.parent().nonempty() ? { parent: node.parent().first().id() } : {}),
-      },
-    })),
-    places,
+  const invalid = visible.filter((node: NodeSingular) => !node.isParent() && node.hasClass(INVALID_PLACE))
+  const restore = Object.fromEntries(
+    invalid.map((node) => node.id()).flatMap((id) => positions[id] === undefined ? [] : [[id, positions[id]!]]),
   )
-  startWait(cy, { places, unplaced, held: new Set(leaves.map((node) => node.id())) })
-  markWaiting(cy)
-  return true
+  applySavedPositions(cy, restore)
+  const missingPlace = invalid.map((node) => node.id()).some((id) => positions[id] === undefined)
+  const run = layOutOnFilterCleared(before, after, picture, missingPlace, laid)
+  if (run) {
+    // Live valid places win here: this map only parks waiting boxes, not a pin
+    // on the layout that follows. The ticket still reads the record's pins.
+    const places = mergePlaces(new Map(Object.entries(positions)), Object.fromEntries(placesOnScreen(cy)))
+    const { unplaced } = withPlaces(
+      visible.map((node: NodeSingular): ElementDefinition => ({
+        group: 'nodes',
+        data: {
+          id: node.id(),
+          ...(node.parent().nonempty() ? { parent: node.parent().first().id() } : {}),
+        },
+      })),
+      places,
+    )
+    const waiting = new Set(invalid.filter((node) => node.hasClass(INVALID_PLACE)).map((node) => node.id()))
+    startWait(cy, { places, unplaced, held: waiting }, () => rescueFilterClear(cy))
+    markWaiting(cy)
+  }
+  if (invalid.nonempty() || run) rescueFilterClear(cy)
+  return run
+}
+
+/**
+ * The quick-filter branch shared by the component and its world tests. The
+ * first clear landing frames only while that framing is still ours (#636),
+ * so a pan or zoom made after the clear is not overwritten by its answer.
+ */
+export async function clearQuickFilter(
+  cy: Core,
+  before: string,
+  after: string,
+  picture: Picture,
+  arrangements: Arrangements,
+  direction: LayoutDirection,
+  mode: LayoutMode,
+  showKindLabels: boolean,
+  framing: { current: FramingTracker | null },
+): Promise<boolean> {
+  if (prepareFilterClear(cy, before, after, picture, arrangements.places(picture.viewId), arrangements.laid(picture.viewId))) {
+    // A clear replaces the filtered framing (#307, #662). Actually fitting
+    // the placed boxes now also lets the existing tracker distinguish a zoom
+    // made before the clear from one the reviewer makes while it waits.
+    framing.current?.fitAndRemember()
+    await relayoutVisible(
+      cy, direction, mode, showKindLabels,
+      arrangementTicket(cy, arrangements, picture, after),
+      framesWhileOurs(framing),
+    )
+    return true
+  }
+  framing.current?.fitAndRemember()
+  return false
 }
 
 /**
@@ -2366,6 +2438,7 @@ export function recordDrop(
   keepsDrops: boolean,
   node: NodeSingular,
 ): string {
+  node.union(node.ancestors()).union(node.descendants()).removeClass(INVALID_PLACE)
   if (picture.viewId === '' || !keepsDrops) return ''
   // A dropped container moves its parts, and a part's drop moves its
   // container's derived centre: all of them are where the drop left them.
@@ -3437,38 +3510,20 @@ function GraphCanvasDrawing({
         ticketFor(cyRef.current),
         landing.keeps ? framesWhileOurs(framingRef) : undefined,
       )
-    } else if (
-      quickFilterChanged &&
-      prepareFilterClear(
+    } else if (quickFilterChanged) {
+      // Held props defer the entire clear until release (#667). The shared
+      // branch repairs only invalid positions and honours a later user zoom.
+      void clearQuickFilter(
         cyRef.current,
         quickBefore,
         quickFilterText,
         pictureRef.current,
-        arrangements.places(pictureRef.current.viewId),
-      )
-    ) {
-      // A visible leaf has no record place (#662, #729). The clear restored
-      // the known places and started the missing boxes' wait before any frame
-      // can paint. One layout places the rest and frames the whole view, with
-      // the record's pins left in place. Held props defer this until release.
-      void relayoutVisible(
-        cyRef.current,
+        arrangements,
         direction,
         layout,
         showKindLabels,
-        ticketFor(cyRef.current),
+        framingRef,
       )
-    } else if (quickFilterChanged) {
-      // A quick-filter keystroke never relayouts - the survivors keep their
-      // positions (a reviewer's drags included) and the viewport re-frames
-      // around them (#307). Without this, a filter typed over a register-scale
-      // fit left the survivor pinned at its stack coordinate, ~17x5px at zoom
-      // 0.10: a blank-looking canvas over a filter that matched. The fitted
-      // framing is recorded as automatic, the same as a layout's own fit, so
-      // a later panel resize still knows it may reframe; a fit that did not
-      // happen (nothing visible) records nothing, leaving the reviewer's own
-      // viewport theirs.
-      framingRef.current?.fitAndRemember()
     }
   }, [matchedIds, quickFilterText, graph, direction, layout])
 

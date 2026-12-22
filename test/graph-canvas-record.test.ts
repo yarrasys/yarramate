@@ -15,6 +15,8 @@ import {
   drawnWhileHeld,
   layOutOnFilterCleared,
   prepareFilterClear,
+  clearQuickFilter,
+  trackFraming,
   relayoutVisible,
   type DragSaveHandle,
 } from '../src/visual-app/graph-canvas.js'
@@ -49,9 +51,10 @@ const NOT_OWN: Picture = { viewId: 'A', own: false }
 const gridEngine = () => {
   const shift = { x: 0 }
   const asked: { resolve: () => void; reject: (e: Error) => void }[] = []
-  const hold = { on: false }
+  const hold = { on: false, calls: 0 }
   installLayoutEngine({
     layout: (graph) => {
+      hold.calls += 1
       const place = () => {
         let i = 0
         const walk = (node: { children?: any[] }): void => {
@@ -90,6 +93,7 @@ const canvas = (ids: readonly string[] = IDS) =>
 
 const world = (cy: cytoscape.Core, picture: Picture = A, order: readonly string[] = IDS) => {
   const arrangements = createArrangements()
+  const framing = { current: trackFraming(cy) }
   const sent: VisualLayoutSavePayload[] = []
   const state = { picture, keepsDrops: true, quick: '', direction: 'top-down' as LayoutDirection }
   const handle: DragSaveHandle = registerDragSave(
@@ -112,7 +116,7 @@ const world = (cy: cytoscape.Core, picture: Picture = A, order: readonly string[
     cy.getElementById(id).position({ x, y })
     cy.getElementById(id).emit('dragfree')
   }
-  return { arrangements, sent, state, handle, lay, drop }
+  return { arrangements, sent, state, handle, lay, drop, framing }
 }
 
 afterEach(() => {
@@ -1699,13 +1703,57 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     const before = w.state.quick
     w.state.quick = next
     applyFilter(cy, null, next)
-    const ran = prepareFilterClear(cy, before, next, w.state.picture, w.arrangements.places(view))
-    if (ran) await w.lay()
-    return ran
+    return clearQuickFilter(cy, before, next, w.state.picture, w.arrangements, w.state.direction, 'layered', true, w.framing)
   }
   const distinct = (cy: cytoscape.Core) =>
     new Set(cy.nodes().map((node) => `${node.position('x')},${node.position('y')}`)).size
 
+  it('review: a saved view opened under a filter can be saved after clear', async () => {
+    const engine = gridEngine()
+    const writer = world(canvas())
+    await writer.lay()
+    expect(writer.arrangements.pinWhole('A')).toBe(true)
+    const file = layoutPayload(writer.arrangements, 'A', IDS, { folded: [], unfolded: [] })!
+    writer.handle.dispose()
+    const cy = canvas()
+    const w = world(cy)
+    w.arrangements.hosted('A', { positions: file.positions, routes: undefined, folds: undefined }, () => false)
+    await retype(w, cy, 'al')
+    await w.lay()
+    expect(w.arrangements.pinWhole('A')).toBe(false)
+    const calls = engine.hold.calls
+    expect(await retype(w, cy, '')).toBe(true)
+    expect(engine.hold.calls).toBe(calls + 1)
+    expect(w.arrangements.pinWhole('A')).toBe(true)
+    w.handle.dispose()
+  })
+  it('review: an ordinary clear preserves a read-only drag', async () => {
+    gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    w.state.keepsDrops = false
+    await w.lay()
+    await retype(w, cy, 'al')
+    w.drop('a', 777, 888)
+    await retype(w, cy, '')
+    expect(cy.getElementById('a').position()).toEqual({ x: 777, y: 888 })
+    w.handle.dispose()
+  })
+  it('review: an all-matching filter preserves the new direction at clear', async () => {
+    const engine = gridEngine()
+    const cy = canvas()
+    const w = world(cy)
+    await w.lay()
+    await retype(w, cy, 'a')
+    expect(cy.nodes(':visible')).toHaveLength(5)
+    w.state.direction = 'left-right'
+    engine.shift.x = 500
+    await w.lay()
+    const afterDirection = positionsOf(cy.nodes())
+    await retype(w, cy, '')
+    expect(positionsOf(cy.nodes())).toEqual(afterDirection)
+    w.handle.dispose()
+  })
   it('B: opened under a filter, the record is empty and saveLayout is false; clearing lays the whole view out', async () => {
     gridEngine()
     const cy = canvas()
@@ -1823,7 +1871,7 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     const props = { quickFilterText: 'al', onSelect: () => {} }
     const held = drawnWhileHeld(true, { ...props, quickFilterText: '' }, props)
     expect(held.quickFilterText).toBe('al')
-    expect(layOutOnFilterCleared('al', held.quickFilterText, w.state.picture, true)).toBe(false)
+    expect(layOutOnFilterCleared('al', held.quickFilterText, w.state.picture, true, true)).toBe(false)
     // The release: the drop is recorded on `dragfree`, then the hold is reported ended.
     w.drop('a', 777, 888)
     cy.getElementById('a').emit('free')
@@ -1831,7 +1879,7 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     expect(reports).toEqual([true, false])
     // The first render after it draws the newest props, once.
     const now = drawnWhileHeld(false, { ...props, quickFilterText: '' }, held)
-    expect(layOutOnFilterCleared('al', now.quickFilterText, w.state.picture, true)).toBe(true)
+    expect(layOutOnFilterCleared('al', now.quickFilterText, w.state.picture, true, true)).toBe(true)
     expect(await retype(w, cy, '')).toBe(true)
     expect(cy.getElementById('a').position()).toEqual({ x: 777, y: 888 })
     stop()
@@ -1839,18 +1887,19 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
   })
 
   it('does it only for a view\'s own picture, an open view, and a filter that was on and is now blank', () => {
-    expect(layOutOnFilterCleared('al', '', A, false)).toBe(false) // no visible leaf needs placing
+    expect(layOutOnFilterCleared('al', '', A, false, false)).toBe(true) // a saved file cannot replace the first landing
+    expect(layOutOnFilterCleared('al', '', A, false, true)).toBe(false) // no visible leaf needs placing
     const own: Picture = { viewId: 'A', own: true }
-    expect(layOutOnFilterCleared('al', '', own, true)).toBe(true)
-    expect(layOutOnFilterCleared('al', '  ', own, true)).toBe(true)
-    expect(layOutOnFilterCleared('al', '', own, false)).toBe(false) // every visible leaf has a record place (#307)
-    expect(layOutOnFilterCleared('al', '', NOT_OWN, true)).toBe(false) // an edited query: a layout would place nothing
-    expect(layOutOnFilterCleared('al', '', NO_PICTURE, true)).toBe(false) // no view
-    expect(layOutOnFilterCleared('al', '', { viewId: '', own: true }, true)).toBe(false) // no view, whatever own says
-    expect(layOutOnFilterCleared('', '', own, true)).toBe(false) // nothing was on
-    expect(layOutOnFilterCleared('  ', '', own, true)).toBe(false) // nothing was hidden
-    expect(layOutOnFilterCleared('al', 'a', own, true)).toBe(false) // a keystroke
-    expect(layOutOnFilterCleared('', 'al', own, true)).toBe(false) // typing
+    expect(layOutOnFilterCleared('al', '', own, true, true)).toBe(true)
+    expect(layOutOnFilterCleared('al', '  ', own, true, true)).toBe(true)
+    expect(layOutOnFilterCleared('al', '', own, false, true)).toBe(false) // every visible leaf has a record place (#307)
+    expect(layOutOnFilterCleared('al', '', NOT_OWN, true, true)).toBe(false) // an edited query: a layout would place nothing
+    expect(layOutOnFilterCleared('al', '', NO_PICTURE, true, true)).toBe(false) // no view
+    expect(layOutOnFilterCleared('al', '', { viewId: '', own: true }, true, true)).toBe(false) // no view, whatever own says
+    expect(layOutOnFilterCleared('', '', own, true, true)).toBe(false) // nothing was on
+    expect(layOutOnFilterCleared('  ', '', own, true, true)).toBe(false) // nothing was hidden
+    expect(layOutOnFilterCleared('al', 'a', own, true, true)).toBe(false) // a keystroke
+    expect(layOutOnFilterCleared('', 'al', own, true, true)).toBe(false) // typing
   })
 
   it('the record says whether a view was laid out, and forgets it on Discard and forget', async () => {
