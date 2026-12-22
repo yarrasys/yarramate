@@ -1154,7 +1154,7 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   frame in between shows the boxes stacked at the origin. A box that is new to
   the canvas, with no place in the arrangement record and none on screen, is
   not drawn until the layout places it, its edges with it, and a click where it
-  waits reaches what is underneath. It waits among its placed siblings, else at
+  waits reaches what is underneath (a drag begun there can pan the canvas). It waits among its placed siblings, else at
   the place its container had (a leaf that gains its first parts keeps its
   place), else at the mean of the drawing, and the places are those read before
   the rebuild. A box the standing filter hides, then an answer shows, while the
@@ -1174,7 +1174,9 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   layout are drawn where they are 3 seconds after the rebuild that made them
   wait, if no layout has answered: a first open shows its boxes stacked at the
   origin, a refresh the previous drawing with the new boxes among their
-  siblings. A layout that answers later lands as usual. A box the arrangement record pins is drawn at its
+  siblings. When the layout has answered but the view the host opened never
+  does, the canvas is blank for those 3 seconds and then shows the whole model
+  laid out, subjects outside that view included. A layout that answers later lands as usual. A box the arrangement record pins is drawn at its
   pinned place straight away, a box dropped but not yet saved included, and the
   layout leaves it there.
   A first open, a switch of view, a change of Direction or
