@@ -1618,6 +1618,10 @@ describe('the wait for a layout is bounded, and ended on every path (#726)', () 
     expect(listeners()).toBe(start + 1)
     endWait(cy)
     expect(listeners()).toBe(start)
+    void w.refresh(fresh)
+    expect(listeners()).toBe(start + 1)
+    cy.destroy()
+    expect(listeners()).toBe(start)
   })
 
   describe('a first open under the view the host asked for', () => {
@@ -1654,12 +1658,12 @@ describe('the wait for a layout is bounded, and ended on every path (#726)', () 
       const cy = canvas()
       const base = vi.getTimerCount()
       const w = world(cy)
-      w.open(NESTED)
+      const pending = { on: false }
+      w.open(NESTED, () => pending.on)
       w.state.matched = OLD
       w.filter()
       await w.lay()
-      const pending = { on: true }
-      setViewPending(cy, () => pending.on)
+      pending.on = true
       rebuildElements(cy, definitions({ nodes: [...NESTED.nodes, 'n'], edges: NESTED.edges }), w.pins(), w.filter)
       w.state.matched = [...OLD, 'n']
       w.filter()
