@@ -17,9 +17,10 @@ Each box is now added where it already was: the place the arrangement record
 pins for the view on screen, else the place it had on the canvas before the
 rebuild, and its edges are routed again as they were. The frames before the
 layout answers are the previous drawing, and the layout moves what it moves when
-it lands. A box with no place in either, a new subject or a renamed one, is not
-drawn until the layout places it, with its edges, and takes no pointer events
-meanwhile. A first open draws nothing until its first layout has placed the
+it lands. A box with no place in either, a new subject or one whose id changed (a
+changed display name keeps the box drawn), is not drawn until the layout places
+it, with its edges, and takes no pointer events meanwhile: a drag begun on a
+waiting box reaches whatever is underneath and can pan the canvas. A first open draws nothing until its first layout has placed the
 boxes, where it used to show the stack at the corner of the canvas.
 
 A box the filter hides when the canvas is rebuilt is left on the origin, as it
@@ -40,8 +41,9 @@ the wait. Export PNG takes the picture of what is drawn when it is asked: the
 boxes still waiting are left out of its bounds so it has no blank margin for
 them, only the elements that are drawn are touched and each gets back the
 display it had (a box the filter hides stays hidden, and a picture that fails
-gives them back too), and with nothing drawn it writes no file, where it used
-to download an empty one. What
+gives them back too), and with nothing drawn it writes no file: under a filter that matches
+nothing it used to download an empty one, and during a first open 1.50.0
+wrote a picture of the stack. What
 a layout computes, the viewport rules of 1.50.0, the drop hold and what a save
 writes are unchanged. No second layout is asked for.
 
@@ -64,16 +66,19 @@ different outline); both are 0 now. Chromium showed none to begin with.
 Every wait is bounded, first open included. The boxes that wait for a layout
 are drawn where they are 3000 ms after the rebuild that made them wait, if no
 layout has landed by then, and a layout that answers later lands as usual: at
-most one more move per box. A layout engine that never answers used to leave the
-whole canvas blank at a first open and the new boxes missing after a refresh,
-for good. Now a first open shows its boxes stacked at the origin after 3 s, as
-it did before #726, and a refresh shows the previous drawing with the new boxes
-parked among their siblings. The bound is above the slowest layout measured
+most one more move per box. Without the bound, a layout engine that never answers would leave the whole
+canvas blank at a first open and the new boxes missing after a refresh, for
+good. With it, a first open shows its boxes stacked at the origin after 3 s
+(1.50.0 drew that stack at once), and a refresh shows the previous drawing
+with the new boxes parked among their siblings. The bound is above the slowest layout measured
 working (1500 ms with the layout slowed in tests; a 200-box model takes 113 to
-174 ms), so a layout that is merely slow is not cut short. A view that never
-answers shows the whole model at the same bound. One timer ends with the wait:
-when a layout lands, throws, finds nothing to lay out, is replaced by a newer
-rebuild, or the canvas unmounts.
+174 ms), so a layout that is merely slow is not cut short. When the layout answers but the
+view the host asked for never does, the canvas is blank until the same bound
+and then shows the whole model laid out, subjects outside that view included.
+The bound runs from the latest rebuild. One timer ends with the wait: when a
+layout lands (a landing held for the view that was asked for keeps it running),
+throws, finds nothing to lay out, is replaced by a newer rebuild, or the canvas
+unmounts.
 
 What a layout computes, the viewport rules of 1.50.0 and the sidecar a first
 open, a view switch, a fold and a refresh write are unchanged, and no second
