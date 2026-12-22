@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.51.0
 
 ### A rebuild of the canvas keeps the previous drawing until the layout answers (#726, part of)
 
