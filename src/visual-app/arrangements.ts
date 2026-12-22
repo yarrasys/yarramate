@@ -20,10 +20,6 @@ import type {
 type At = { readonly x: number; readonly y: number }
 export type Spots = Record<string, At>
 
-/** A saved or dropped place wins when a layout and a pin name the same box. */
-export const recordedPlaces = (drawn: Spots | undefined, pinned: Spots | undefined): Spots =>
-  ({ ...drawn, ...pinned })
-
 /** The fold overrides a save carries beside the positions (#473). */
 export interface Folds {
   readonly folded: readonly string[]
@@ -347,12 +343,6 @@ export function createArrangements() {
 
     /** What a layout must leave where it is, or null where nothing is pinned. */
     pins: (view: string): Part | null => entries.get(view)?.held ?? null,
-
-    /** Every place the record knows, with a saved or dropped place winning over a layout. */
-    places: (view: string): Spots => {
-      const entry = entries.get(view)
-      return recordedPlaces(entry?.drawn?.positions, entry?.held?.positions)
-    },
 
     /**
      * Whether a layout over the view's whole own picture has finished in this

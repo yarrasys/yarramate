@@ -254,19 +254,12 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(registration).not.toContain('activeViewIdRef.current')
   })
 
-  it('the quick-filter effect delegates to the behaviour-tested clear branch (#662, #729)', () => {
-    const effect = SOURCE.slice(at('const quickBefore = '), at('// Discard the saved layout of the view on screen'))
-    expect(effect.indexOf('const quickBefore = quickFilterTextRef.current')).toBeLessThan(
-      effect.indexOf('quickFilterTextRef.current = quickFilterText'),
-    )
-    const branch = effect.slice(effect.indexOf('} else if (quickFilterChanged)'))
-    expect(branch).toContain('void clearQuickFilter(')
-    for (const argument of ['quickBefore', 'quickFilterText', 'pictureRef.current', 'arrangements', 'framingRef']) {
-      expect(branch).toContain(argument)
-    }
-    // This is only the delegation pin; the branch's decision and framing are
-    // exercised through clearQuickFilter in the record and rebuild worlds.
-    expect(SOURCE).toContain("const whole = picture.own && quickFilterText.trim() === ''")
+  it('the quick-filter effect snapshots survivors before applying the clear and delegates its behaviour', () => {
+    const effect = SOURCE.slice(at('const survivors = quickFilterTextRef.current'), at('// Discard the saved layout of the view on screen'))
+    expect(effect.indexOf('placesOnScreen(cyRef.current)')).toBeLessThan(effect.indexOf('applyFilter(cyRef.current'))
+    expect(effect).toContain('void clearQuickFilter(')
+    expect(effect).toContain('framingRef, survivors,')
+    // This pins delegation only; the exported branch is exercised by the worlds.
   })
 
   it('applies the record\'s pins when a run lands and reports what it placed in a finally', () => {

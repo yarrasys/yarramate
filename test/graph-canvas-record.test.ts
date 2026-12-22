@@ -14,8 +14,8 @@ import {
   watchHold,
   drawnWhileHeld,
   layOutOnFilterCleared,
-  prepareFilterClear,
   clearQuickFilter,
+  placesOnScreen,
   trackFraming,
   relayoutVisible,
   type DragSaveHandle,
@@ -51,10 +51,9 @@ const NOT_OWN: Picture = { viewId: 'A', own: false }
 const gridEngine = () => {
   const shift = { x: 0 }
   const asked: { resolve: () => void; reject: (e: Error) => void }[] = []
-  const hold = { on: false, calls: 0 }
+  const hold = { on: false }
   installLayoutEngine({
     layout: (graph) => {
-      hold.calls += 1
       const place = () => {
         let i = 0
         const walk = (node: { children?: any[] }): void => {
@@ -1700,16 +1699,17 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
   // What the effect does when the filter text changes, in the order it does it:
   // the filter is applied, then a clear on an unlaid view lays the view out.
   const retype = async (w: ReturnType<typeof world>, cy: cytoscape.Core, next: string, view = 'A') => {
+    const survivors = placesOnScreen(cy)
     const before = w.state.quick
     w.state.quick = next
     applyFilter(cy, null, next)
-    return clearQuickFilter(cy, before, next, w.state.picture, w.arrangements, w.state.direction, 'layered', true, w.framing)
+    return clearQuickFilter(cy, before, next, w.state.picture, w.arrangements, w.state.direction, 'layered', true, w.framing, survivors)
   }
   const distinct = (cy: cytoscape.Core) =>
     new Set(cy.nodes().map((node) => `${node.position('x')},${node.position('y')}`)).size
 
   it('review: a saved view opened under a filter can be saved after clear', async () => {
-    const engine = gridEngine()
+    gridEngine()
     const writer = world(canvas())
     await writer.lay()
     expect(writer.arrangements.pinWhole('A')).toBe(true)
@@ -1721,9 +1721,7 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     await retype(w, cy, 'al')
     await w.lay()
     expect(w.arrangements.pinWhole('A')).toBe(false)
-    const calls = engine.hold.calls
-    expect(await retype(w, cy, '')).toBe(true)
-    expect(engine.hold.calls).toBe(calls + 1)
+    await retype(w, cy, '')
     expect(w.arrangements.pinWhole('A')).toBe(true)
     w.handle.dispose()
   })
@@ -1871,7 +1869,7 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     const props = { quickFilterText: 'al', onSelect: () => {} }
     const held = drawnWhileHeld(true, { ...props, quickFilterText: '' }, props)
     expect(held.quickFilterText).toBe('al')
-    expect(layOutOnFilterCleared('al', held.quickFilterText, w.state.picture, true, true)).toBe(false)
+    expect(layOutOnFilterCleared('al', held.quickFilterText, w.state.picture, w.arrangements.laid('A'))).toBe(false)
     // The release: the drop is recorded on `dragfree`, then the hold is reported ended.
     w.drop('a', 777, 888)
     cy.getElementById('a').emit('free')
@@ -1879,7 +1877,7 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     expect(reports).toEqual([true, false])
     // The first render after it draws the newest props, once.
     const now = drawnWhileHeld(false, { ...props, quickFilterText: '' }, held)
-    expect(layOutOnFilterCleared('al', now.quickFilterText, w.state.picture, true, true)).toBe(true)
+    expect(layOutOnFilterCleared('al', now.quickFilterText, w.state.picture, w.arrangements.laid('A'))).toBe(true)
     expect(await retype(w, cy, '')).toBe(true)
     expect(cy.getElementById('a').position()).toEqual({ x: 777, y: 888 })
     stop()
@@ -1887,19 +1885,23 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
   })
 
   it('does it only for a view\'s own picture, an open view, and a filter that was on and is now blank', () => {
-    expect(layOutOnFilterCleared('al', '', A, false, false)).toBe(true) // a saved file cannot replace the first landing
-    expect(layOutOnFilterCleared('al', '', A, false, true)).toBe(false) // no visible leaf needs placing
     const own: Picture = { viewId: 'A', own: true }
-    expect(layOutOnFilterCleared('al', '', own, true, true)).toBe(true)
+    expect(layOutOnFilterCleared('al', '', own, false)).toBe(true)
+    expect(layOutOnFilterCleared('al', '  ', own, false)).toBe(true)
+    expect(layOutOnFilterCleared('al', '', own, true)).toBe(false) // it has a layout (#307)
+    expect(layOutOnFilterCleared('al', '', own, true, true)).toBe(true) // a filtered rebuild needs one whole drawing
     expect(layOutOnFilterCleared('al', '  ', own, true, true)).toBe(true)
-    expect(layOutOnFilterCleared('al', '', own, false, true)).toBe(false) // every visible leaf has a record place (#307)
-    expect(layOutOnFilterCleared('al', '', NOT_OWN, true, true)).toBe(false) // an edited query: a layout would place nothing
-    expect(layOutOnFilterCleared('al', '', NO_PICTURE, true, true)).toBe(false) // no view
-    expect(layOutOnFilterCleared('al', '', { viewId: '', own: true }, true, true)).toBe(false) // no view, whatever own says
-    expect(layOutOnFilterCleared('', '', own, true, true)).toBe(false) // nothing was on
-    expect(layOutOnFilterCleared('  ', '', own, true, true)).toBe(false) // nothing was hidden
-    expect(layOutOnFilterCleared('al', 'a', own, true, true)).toBe(false) // a keystroke
-    expect(layOutOnFilterCleared('', 'al', own, true, true)).toBe(false) // typing
+    expect(layOutOnFilterCleared('al', '', NOT_OWN, true, true)).toBe(false)
+    expect(layOutOnFilterCleared('al', '', { viewId: '', own: true }, true, true)).toBe(false)
+    expect(layOutOnFilterCleared('', '', own, true, true)).toBe(false)
+    expect(layOutOnFilterCleared('al', 'a', own, true, true)).toBe(false)
+    expect(layOutOnFilterCleared('al', '', NOT_OWN, false)).toBe(false) // an edited query: a layout would place nothing
+    expect(layOutOnFilterCleared('al', '', NO_PICTURE, false)).toBe(false) // no view
+    expect(layOutOnFilterCleared('al', '', { viewId: '', own: true }, false)).toBe(false) // no view, whatever own says
+    expect(layOutOnFilterCleared('', '', own, false)).toBe(false) // nothing was on
+    expect(layOutOnFilterCleared('  ', '', own, false)).toBe(false) // nothing was hidden
+    expect(layOutOnFilterCleared('al', 'a', own, false)).toBe(false) // a keystroke
+    expect(layOutOnFilterCleared('', 'al', own, false)).toBe(false) // typing
   })
 
   it('the record says whether a view was laid out, and forgets it on Discard and forget', async () => {

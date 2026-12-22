@@ -220,33 +220,31 @@ the view's own. The quick filter is unchanged.
 
 **Amended after #662, second half, and #729.** A layout still places nothing in
 the record while a quick filter hides boxes, but a filter that says nothing
-(blank) hides nothing and is no filter for the record. Clearing the filter on
-the view's own picture repairs only positions explicitly marked invalid when
-a rebuild left their boxes hidden and unplaced. A layout landing over a box,
-a restore or a drop clears that mark. Coordinates do not decide validity:
-(0,0) can be a real drop. Every other live position is left alone; the record
-may predate a Direction or Layout change under the filter, or an unsaved drag
-in a viewer.
+(blank) hides nothing and is no filter for the record. After a refresh or fold
+under a quick filter, clearing it on the view's own picture lays the view out
+once. Rebuilds include a commit, unfold and first construction. One canvas fact
+remembers the filtered rebuild, set before its layout waits and cleared when a
+whole own-picture layout lands. A narrow drawing and older whole-view places
+cannot be stitched together: they can assign the same slot to different boxes.
+The first-layout exception remains: a view that has not had a whole own-picture
+layout in this editor also runs once on clear, even with a complete saved file.
+A file is not a landing and cannot make `saveLayout()` ready by itself.
 
-An invalid box with a record place is restored. One with none waits unpainted
-for one layout, using the rebuild's existing wait and timer. The first-layout
-exception from #662 remains beside this rule: a view that has not had a whole
-own-picture layout in this editor also runs once on clear, even when a saved
-file covers every box. A file is not a landing and cannot make `saveLayout()`
-ready by itself. Saved pins remain in force; a layout can place unsaved boxes,
-whose positions are not promised fixed. A restore drops routes touching an
-endpoint it moves, just as a drag does. The sidecar is unchanged and a clear
-sends no save. Typing still runs no layout, and an edited query or focus
-picture is not the view's own and does not take this repair path.
+Saved pins apply at the landing as always; unsaved places may change. The
+sidecar is unchanged and a clear sends no save. Typing still runs no layout,
+and an edited query or focus picture is not the view's own and does not take
+this path. With no filtered rebuild and a whole-view landing already behind
+it, a clear behaves as before, including after a Direction or Layout change
+under the filter or a drag in a viewer.
 
-The clear immediately fits placed boxes if a restore leaves none in view.
-When it asks for a layout, it frames the placed boxes at the clear and
-remembers the actual framing, so a pre-clear zoom is replaced as before.
-Its layout frames at landing only while that framing is still the canvas's;
-a subsequent reviewer pan or zoom is kept, rescued if it would show nothing
-(#636). The existing 3-second bound reveals the waiting boxes even without an
-answer and makes the same visibility check then. This rescue belongs to the
-clear; it does not change a refresh's keep rules.
+Between clear and landing, survivors stay drawn exactly where they stand;
+returning boxes wait unpainted using the existing rebuild wait and its one
+timer. No viewport fit is made at the clear. With no survivor the canvas stays
+blank until the landing, or the existing 3-second bound. The landing frames the
+whole view unless the viewport changed after the clear. A later pan or zoom is
+kept, rescued if it would show nothing (#636). At the bound, waiting boxes are
+revealed where they stand and the same visibility check runs, even without an
+answer. This rescue belongs to the clear; refresh keep rules are unchanged.
 
 **Amended after #670.** Older asks are no longer forgotten outright when a newer
 one is answered first: the last 8 passed over are remembered, with their query,

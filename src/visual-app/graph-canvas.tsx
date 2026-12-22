@@ -1397,7 +1397,7 @@ export interface LayoutTicket {
  * What a layout does to the viewport once its answer has landed (#636).
  * `frame` fits what is visible and says so (`LAYOUT_FRAMED`), which is what a
  * first open, a view switch, Direction, Layout mode, Discard and a filter
- * cleared with unplaced boxes want: they replace what is drawn. `rescue` leaves
+ * cleared on an unlaid view want: they replace what is drawn. `rescue` leaves
  * the viewport as the reviewer has it unless the result would be entirely off
  * screen, and then fits it with the rescue's margin; `keep` leaves it alone.
  */
@@ -1508,12 +1508,14 @@ interface Rebuilt {
   readonly onDestroy: () => void
 }
 
-/** A rebuild left this hidden box with no valid canvas place; a real placement clears it. */
-export const INVALID_PLACE = 'invalid-place'
-
 // The scratch key the canvas keeps its one answer to "has the view the host
 // asked for answered yet?" under (#726), set once when the canvas is made.
 const VIEW_PENDING = '_viewPending'
+
+// A filtered rebuild and the returning whole view must not keep two layouts
+// on one canvas (#729). Set before the narrow run waits; a whole landing clears it.
+const FILTERED_REBUILD = '_filteredRebuild'
+export const hasFilteredRebuild = (cy: Core): boolean => cy.scratch(FILTERED_REBUILD) === true
 
 /**
  * Whether the view the host asked for has yet to answer (#726): a view is
@@ -1551,11 +1553,7 @@ export const REVEAL_AFTER_MS = 3000
  * newer rebuild replaces. The timer reveals the boxes where they stand when no
  * run has ended the wait, and a layout that answers later lands as usual.
  */
-function startWait(
-  cy: Core,
-  rebuilt: Omit<Rebuilt, 'timer' | 'onDestroy' | 'hold'>,
-  revealed?: () => void,
-): void {
+function startWait(cy: Core, rebuilt: Omit<Rebuilt, 'timer' | 'onDestroy' | 'hold'>, revealed?: () => void): void {
   endWait(cy)
   const timer = setTimeout(() => {
     stripUnplaced(cy)
@@ -1575,9 +1573,9 @@ function startWait(
  * `viewPending`), the landing of the whole model's layout positions and frames
  * as it always did and keeps the boxes unpainted for the view's own landing.
  */
-export function startFirstOpenWait(cy: Core): void {
+export function startFirstOpenWait(cy: Core, quickFilterText = ''): void {
+  if (quickFilterText.trim() !== '') cy.scratch(FILTERED_REBUILD, true)
   const everyone = new Set(cy.nodes().map((node) => node.id()))
-  cy.nodes().filter((node) => !node.visible() && !node.isParent()).addClass(INVALID_PLACE)
   startWait(cy, { places: new Map(), unplaced: everyone, held: new Set() })
   markUnplaced(cy, everyone)
 }
@@ -1647,9 +1645,7 @@ export function markWaiting(cy: Core): void {
       .filter((box) => showing.has(box.id))
       .map((box) => [box.id, rebuilt.places.get(box.id) ?? parkedAt(box, boxes, rebuilt.places)] as const)
     for (const [id, at] of spots) {
-      const node = cy.getElementById(id)
-      node.position({ x: at.x, y: at.y })
-      if (rebuilt.places.has(id)) node.removeClass(INVALID_PLACE)
+      cy.getElementById(id).position({ x: at.x, y: at.y })
       rebuilt.held.delete(id)
     }
   }
@@ -1695,7 +1691,7 @@ export function drawnPicture(cy: Core, take: () => string): string | null {
 export function placesOnScreen(cy: Core): Places {
   const places = new Map<string, { x: number; y: number }>()
   cy.nodes()
-    .filter((node) => node.visible() && !node.hasClass(UNPLACED) && !node.hasClass(INVALID_PLACE))
+    .filter((node) => node.visible() && !node.hasClass(UNPLACED))
     .forEach((node) => {
       const { x, y } = node.position()
       places.set(node.id(), { x, y })
@@ -1719,16 +1715,16 @@ export function rebuildElements(
   definitions: readonly ElementDefinition[],
   pins: Readonly<Record<string, { readonly x: number; readonly y: number }>> | undefined,
   filter: () => void,
+  quickFilterText = '',
 ): void {
+  if (quickFilterText.trim() !== '') cy.scratch(FILTERED_REBUILD, true)
   const onScreen = placesOnScreen(cy)
-  const invalid = new Set(cy.nodes(`.${INVALID_PLACE}`).map((node) => node.id()))
   const routes = buildRouteMap(cy.edges())
   const merged = mergePlaces(onScreen, pins)
   const { elements, unplaced } = withPlaces(definitions, merged)
   cy.elements().remove()
   cy.add(elements)
   filter()
-  cy.nodes().filter((node) => invalid.has(node.id()) && !merged.has(node.id())).addClass(INVALID_PLACE)
   // A box the filter hides is no part of any frame, and stays on the origin as
   // a rebuild has always left it: a place it was only carried to would let an
   // edge to it take a route, and the record save one nobody draws.
@@ -1737,7 +1733,6 @@ export function rebuildElements(
     .filter((node) => !node.visible() && !node.isParent())
     .forEach((node) => {
       node.position({ x: 0, y: 0 })
-      node.addClass(INVALID_PLACE)
       held.add(node.id())
     })
   startWait(cy, { places: merged, unplaced, held })
@@ -1813,7 +1808,6 @@ async function runLayout(
         .filter((node: NodeSingular) => node.isParent() || placement.nodes.has(node.id()))
         .map((node: NodeSingular) => node.id()),
     )
-    forLayout.nodes().filter((node) => ids!.has(node.id())).removeClass(INVALID_PLACE)
     // The nodes are placed either way. Without the fit the viewport is left
     // exactly as the reviewer has it, and `LAYOUT_FRAMED` is not said, so the
     // canvas does not come to think the framing on screen is its own (#636).
@@ -2130,16 +2124,7 @@ export function applySavedPositions(cy: Core, saved: VisualLayoutPositions | und
   cy.nodes().forEach((node) => {
     if (!node.visible() || node.isParent()) return
     const position = saved[node.id()]
-    if (position !== undefined) {
-      const before = node.position()
-      if (before.x !== position.x || before.y !== position.y) {
-        clearEdgeRoutes(node.union(node.ancestors()).union(node.descendants()).connectedEdges('.routed'))
-      }
-      node.position(position)
-      node.removeClass(INVALID_PLACE)
-      node.ancestors().filter((parent: NodeSingular) => parent.descendants(`.${INVALID_PLACE}`).empty())
-        .removeClass(INVALID_PLACE)
-    }
+    if (position !== undefined) node.position(position)
   })
 }
 
@@ -2313,6 +2298,7 @@ export function arrangementTicket(
     pins: () => (picture.viewId === '' ? null : arrangements.pins(picture.viewId)),
     landed: (placed, ids) => {
       if (!whole || picture.viewId === '') return
+      cy.removeScratch(FILTERED_REBUILD)
       arrangements.placed(
         picture.viewId,
         positionsOf(placed.nodes().filter((node) => ids.has(node.id()))),
@@ -2324,80 +2310,38 @@ export function arrangementTicket(
   }
 }
 
-const ownFilterCleared = (before: string, after: string, picture: Picture): boolean =>
-  before.trim() !== '' && after.trim() === '' && picture.viewId !== '' && picture.own
-
 /**
- * A clear lays out a view that has not had its first whole-view landing (#662),
- * or has an invalid visible leaf with no record place (#729). A saved file is
- * not a landing. Typing and a picture that is not the view's own do neither.
+ * Whether clearing the quick filter lays the view out (#662). A layout run
+ * under a filter places nothing in the record (it did not draw the whole
+ * view), and a filter keystroke never relayouts (#307), so a view first opened
+ * under a filter is left with the boxes the filter hid at the stack positions
+ * of an earlier picture and a record with no layout in it. Clearing the filter
+ * is the moment the whole view is on screen again: one layout then, over its
+ * own picture, where this editor has not yet laid the view out or a rebuild
+ * under the filter has since laid out a narrow drawing (#729). A whole layout
+ * is needed then: narrow survivor places and older whole-view places cannot
+ * be stitched together. Saved pins are applied at the landing as always.
+ *
+ * `laid` is the record's, and `picture` the one on screen: a panel or chat
+ * picture is no view's own and its layout would place nothing.
  */
 export function layOutOnFilterCleared(
   before: string,
   after: string,
   picture: Picture,
-  missingPlace: boolean,
   laid: boolean,
+  filteredRebuild = false,
 ): boolean {
-  return ownFilterCleared(before, after, picture) && (!laid || missingPlace)
-}
-
-/** A clear's restore and reveal must leave a placed box in view (#732, B1). */
-function rescueFilterClear(cy: Core): void {
-  const rescued = withoutUnplaced(cy, () => rescueIfOffScreen(cy))
-  if (rescued) cy.emit(LAYOUT_FRAMED)
-}
-
-/**
- * Repairs only places a rebuild invalidated while their boxes were hidden.
- * A live layout or a drop is newer than the record and is never restored over.
- * Missing invalid boxes use the rebuild's one wait; its bound rescues what it
- * reveals even if no layout ever answers. Parents are derived from their parts.
- */
-export function prepareFilterClear(
-  cy: Core,
-  before: string,
-  after: string,
-  picture: Picture,
-  positions: VisualLayoutPositions,
-  laid: boolean,
-): boolean {
-  if (!ownFilterCleared(before, after, picture)) return false
-  const visible = cy.nodes().filter((node) => node.visible())
-  const invalid = visible.filter((node: NodeSingular) => !node.isParent() && node.hasClass(INVALID_PLACE))
-  const restore = Object.fromEntries(
-    invalid.map((node) => node.id()).flatMap((id) => positions[id] === undefined ? [] : [[id, positions[id]!]]),
+  return (
+    before.trim() !== '' &&
+    after.trim() === '' &&
+    picture.viewId !== '' &&
+    picture.own &&
+    (!laid || filteredRebuild)
   )
-  applySavedPositions(cy, restore)
-  const missingPlace = invalid.map((node) => node.id()).some((id) => positions[id] === undefined)
-  const run = layOutOnFilterCleared(before, after, picture, missingPlace, laid)
-  if (run) {
-    // Live valid places win here: this map only parks waiting boxes, not a pin
-    // on the layout that follows. The ticket still reads the record's pins.
-    const places = mergePlaces(new Map(Object.entries(positions)), Object.fromEntries(placesOnScreen(cy)))
-    const { unplaced } = withPlaces(
-      visible.map((node: NodeSingular): ElementDefinition => ({
-        group: 'nodes',
-        data: {
-          id: node.id(),
-          ...(node.parent().nonempty() ? { parent: node.parent().first().id() } : {}),
-        },
-      })),
-      places,
-    )
-    const waiting = new Set(invalid.filter((node) => node.hasClass(INVALID_PLACE)).map((node) => node.id()))
-    startWait(cy, { places, unplaced, held: waiting }, () => rescueFilterClear(cy))
-    markWaiting(cy)
-  }
-  if (invalid.nonempty() || run) rescueFilterClear(cy)
-  return run
 }
 
-/**
- * The quick-filter branch shared by the component and its world tests. The
- * first clear landing frames only while that framing is still ours (#636),
- * so a pan or zoom made after the clear is not overwritten by its answer.
- */
+/** The one quick-filter branch, shared with the canvas world tests. */
 export async function clearQuickFilter(
   cy: Core,
   before: string,
@@ -2408,21 +2352,28 @@ export async function clearQuickFilter(
   mode: LayoutMode,
   showKindLabels: boolean,
   framing: { current: FramingTracker | null },
+  survivors: Places,
 ): Promise<boolean> {
-  if (prepareFilterClear(cy, before, after, picture, arrangements.places(picture.viewId), arrangements.laid(picture.viewId))) {
-    // A clear replaces the filtered framing (#307, #662). Actually fitting
-    // the placed boxes now also lets the existing tracker distinguish a zoom
-    // made before the clear from one the reviewer makes while it waits.
+  if (!layOutOnFilterCleared(before, after, picture, arrangements.laid(picture.viewId), hasFilteredRebuild(cy))) {
     framing.current?.fitAndRemember()
-    await relayoutVisible(
-      cy, direction, mode, showKindLabels,
-      arrangementTicket(cy, arrangements, picture, after),
-      framesWhileOurs(framing),
-    )
-    return true
+    return false
   }
-  framing.current?.fitAndRemember()
-  return false
+  // This snapshot is the clear's viewport, even if no placed box can be fitted
+  // yet (#732, B6). A later pan or zoom is kept, subject to the ordinary rescue.
+  const viewport = { zoom: cy.zoom(), pan: { ...cy.pan() } }
+  const visible = cy.nodes().filter((node) => node.visible())
+  const { unplaced } = withPlaces(visible.map((node: NodeSingular): ElementDefinition => ({
+    group: 'nodes',
+    data: { id: node.id(), ...(node.parent().nonempty() ? { parent: node.parent().first().id() } : {}) },
+  })), survivors)
+  const held = new Set(visible.filter((node: NodeSingular) => !node.isParent() && !survivors.has(node.id())).map((node) => node.id()))
+  startWait(cy, { places: survivors, unplaced, held }, () => rescueIfOffScreen(cy))
+  markWaiting(cy)
+  await relayoutVisible(cy, direction, mode, showKindLabels,
+    arrangementTicket(cy, arrangements, picture, after),
+    () => framingIsOurs({ zoom: cy.zoom(), pan: cy.pan() }, viewport) ? 'frame' : 'rescue',
+  )
+  return true
 }
 
 /**
@@ -2438,7 +2389,6 @@ export function recordDrop(
   keepsDrops: boolean,
   node: NodeSingular,
 ): string {
-  node.union(node.ancestors()).union(node.descendants()).removeClass(INVALID_PLACE)
   if (picture.viewId === '' || !keepsDrops) return ''
   // A dropped container moves its parts, and a part's drop moves its
   // container's derived centre: all of them are where the drop left them.
@@ -3278,7 +3228,7 @@ function GraphCanvasDrawing({
       // The host opens a view one commit after the canvas mounts, and the
       // answer to its query one later: the whole model's layout, which lands
       // in between, is not what the reviewer asked for.
-      startFirstOpenWait(cyRef.current)
+      startFirstOpenWait(cyRef.current, quickFilterTextRef.current)
     } else {
       // Each box is added where it stood, so the frames before the layout
       // answers are the previous drawing, not a stack at the origin (#726).
@@ -3288,7 +3238,7 @@ function GraphCanvasDrawing({
         memberships,
         showResponsibility,
       })
-      rebuildElements(cyRef.current, elements, pinsOnScreen(), filterNow)
+      rebuildElements(cyRef.current, elements, pinsOnScreen(), filterNow, quickFilterTextRef.current)
     }
     // The same view's graph arriving again (a host refresh, a model that moved
     // under the reviewer) re-frames only a viewport that is still the canvas's
@@ -3376,6 +3326,7 @@ function GraphCanvasDrawing({
       }),
       pinsOnScreen(),
       () => applyFilter(cy, matchedIds, quickFilterText),
+      quickFilterText,
     )
     void relayoutAfterFold(
       cy,
@@ -3457,6 +3408,9 @@ function GraphCanvasDrawing({
   // needed here.
   useEffect(() => {
     if (!cyRef.current) return
+    const survivors = quickFilterTextRef.current.trim() !== '' && quickFilterText.trim() === ''
+      ? placesOnScreen(cyRef.current)
+      : new Map()
     applyFilter(cyRef.current, matchedIds, quickFilterText)
     // A structural filter result lands in a later commit than the view id that
     // asked for it. The arming effect above fires only on a view change, so on
@@ -3511,18 +3465,11 @@ function GraphCanvasDrawing({
         landing.keeps ? framesWhileOurs(framingRef) : undefined,
       )
     } else if (quickFilterChanged) {
-      // Held props defer the entire clear until release (#667). The shared
-      // branch repairs only invalid positions and honours a later user zoom.
+      // Held props defer this until release (#667). A filtered rebuild needs
+      // one coherent whole layout; a keystroke with no such work only refits.
       void clearQuickFilter(
-        cyRef.current,
-        quickBefore,
-        quickFilterText,
-        pictureRef.current,
-        arrangements,
-        direction,
-        layout,
-        showKindLabels,
-        framingRef,
+        cyRef.current, quickBefore, quickFilterText, pictureRef.current,
+        arrangements, direction, layout, showKindLabels, framingRef, survivors,
       )
     }
   }, [matchedIds, quickFilterText, graph, direction, layout])
