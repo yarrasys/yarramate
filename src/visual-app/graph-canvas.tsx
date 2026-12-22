@@ -1504,6 +1504,33 @@ interface Rebuilt {
   readonly hold: () => boolean
   /** The one timer of the wait: it reveals what is there when no layout has ended the wait. */
   readonly timer: ReturnType<typeof setTimeout>
+  /** Clears the timer when the canvas is destroyed, so no wait outlives its instance. */
+  readonly onDestroy: () => void
+}
+
+// The scratch key the canvas keeps its one answer to "has the view the host
+// asked for answered yet?" under (#726), set once when the canvas is made.
+const VIEW_PENDING = '_viewPending'
+
+/**
+ * Whether the view the host asked for has yet to answer (#726): a view is
+ * asked for, and the picture on screen is not its own yet. `activeViewId` moves
+ * when the view is opened; the picture's view moves a commit or more later,
+ * with the view's own filter answer.
+ */
+export function viewPending(activeViewId: string, pictureViewId: string): boolean {
+  return activeViewId !== '' && pictureViewId !== activeViewId
+}
+
+/**
+ * Records, once, how this canvas asks whether the view it was opened for has
+ * answered (#726). Every wait reads it from here, so no call site passes it on
+ * and none can forget to. The predicate is read when a layout lands, never when
+ * the wait starts, because the host opens its view a commit after the canvas
+ * has its model.
+ */
+export function setViewPending(cy: Core, pending: () => boolean): void {
+  cy.scratch(VIEW_PENDING, pending)
 }
 
 /**
@@ -1521,29 +1548,36 @@ export const REVEAL_AFTER_MS = 3000
  * newer rebuild replaces. The timer reveals the boxes where they stand when no
  * run has ended the wait, and a layout that answers later lands as usual.
  */
-function startWait(cy: Core, rebuilt: Omit<Rebuilt, 'timer'>): void {
+function startWait(cy: Core, rebuilt: Omit<Rebuilt, 'timer' | 'onDestroy' | 'hold'>): void {
   endWait(cy)
   const timer = setTimeout(() => stripUnplaced(cy), REVEAL_AFTER_MS)
-  cy.scratch(REBUILT, { ...rebuilt, timer } satisfies Rebuilt)
+  // A canvas that is destroyed takes its wait with it: nothing outside has to
+  // remember to end it.
+  const onDestroy = () => clearTimeout(timer)
+  cy.one('destroy', onDestroy)
+  const hold = (cy.scratch(VIEW_PENDING) as (() => boolean) | undefined) ?? (() => false)
+  cy.scratch(REBUILT, { ...rebuilt, hold, timer, onDestroy } satisfies Rebuilt)
 }
 
 /**
  * A first open: no box has a place, so none is drawn until a layout has placed
- * it (#726). `answerPending` says whether the view the host asked for has yet
- * to answer, read when a layout lands, not now: while it is true the landing
- * (the whole model's layout) positions and frames as it always did and keeps the
- * boxes unpainted for the view's own landing.
+ * it (#726). While the view the host asked for has yet to answer (the canvas's
+ * `viewPending`), the landing of the whole model's layout positions and frames
+ * as it always did and keeps the boxes unpainted for the view's own landing.
  */
-export function markFirstOpen(cy: Core, answerPending: () => boolean): void {
+export function startFirstOpenWait(cy: Core): void {
   const everyone = new Set(cy.nodes().map((node) => node.id()))
-  startWait(cy, { places: new Map(), unplaced: everyone, held: new Set(), hold: answerPending })
+  startWait(cy, { places: new Map(), unplaced: everyone, held: new Set() })
   markUnplaced(cy, everyone)
 }
 
 /** Ends the wait without drawing anything: the timer and what the rebuild kept. */
 export function endWait(cy: Core): void {
   const waiting = cy.scratch(REBUILT) as Rebuilt | undefined
-  if (waiting !== undefined) clearTimeout(waiting.timer)
+  if (waiting !== undefined) {
+    clearTimeout(waiting.timer)
+    cy.off('destroy', waiting.onDestroy)
+  }
   cy.removeScratch(REBUILT)
 }
 
@@ -1672,7 +1706,6 @@ export function rebuildElements(
   definitions: readonly ElementDefinition[],
   pins: Readonly<Record<string, { readonly x: number; readonly y: number }>> | undefined,
   filter: () => void,
-  answerPending: () => boolean = () => false,
 ): void {
   const onScreen = placesOnScreen(cy)
   const routes = buildRouteMap(cy.edges())
@@ -1691,7 +1724,7 @@ export function rebuildElements(
       node.position({ x: 0, y: 0 })
       held.add(node.id())
     })
-  startWait(cy, { places: merged, unplaced, held, hold: answerPending })
+  startWait(cy, { places: merged, unplaced, held })
   markUnplaced(cy, unplaced)
   if (Object.keys(routes).length === 0) return
   // Eligible where both ends are where the route was computed for: a box the
@@ -2789,11 +2822,6 @@ function GraphCanvasDrawing({
     pictureRef.current.viewId === ''
       ? undefined
       : arrangements.pins(pictureRef.current.viewId)?.positions
-  // A view is asked for and the picture on screen is not its own yet (#726):
-  // read when a layout lands, never when the wait starts, because the host
-  // opens its view a commit after the canvas has its model.
-  const viewPending = () =>
-    activeViewIdRef.current !== '' && pictureRef.current.viewId !== activeViewIdRef.current
   const dragSaveHandleRef = useRef<DragSaveHandle | null>(null)
   // The viewport a layout (or a resize refit) last left behind. Anything else
   // on screen is the reviewer's own pan/zoom, which a resize must not discard.
@@ -2939,6 +2967,9 @@ function GraphCanvasDrawing({
     // The band is read by every fit, so it goes on the instance before the
     // first layout can run (#533); the prop effect above keeps it current.
     cy.scratch(RESERVED_TOP, reservedTop)
+    // Whether the view the host asked for has answered, asked of the refs when
+    // a layout lands (#726); every wait on this canvas reads it from here.
+    setViewPending(cy, () => viewPending(activeViewIdRef.current, pictureRef.current.viewId))
 
     cyRef.current = cy
 
@@ -3092,8 +3123,6 @@ function GraphCanvasDrawing({
       onCanvasReadyRef.current?.(null)
       framing.dispose()
       framingRef.current = null
-      // The wait's timer goes with the canvas it would reveal (#726).
-      endWait(cy)
       cy.destroy()
       cyRef.current = null
     }
@@ -3149,7 +3178,7 @@ function GraphCanvasDrawing({
       // The host opens a view one commit after the canvas mounts, and the
       // answer to its query one later: the whole model's layout, which lands
       // in between, is not what the reviewer asked for.
-      markFirstOpen(cyRef.current, viewPending)
+      startFirstOpenWait(cyRef.current)
     } else {
       // Each box is added where it stood, so the frames before the layout
       // answers are the previous drawing, not a stack at the origin (#726).
@@ -3159,7 +3188,7 @@ function GraphCanvasDrawing({
         memberships,
         showResponsibility,
       })
-      rebuildElements(cyRef.current, elements, pinsOnScreen(), filterNow, viewPending)
+      rebuildElements(cyRef.current, elements, pinsOnScreen(), filterNow)
     }
     // The same view's graph arriving again (a host refresh, a model that moved
     // under the reviewer) re-frames only a viewport that is still the canvas's
@@ -3247,7 +3276,6 @@ function GraphCanvasDrawing({
       }),
       pinsOnScreen(),
       () => applyFilter(cy, matchedIds, quickFilterText),
-      viewPending,
     )
     void relayoutAfterFold(
       cy,

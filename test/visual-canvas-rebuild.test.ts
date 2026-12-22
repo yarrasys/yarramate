@@ -9,7 +9,9 @@ import {
   fitVisible,
   REVEAL_AFTER_MS,
   endWait,
-  markFirstOpen,
+  setViewPending,
+  startFirstOpenWait,
+  viewPending,
   markUnplaced,
   markWaiting,
   placesOnScreen,
@@ -132,9 +134,10 @@ const world = (cy: cytoscape.Core, picture: Picture = A) => {
     state.picture.viewId === '' ? undefined : arrangements.pins(state.picture.viewId)?.positions
   /** The first open: the elements as the mount makes them, then the effect's marking. */
   const open = (spec: Spec, answerPending: () => boolean = () => false) => {
+    setViewPending(cy, answerPending)
     cy.add(definitions(spec))
     filter()
-    markFirstOpen(cy, answerPending)
+    startFirstOpenWait(cy)
   }
   const lay = (mode: Parameters<typeof relayoutVisible>[2] = 'layered') =>
     relayoutVisible(
@@ -174,6 +177,16 @@ const spots = (cy: cytoscape.Core) =>
 // ---------------------------------------------------------------------------
 // The pure part.
 // ---------------------------------------------------------------------------
+
+describe('whether the view the host asked for has answered (#726)', () => {
+  it('is pending only when a view is asked for and the picture on screen is not its own', () => {
+    expect(viewPending('', '')).toBe(false) // no view asked for
+    expect(viewPending('', 'apps')).toBe(false) // none asked for, a picture on screen
+    expect(viewPending('apps', '')).toBe(true) // asked for, nothing answered yet
+    expect(viewPending('apps', 'people')).toBe(true) // asked for, the previous view's picture
+    expect(viewPending('apps', 'apps')).toBe(false) // answered
+  })
+})
 
 describe('the places a rebuild starts from (#726)', () => {
   const on: Places = new Map([
@@ -1352,26 +1365,21 @@ describe('the effects and the layout run are wired as the plan says (#726)', () 
     expect(body).toContain('arrangements.pins(pictureRef.current.viewId)?.positions')
   })
 
-  it('the first open marks every visible box, after the filter, and asks whether the view it was opened for has answered', () => {
+  it('the first open marks every visible box, after the filter, and the mount hands the canvas the one question it asks', () => {
     const effect = SOURCE.slice(SOURCE.indexOf('if (isInitialSyncRef.current) {', SOURCE.indexOf('const filterNow')))
     const first = effect.slice(0, effect.indexOf('} else {'))
     expect(first.indexOf('filterNow()')).toBeGreaterThan(-1)
-    expect(first.indexOf('markFirstOpen(')).toBeGreaterThan(first.indexOf('filterNow()'))
-    expect(first).toContain('markFirstOpen(cyRef.current, viewPending)')
-    const pending = SOURCE.slice(SOURCE.indexOf('const viewPending = () =>'))
-    expect(pending.slice(0, pending.indexOf('\n  const dragSaveHandleRef'))).toContain(
-      "activeViewIdRef.current !== '' && pictureRef.current.viewId !== activeViewIdRef.current",
+    expect(first.indexOf('startFirstOpenWait(')).toBeGreaterThan(first.indexOf('filterNow()'))
+    expect(first).toContain('startFirstOpenWait(cyRef.current)')
+    // The one wiring line: the canvas is told, once, how to ask. Nothing is passed to a wait.
+    const mount = SOURCE.slice(SOURCE.indexOf('const cy = cytoscape({\n      container'))
+    expect(mount.slice(0, mount.indexOf('cyRef.current = cy'))).toContain(
+      'setViewPending(cy, () => viewPending(activeViewIdRef.current, pictureRef.current.viewId))',
     )
-    // Both rebuild sites hand it on, so a refresh or a fold under a pending view holds too.
-    expect(SOURCE.split('viewPending').length - 1).toBe(4)
-    const marks = bodyOf('export function markFirstOpen(')
+    expect(SOURCE.split('setViewPending(').length - 1).toBe(2) // the definition and the mount
+    expect(SOURCE.split('viewPending(').length - 1).toBe(2) // the definition and the mount's one use
+    const marks = bodyOf('export function startFirstOpenWait(')
     expect(marks).toContain('markUnplaced(cy, everyone)')
-  })
-
-  it('the canvas ends the wait before it destroys the instance', () => {
-    const gone = SOURCE.slice(SOURCE.indexOf('framingRef.current = null\n'))
-    const cleanup = gone.slice(0, gone.indexOf('cy.destroy()'))
-    expect(cleanup).toContain('endWait(cy)')
   })
 
   it('a run strips once, in its finally, for the latest run only and before it reports to the record', () => {
@@ -1556,22 +1564,64 @@ describe('the wait for a layout is bounded, and ended on every path (#726)', () 
     expect(vi.getTimerCount() - base).toBe(0)
   })
 
-  it('unmount: ending the wait clears the timer, and a timer that fires on a destroyed canvas does nothing', async () => {
+  it('ending a wait clears its timer', async () => {
     const { it_, cy, w, base } = await setup()
     it_.hold.on = true
     void w.refresh(fresh)
     expect(vi.getTimerCount() - base).toBe(1)
     endWait(cy)
     expect(vi.getTimerCount() - base).toBe(0)
-    const other = canvas()
-    const otherBase = vi.getTimerCount()
-    const w2 = world(other)
-    w2.open(FLAT)
-    expect(vi.getTimerCount() - otherBase).toBe(1)
-    other.destroy()
-    const waiting = vi.getTimerCount()
+  })
+
+  it('unmount: destroying the canvas clears the wait\'s timer by itself, with no call to endWait', () => {
+    vi.useFakeTimers()
+    // What a destroyed canvas leaves behind with a wait, against one without.
+    const left = (waiting: boolean) => {
+      vi.clearAllTimers()
+      engine()
+      const cy = canvas()
+      const w = world(cy)
+      if (waiting) w.open(FLAT)
+      const during = vi.getTimerCount()
+      cy.destroy()
+      return { during, after: vi.getTimerCount() }
+    }
+    const without = left(false)
+    const withWait = left(true)
+    expect(withWait.during).toBe(without.during + 1)
+    expect(withWait.after).toBe(without.after)
     expect(() => vi.advanceTimersByTime(REVEAL_AFTER_MS)).not.toThrow()
-    expect(vi.getTimerCount()).toBeLessThan(waiting)
+  })
+
+  it('unmount: a wait that destroy cleared never strips a box on the destroyed canvas', () => {
+    vi.useFakeTimers()
+    engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(FLAT)
+    const boxes = cy.nodes()
+    expect(boxes.map((node) => node.hasClass(UNPLACED))).not.toContain(false)
+    cy.destroy()
+    vi.advanceTimersByTime(REVEAL_AFTER_MS)
+    expect(boxes.map((node) => node.hasClass(UNPLACED))).not.toContain(false)
+  })
+
+  it('each wait leaves one destroy listener, and an ended or replaced wait leaves none behind', async () => {
+    const { it_, cy, w } = await setup()
+    const listeners = () => (cy as any)._private.emitter.listeners.filter((l: any) => l.type === 'destroy').length
+    const start = listeners()
+    it_.hold.on = true
+    void w.refresh(fresh)
+    expect(listeners()).toBe(start + 1)
+    void w.refresh(fresh)
+    void w.refresh(fresh)
+    expect(listeners()).toBe(start + 1)
+    endWait(cy)
+    expect(listeners()).toBe(start)
+    void w.refresh(fresh)
+    expect(listeners()).toBe(start + 1)
+    cy.destroy()
+    expect(listeners()).toBe(start)
   })
 
   describe('a first open under the view the host asked for', () => {
@@ -1608,12 +1658,13 @@ describe('the wait for a layout is bounded, and ended on every path (#726)', () 
       const cy = canvas()
       const base = vi.getTimerCount()
       const w = world(cy)
-      w.open(NESTED)
+      const pending = { on: false }
+      w.open(NESTED, () => pending.on)
       w.state.matched = OLD
       w.filter()
       await w.lay()
-      const pending = { on: true }
-      rebuildElements(cy, definitions({ nodes: [...NESTED.nodes, 'n'], edges: NESTED.edges }), w.pins(), w.filter, () => pending.on)
+      pending.on = true
+      rebuildElements(cy, definitions({ nodes: [...NESTED.nodes, 'n'], edges: NESTED.edges }), w.pins(), w.filter)
       w.state.matched = [...OLD, 'n']
       w.filter()
       markWaiting(cy)
