@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Clearing a quick filter places boxes added while it was on (#729)
+
+**fix:** after a refresh added a box under a quick filter, clearing the filter
+left it and other filter-hidden boxes stacked at the origin. A clear on the
+view's own picture now restores the places the arrangement record holds. If a
+visible leaf has no place, one layout places the missing boxes and frames the
+whole view; those boxes wait unpainted for its answer, with the same 3-second
+bound as a rebuild. With every visible leaf recorded, restoring needs no
+layout. Saved positions stay where they were, the clear sends no save, and
+typing in the filter still lays out and writes nothing. An edited query or a
+focus picture does not take this clear path.
+
 ### A rebuild of the canvas keeps the previous drawing until the layout answers (#726, part of)
 
 **fix:** every rebuild of the canvas (a host's `refresh()`, a commit's redraw,

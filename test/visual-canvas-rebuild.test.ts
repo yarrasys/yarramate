@@ -15,6 +15,7 @@ import {
   markUnplaced,
   markWaiting,
   placesOnScreen,
+  prepareFilterClear,
   rebuildElements,
   relayoutAfterFold,
   relayoutVisible,
@@ -1725,5 +1726,153 @@ describe('the wait for a layout is bounded, and ended on every path (#726)', () 
       expect(unplacedIds(cy)).toEqual([])
       expect(vi.getTimerCount() - base).toBe(0)
     })
+  })
+})
+
+
+// #729: clearing the filter restores the record before any frame can paint,
+// then asks for one layout only where a visible leaf has no recorded place.
+describe('clearing a quick filter after a filtered rebuild (#729)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const NESTED: Spec = { nodes: ['k', ['a', 'k'], ['b', 'k'], 'o'] }
+  const prepare = (cy: cytoscape.Core, w: ReturnType<typeof world>, before = 'a') =>
+    prepareFilterClear(cy, before, w.state.quick, w.state.picture, w.arrangements.places(w.state.picture.viewId))
+
+  it('uses drawn places and lets pins win, without pinning the record just by reading it', async () => {
+    engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(NESTED)
+    await w.lay()
+    const drawn = at(cy)
+    expect(w.arrangements.places('A')).toEqual(drawn)
+    expect(w.arrangements.pins('A')).toBeNull()
+    expect(w.arrangements.places('unknown')).toEqual({})
+    w.arrangements.dropped('A', { o: { x: 777, y: 888 } }, new Set(), boxInfoOf(cy))
+    expect(w.arrangements.places('A')).toEqual({ ...drawn, o: { x: 777, y: 888 } })
+  })
+
+  it.each([false, true])('restores a fully recorded view without a layout or a wait, saved=%s', async (saved) => {
+    vi.useFakeTimers()
+    const it_ = engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(NESTED)
+    await w.lay()
+    if (saved) {
+      expect(w.arrangements.pinWhole('A')).toBe(true)
+      layoutPayload(w.arrangements, 'A', ['k', 'a', 'b', 'o'], { folded: [], unfolded: [] })
+    }
+    const record = w.arrangements.places('A')
+    w.state.quick = 'a'
+    await w.refresh(NESTED)
+    const calls = it_.hold.calls
+    expect(cy.getElementById('b').position()).toEqual({ x: 0, y: 0 })
+    w.state.quick = ''
+    w.filter()
+    expect(prepare(cy, w)).toBe(false)
+    expect(at(cy)).toEqual(record)
+    expect(it_.hold.calls).toBe(calls)
+    expect(unplacedIds(cy)).toEqual([])
+  })
+
+  it.each([false, true])('a new leaf waits for exactly one clear layout, with existing pins restored, saved=%s', async (saved) => {
+    vi.useFakeTimers()
+    const it_ = engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(NESTED)
+    await w.lay()
+    if (saved) expect(w.arrangements.pinWhole('A')).toBe(true)
+    const old = w.arrangements.places('A')
+    const fresh: Spec = { nodes: [...NESTED.nodes, 'n', 'empty'] }
+    w.state.quick = 'a'
+    await w.refresh(fresh)
+    const calls = it_.hold.calls
+    w.state.quick = ''
+    w.filter()
+    const base = vi.getTimerCount()
+    expect(prepare(cy, w)).toBe(true)
+    expect(unplacedIds(cy)).toEqual(['empty', 'n'])
+    expect(painted(cy).map((n) => n.id())).not.toContain('n')
+    for (const id of ['a', 'b', 'o']) expect(cy.getElementById(id).position()).toEqual(old[id])
+    expect(vi.getTimerCount() - base).toBe(1)
+    it_.hold.on = true
+    const run = w.lay()
+    expect(it_.hold.calls).toBe(calls + 1)
+    expect(unplacedIds(cy)).toEqual(['empty', 'n'])
+    it_.asked[0]!.resolve()
+    await run
+    expect(unplacedIds(cy)).toEqual([])
+    expect(cy.getElementById('n').position()).not.toEqual({ x: 0, y: 0 })
+    expect(vi.getTimerCount() - base).toBe(0)
+    if (saved) for (const id of ['k', 'a', 'b', 'o']) expect(cy.getElementById(id).position()).toEqual(old[id])
+  })
+
+  it('typing and a clear on an edited or focus picture restore nothing and start no wait', async () => {
+    vi.useFakeTimers()
+    engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(NESTED)
+    await w.lay()
+    const before = at(cy)
+    cy.getElementById('a').position({ x: 777, y: 888 })
+    w.state.quick = 'a'
+    w.filter()
+    expect(prepare(cy, w, '')).toBe(false)
+    expect(cy.getElementById('a').position()).toEqual({ x: 777, y: 888 })
+    w.state.quick = ''
+    w.filter()
+    w.state.picture = { viewId: 'A', own: false }
+    expect(prepare(cy, w)).toBe(false)
+    w.state.picture = { viewId: '', own: false }
+    expect(prepare(cy, w)).toBe(false)
+    expect(cy.getElementById('a').position()).not.toEqual(before.a)
+  })
+
+  it('a real save followed by unfiltered additions stays partial, and a later filtered addition leaves its saved parents and parts fixed', async () => {
+    vi.useFakeTimers()
+    const it_ = engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(NESTED)
+    await w.lay()
+    expect(w.arrangements.pinWhole('A')).toBe(true)
+    const saved = layoutPayload(w.arrangements, 'A', ['k', 'a', 'b', 'o'], { folded: [], unfolded: [] })!
+    w.arrangements.settled('A', true)
+    const added: Spec = { nodes: [...NESTED.nodes, 'u'] }
+    await w.refresh(added)
+    expect(w.arrangements.pins('A')!.positions.u).toBeUndefined()
+    expect(w.arrangements.places('A').u).toEqual(cy.getElementById('u').position())
+    w.state.quick = 'a'
+    await w.refresh({ nodes: [...added.nodes, 'newbox', ['n', 'newbox']] })
+    w.state.quick = ''
+    w.filter()
+    expect(prepare(cy, w)).toBe(true)
+    expect(unplacedIds(cy)).toEqual(['n', 'newbox'])
+    for (const [id, position] of Object.entries(saved.positions)) expect(cy.getElementById(id).position()).toEqual(position)
+    const calls = it_.hold.calls
+    it_.hold.on = true
+    const run = w.lay()
+    expect(it_.hold.calls).toBe(calls + 1)
+    it_.asked[0]!.resolve()
+    await run
+    expect(unplacedIds(cy)).toEqual([])
+    for (const [id, position] of Object.entries(saved.positions)) expect(cy.getElementById(id).position()).toEqual(position)
+    expect(cy.getElementById('n').position()).not.toEqual({ x: 0, y: 0 })
+    expect(w.arrangements.pins('A')!.positions.u).toBeUndefined()
+  })
+
+  it('a container missing from the record needs no layout when all its visible parts have places', async () => {
+    engine()
+    const cy = canvas()
+    const w = world(cy)
+    w.open(NESTED)
+    await w.lay()
+    const { k: _container, ...leaves } = w.arrangements.places('A')
+    expect(prepareFilterClear(cy, 'a', '', A, leaves)).toBe(false)
+    expect(unplacedIds(cy)).toEqual([])
   })
 })

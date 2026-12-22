@@ -1178,8 +1178,10 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
   pinned place straight away, a box dropped but not yet saved included, and the
   layout leaves it there.
   A first open, a switch of view, a change of Direction or
-  Layout mode, Discard and a quick filter cleared on a view with no layout of
-  its own replace what is drawn, so they re-frame as they always did. `fit()` frames what
+  Layout mode, Discard and a quick filter cleared on the view's own picture
+  with a visible leaf missing from its arrangement record replace what is
+  drawn, so they re-frame. A clear restores recorded places first; if every
+  visible leaf has one, it needs no layout. `fit()` frames what
   is visible the way the "Fit diagram" button does, and a later resize refits
   that framing too. Every fit keeps the drawing clear of the "Saved layout in
   force" notice while it shows (#666), as it does of the toolbar: no box is
@@ -1217,9 +1219,13 @@ const sent = editor.saveLayout() // true: a save went to the host. false: nothin
     the first layout ran or just after Discard, putting the query back to the
     view's own is enough (#662): the layout that follows is the view's, and
     the next call answers `true` with the view still open. If it was first
-    opened with a quick filter on, clearing the filter lays the view out once
-    (a view that already has a layout is never moved by a filter), and the call
-    answers `true` once that layout has landed. A
+    opened with a quick filter on, clearing the filter lays the view out once,
+    and the call answers `true` once that layout has landed. The same clear
+    places a box a refresh added while the filter hid it (#729): recorded
+    places are restored before anything paints, and a visible leaf with no
+    record place waits unpainted for the one layout. A clear with every visible
+    leaf recorded runs no layout. Saved positions are never rearranged by the
+    filter, and a clear sends no save or sidecar write. A
     `false` changes nothing the editor holds, including when the send itself
     throws or goes nowhere: the view is not pinned, a drag still waiting is
     still queued, and the boxes you moved are still marked as not yet written.

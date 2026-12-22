@@ -344,6 +344,12 @@ export function createArrangements() {
     /** What a layout must leave where it is, or null where nothing is pinned. */
     pins: (view: string): Part | null => entries.get(view)?.held ?? null,
 
+    /** Every place the record knows, with a saved or dropped place winning over a layout. */
+    places: (view: string): Spots => {
+      const entry = entries.get(view)
+      return { ...entry?.drawn?.positions, ...entry?.held?.positions }
+    },
+
     /**
      * Whether a layout over the view's whole own picture has finished in this
      * editor (#662): the record's own answer, the one `pinWhole` gives. False

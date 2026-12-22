@@ -14,6 +14,7 @@ import {
   watchHold,
   drawnWhileHeld,
   layOutOnFilterCleared,
+  prepareFilterClear,
   relayoutVisible,
   type DragSaveHandle,
 } from '../src/visual-app/graph-canvas.js'
@@ -1698,7 +1699,7 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     const before = w.state.quick
     w.state.quick = next
     applyFilter(cy, null, next)
-    const ran = layOutOnFilterCleared(before, next, w.state.picture, w.arrangements.laid(view))
+    const ran = prepareFilterClear(cy, before, next, w.state.picture, w.arrangements.places(view))
     if (ran) await w.lay()
     return ran
   }
@@ -1822,7 +1823,7 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     const props = { quickFilterText: 'al', onSelect: () => {} }
     const held = drawnWhileHeld(true, { ...props, quickFilterText: '' }, props)
     expect(held.quickFilterText).toBe('al')
-    expect(layOutOnFilterCleared('al', held.quickFilterText, w.state.picture, w.arrangements.laid('A'))).toBe(false)
+    expect(layOutOnFilterCleared('al', held.quickFilterText, w.state.picture, true)).toBe(false)
     // The release: the drop is recorded on `dragfree`, then the hold is reported ended.
     w.drop('a', 777, 888)
     cy.getElementById('a').emit('free')
@@ -1830,7 +1831,7 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     expect(reports).toEqual([true, false])
     // The first render after it draws the newest props, once.
     const now = drawnWhileHeld(false, { ...props, quickFilterText: '' }, held)
-    expect(layOutOnFilterCleared('al', now.quickFilterText, w.state.picture, w.arrangements.laid('A'))).toBe(true)
+    expect(layOutOnFilterCleared('al', now.quickFilterText, w.state.picture, true)).toBe(true)
     expect(await retype(w, cy, '')).toBe(true)
     expect(cy.getElementById('a').position()).toEqual({ x: 777, y: 888 })
     stop()
@@ -1838,17 +1839,18 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
   })
 
   it('does it only for a view\'s own picture, an open view, and a filter that was on and is now blank', () => {
+    expect(layOutOnFilterCleared('al', '', A, false)).toBe(false) // no visible leaf needs placing
     const own: Picture = { viewId: 'A', own: true }
-    expect(layOutOnFilterCleared('al', '', own, false)).toBe(true)
-    expect(layOutOnFilterCleared('al', '  ', own, false)).toBe(true)
-    expect(layOutOnFilterCleared('al', '', own, true)).toBe(false) // it has a layout (#307)
-    expect(layOutOnFilterCleared('al', '', NOT_OWN, false)).toBe(false) // an edited query: a layout would place nothing
-    expect(layOutOnFilterCleared('al', '', NO_PICTURE, false)).toBe(false) // no view
-    expect(layOutOnFilterCleared('al', '', { viewId: '', own: true }, false)).toBe(false) // no view, whatever own says
-    expect(layOutOnFilterCleared('', '', own, false)).toBe(false) // nothing was on
-    expect(layOutOnFilterCleared('  ', '', own, false)).toBe(false) // nothing was hidden
-    expect(layOutOnFilterCleared('al', 'a', own, false)).toBe(false) // a keystroke
-    expect(layOutOnFilterCleared('', 'al', own, false)).toBe(false) // typing
+    expect(layOutOnFilterCleared('al', '', own, true)).toBe(true)
+    expect(layOutOnFilterCleared('al', '  ', own, true)).toBe(true)
+    expect(layOutOnFilterCleared('al', '', own, false)).toBe(false) // every visible leaf has a record place (#307)
+    expect(layOutOnFilterCleared('al', '', NOT_OWN, true)).toBe(false) // an edited query: a layout would place nothing
+    expect(layOutOnFilterCleared('al', '', NO_PICTURE, true)).toBe(false) // no view
+    expect(layOutOnFilterCleared('al', '', { viewId: '', own: true }, true)).toBe(false) // no view, whatever own says
+    expect(layOutOnFilterCleared('', '', own, true)).toBe(false) // nothing was on
+    expect(layOutOnFilterCleared('  ', '', own, true)).toBe(false) // nothing was hidden
+    expect(layOutOnFilterCleared('al', 'a', own, true)).toBe(false) // a keystroke
+    expect(layOutOnFilterCleared('', 'al', own, true)).toBe(false) // typing
   })
 
   it('the record says whether a view was laid out, and forgets it on Discard and forget', async () => {

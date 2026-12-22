@@ -1397,7 +1397,7 @@ export interface LayoutTicket {
  * What a layout does to the viewport once its answer has landed (#636).
  * `frame` fits what is visible and says so (`LAYOUT_FRAMED`), which is what a
  * first open, a view switch, Direction, Layout mode, Discard and a filter
- * cleared on an unlaid view want: they replace what is drawn. `rescue` leaves
+ * cleared with unplaced boxes want: they replace what is drawn. `rescue` leaves
  * the viewport as the reviewer has it unless the result would be entirely off
  * screen, and then fits it with the rescue's margin; `keep` leaves it alone.
  */
@@ -2298,32 +2298,59 @@ export function arrangementTicket(
   }
 }
 
+const ownFilterCleared = (before: string, after: string, picture: Picture): boolean =>
+  before.trim() !== '' && after.trim() === '' && picture.viewId !== '' && picture.own
+
 /**
- * Whether clearing the quick filter lays the view out (#662). A layout run
- * under a filter places nothing in the record (it did not draw the whole
- * view), and a filter keystroke never relayouts (#307), so a view first opened
- * under a filter is left with the boxes the filter hid at the stack positions
- * of an earlier picture and a record with no layout in it. Clearing the filter
- * is the moment the whole view is on screen again: one layout then, over its
- * own picture, only where this editor has not yet laid the view out. A view
- * that has a layout is never moved by a filter, typed or cleared.
- *
- * `laid` is the record's, and `picture` the one on screen: a panel or chat
- * picture is no view's own and its layout would place nothing.
+ * A clear on the view's own picture asks for one layout only when a visible
+ * leaf has no place in the record (#662, #729). This includes a view first
+ * opened under the filter and a box added by a refresh while it was hidden.
+ * Typing lays nothing out; a picture with every leaf placed needs no layout.
  */
 export function layOutOnFilterCleared(
   before: string,
   after: string,
   picture: Picture,
-  laid: boolean,
+  missingPlace: boolean,
 ): boolean {
-  return (
-    before.trim() !== '' &&
-    after.trim() === '' &&
-    picture.viewId !== '' &&
-    picture.own &&
-    !laid
+  return ownFilterCleared(before, after, picture) && missingPlace
+}
+
+/**
+ * Restores the record before the clear can paint (#729). With every visible
+ * leaf placed, restoring is enough. Otherwise the same wait a rebuild starts
+ * parks and marks the missing boxes until the one clear layout lands. Parents
+ * get their places from their parts, just as they do at a layout's landing.
+ */
+export function prepareFilterClear(
+  cy: Core,
+  before: string,
+  after: string,
+  picture: Picture,
+  positions: VisualLayoutPositions,
+): boolean {
+  if (!ownFilterCleared(before, after, picture)) return false
+  const visible = cy.nodes().filter((node) => node.visible())
+  const leaves = visible.filter((node: NodeSingular) => !node.isParent())
+  const missingPlace = leaves.map((node) => node.id()).some((id) => positions[id] === undefined)
+  if (!layOutOnFilterCleared(before, after, picture, missingPlace)) {
+    applySavedPositions(cy, positions)
+    return false
+  }
+  const places = mergePlaces(new Map(), positions)
+  const { unplaced } = withPlaces(
+    visible.map((node: NodeSingular): ElementDefinition => ({
+      group: 'nodes',
+      data: {
+        id: node.id(),
+        ...(node.parent().nonempty() ? { parent: node.parent().first().id() } : {}),
+      },
+    })),
+    places,
   )
+  startWait(cy, { places, unplaced, held: new Set(leaves.map((node) => node.id())) })
+  markWaiting(cy)
+  return true
 }
 
 /**
@@ -3412,18 +3439,18 @@ function GraphCanvasDrawing({
       )
     } else if (
       quickFilterChanged &&
-      layOutOnFilterCleared(
+      prepareFilterClear(
+        cyRef.current,
         quickBefore,
         quickFilterText,
         pictureRef.current,
-        arrangements.laid(pictureRef.current.viewId),
+        arrangements.places(pictureRef.current.viewId),
       )
     ) {
-      // A filter cleared on a view this editor has not laid out (#662): the
-      // boxes it hid are still where an earlier picture left them, and the
-      // record has no layout. Laid out once, whole, with the pins the record
-      // holds (a drop made under the filter stays where it was put). Held
-      // props mean this runs after a release, never under a held box (#667).
+      // A visible leaf has no record place (#662, #729). The clear restored
+      // the known places and started the missing boxes' wait before any frame
+      // can paint. One layout places the rest and frames the whole view, with
+      // the record's pins left in place. Held props defer this until release.
       void relayoutVisible(
         cyRef.current,
         direction,

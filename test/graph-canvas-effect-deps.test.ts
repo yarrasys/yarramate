@@ -254,15 +254,15 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(registration).not.toContain('activeViewIdRef.current')
   })
 
-  it('clearing a filter lays an unlaid view out through the one decision, with the ticket and the record\'s answer (#662)', () => {
+  it('clearing a filter prepares the record places before the one layout (#662, #729)', () => {
     const effect = SOURCE.slice(at('const quickBefore = '), at('// Discard the saved layout of the view on screen'))
     // The text before the change is read before it is overwritten.
     expect(effect.indexOf('const quickBefore = quickFilterTextRef.current')).toBeLessThan(
       effect.indexOf('quickFilterTextRef.current = quickFilterText'),
     )
     const branch = effect.slice(effect.indexOf('quickFilterChanged &&'), effect.indexOf('framingRef.current?.fitAndRemember()'))
-    expect(branch).toContain('layOutOnFilterCleared(')
-    expect(branch).toContain('arrangements.laid(pictureRef.current.viewId)')
+    expect(branch).toContain('prepareFilterClear(')
+    expect(branch).toContain('arrangements.places(pictureRef.current.viewId)')
     expect(branch).toContain('relayoutVisible(')
     expect(branch).toContain('ticketFor(cyRef.current)')
     // The ticket's own rule is the canvas's: a blank filter hides nothing.
@@ -662,7 +662,7 @@ describe('which layout triggers keep the reviewer\'s viewport (#636)', () => {
     )
     expect(discard).not.toContain('framesWhileOurs')
     const cleared = callAt(
-      SOURCE.indexOf('void relayoutVisible(', SOURCE.indexOf('layOutOnFilterCleared(\n        quickBefore')),
+      SOURCE.indexOf('void relayoutVisible(', SOURCE.indexOf('prepareFilterClear(\n        cyRef.current,')),
     )
     expect(cleared).not.toContain('framesWhileOurs')
     // The only other users of the answer are the graph effect, the filter
