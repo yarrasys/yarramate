@@ -28,8 +28,10 @@ the previous view's controlled fields to the next view, a leak present in
 earlier versions, or transfers its exclusions and instance selectors through
 Save or Save As New.
 
-**fix:** a queued query edit reads the current unedited dimensions when it
-fires. A membership commit or refresh inside the debounce cannot restore an
+**fix:** when a queued View query edit fires, it reads the latest values for
+the fields the panel has no control for, `exclude` and `instances` included.
+The fields the panel does show are still written from the draft, the ones the
+reviewer did not touch too. A membership commit or refresh inside the debounce cannot restore an
 obsolete exclusion or drop a newly committed one. Stage and the document
 preview use the same current base query.
 
