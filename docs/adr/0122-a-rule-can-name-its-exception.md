@@ -163,3 +163,37 @@ instance root as context or a folded proxy for selected parts. Part A does not
 change that reader. Its menu offers Add while it remains drawn, reflecting the
 document; no new marker or copy is introduced. #734 remains open for that
 separate drawing defect.
+
+
+## 2026-12-23: the explicit veto reaches shared canvas context (#734, part B)
+
+The shared scene now applies `query.exclude` before context containment, fold
+visibility and edge lifting. It resolves the model's parent choices first,
+then cuts any parent link whose child or parent is excluded. This avoids
+reassigning shared members to a different holder merely because one was
+excluded. Selected descendants form detached surviving subtrees; an ordinary
+ancestor cannot be pulled across the excluded boundary. A higher ancestor
+selected in its own right can still draw. An excluded id is never a drawn
+node, context box, fold proxy or lifted endpoint. Relationships explicitly
+excluded, or incident to an excluded node, do not contribute lifted counts.
+
+The additive public input is one optional field,
+`CanvasSceneFold.excluded?: ReadonlySet<string>`, in `canvasSceneInput`'s existing
+third argument. The editor supplies the standing query's exclusion set and
+consumes that same scene. Exporters must pass it too: omitted input retains
+existing behavior, since the match set cannot explain why a parent did not
+match. No required field on a consumer-constructed type, new query key, schema
+or wire change is involved. Existing unexcluded-context behavior is unchanged.
+
+Fold choices for ids still in the model are kept, including nested folds that
+remain effective after an excluded outer root disappears. A stored root-only
+fold and a default that also closes inner containers can therefore leave
+different surviving pictures. Neither choice is silently rewritten.
+
+Reading a view causes no sidecar write. A pin for a vanished box is inert and
+leaves the file only on the next normal save, under the existing arrangement
+record rules. Surviving leaf pins keep their places; compound bounds remain
+derived from their surviving parts. Add restores membership rather than an
+archived coordinate. This completes the canvas part of #734: a committed excluded root can no
+longer remain drawn beside Part A's Add label. Pending intent still does not
+preview a staged membership change on the canvas.

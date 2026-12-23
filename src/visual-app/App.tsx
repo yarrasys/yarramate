@@ -759,6 +759,7 @@ const DiagramWorkspace = ({
             }}
             onContextMenu={onCanvasMenu}
             matchedIds={state.activeFilter?.matchedIds ?? null}
+            excludedIds={state.activeFilter?.query.exclude}
             matchedQueryKey={
               state.activeFilter === null
                 ? undefined

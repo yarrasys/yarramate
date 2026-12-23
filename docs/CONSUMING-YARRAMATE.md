@@ -67,11 +67,42 @@ involved. Existing documents are not backfilled. A document saved by 1.50.0 as
 `subjects: [a, d]` after a removal can still resolve B; Remove on B repairs it
 by appending `exclude: [b]` without changing those seeds.
 
-The canvas still has a separate limit: an excluded container or instance root
-with selected parts can reappear as context or a folded proxy. Its menu offers
-Add while that box is drawn, stating the document's exclusion. This membership
-change does not fix that drawing limit or close #734. Native model documents
-are untouched; committing the edit writes the view document.
+An explicit exclusion also cuts the canvas containment tree before context,
+fold visibility and edge lifting. An excluded container or instance root is
+absent even when its parts are selected; those parts keep their surviving
+subtree, detached at the excluded boundary. Ordinary unmatched ancestors still
+provide context, but none is pulled across an excluded parent. Stored fold
+preferences are kept. Reading a view writes no sidecar: a vanished box's pin
+is inert until the next ordinary save prunes it. Native model documents remain
+untouched; committing a membership edit writes the view document.
+
+
+When exporting the canvas picture through `yarramate/adapter/visual-graph`,
+pass the query's explicit veto to the shared scene input:
+
+```ts
+import { canvasSceneInput, resolveCanvasScene } from 'yarramate/adapter/visual-graph'
+
+const input = canvasSceneInput(graph, nesting, {
+  memberships,
+  folded,
+  excluded: new Set(query.exclude ?? []),
+})
+const scene = resolveCanvasScene(input, matchedIds, quickFilterText)
+```
+
+`CanvasSceneFold.excluded?: ReadonlySet<string>` is optional. Existing calls
+without it keep their existing behavior. A matched set alone cannot distinguish
+an ordinary unmatched ancestor from an explicitly excluded one, so an exporter
+that omits this input cannot infer the veto. Use the same folds and nesting as
+the editor to export the same picture, including parent links and lifted-edge
+counts. The semantic projection result still selects subjects by its existing
+rules; this input controls how the shared scene draws their context.
+
+Add restores membership, not layout history. A vanished box's place may already
+have left the live arrangement record after a whole-view landing. A fresh
+editor can still read the unchanged sidecar until the next ordinary save
+prunes the out-of-view entry. No archive of removed pins is maintained.
 
 ## Install a local artifact
 

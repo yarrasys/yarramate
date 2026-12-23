@@ -46,11 +46,27 @@ and no edges; Add names B as a seed and draws three concepts and two edges.
 Existing documents are not rewritten. A removal saved by an older version that
 only deleted a seed is repaired by Remove on the walked-in subject.
 
-This fixes leaves, not the whole of #734: an excluded container or instance
-root can still be drawn as context or a folded proxy when its parts are
-selected. Its menu offers Add to this view while the box remains drawn,
-reflecting the exclusion in the document. That remaining drawing defect is
-tracked separately within #734.
+### Explicit exclusions also cut canvas context and folds (#734, part B)
+
+**fix:** an excluded container or instance root no longer reappears as context
+for its selected parts or as their folded proxy. The shared scene cuts the
+containment tree at the veto before counting descendants, folding or lifting
+edges. Selected descendants keep their surviving subtree, detached at that
+boundary. No unmatched ancestor is pulled across an excluded one. Ordinary
+unmatched ancestors without an explicit veto behave as before.
+
+Exporters of the canvas picture can pass `excluded: new Set(query.exclude ?? [])`
+in the existing third argument to `canvasSceneInput`. This field is optional;
+a call without it retains the old context behavior and cannot infer a veto
+from the match set alone. Both editor hosts use that same scene path.
+
+Reading the view writes no layout sidecar and keeps stored fold preferences.
+A position for a box that disappears is inert, then pruned by the next normal
+save; surviving leaf pins remain applied. Add restores membership, not a
+promise of an earlier coordinate after the live record or a later save prunes
+it. Once committed, an excluded root is absent from the drawing, so Part A's
+interim drawn-root with Add label no longer occurs. A pending membership edit
+still leaves the committed picture on screen until commit.
 
 ## 1.51.0
 

@@ -39,11 +39,11 @@ export interface CanvasSceneNode {
   /** Matched by the quick filter, with `id` and `kindLabel`. */
   readonly name?: string
   readonly kindLabel?: string
-  /** The box the model nests this in, whether or not it is drawn nested. */
+  /** The surviving scene parent, before view and quick-filter visibility. */
   readonly parent?: string
   /** Drawn folded: everything under it is hidden and its edges lifted to it. */
   readonly folded: boolean
-  /** Everything nested under it, at any depth, over the whole model. */
+  /** Everything in its surviving subtree, before view and quick-filter visibility. */
   readonly insideIds: readonly string[]
 }
 
@@ -73,6 +73,8 @@ export interface CanvasSceneInput {
 }
 
 export interface CanvasSceneFold {
+  /** Explicit query.exclude vetoes, before context, folding and edge lifting. */
+  readonly excluded?: ReadonlySet<string>
   /** Which instances draw folded. Empty or absent draws everything. */
   readonly folded?: ReadonlySet<string>
   /** From the model frame; without them only view nesting contains anything. */
@@ -95,7 +97,9 @@ export function drawnCanvasEdges(
 }
 
 /**
- * The scene's elements for a model, before any view narrows them. What
+ * The scene's elements, with explicit vetoes applied before context and folds.
+ * Other view selection happens in `resolveCanvasScene`. Without `excluded`,
+ * ordinary unmatched ancestors keep their existing context behavior. What
  * `graphToElements` builds cytoscape elements from.
  */
 export function canvasSceneInput(
@@ -105,7 +109,7 @@ export function canvasSceneInput(
 ): CanvasSceneInput {
   // CORE kinds, not the authored ones (#473): the rule that decides whether
   // an assignment may nest reads what a subject IS.
-  const tree = foldTree({
+  const modelTree = foldTree({
     nodes: graph.nodes.map((node) => ({
       id: node.id,
       kind: node.kind,
@@ -115,6 +119,19 @@ export function canvasSceneInput(
     memberships: fold.memberships ?? [],
     nesting,
   })
+
+  // Keep the model's parent choices, then cut at a veto. Removing a holder
+  // before resolving the tree could reassign its shared members elsewhere.
+  // A selected descendant starts a detached subtree at that boundary (#734).
+  const excluded = fold.excluded ?? new Set<string>()
+  const tree: FoldTree = excluded.size === 0 ? modelTree : {
+    ...modelTree,
+    parentOf: new Map([...modelTree.parentOf].filter(([child, parent]) =>
+      !excluded.has(child) && !excluded.has(parent))),
+  }
+  const sceneNodes = graph.nodes.filter(node => !excluded.has(node.id))
+  const sceneEdges = graph.edges.filter(edge =>
+    !excluded.has(edge.id) && !excluded.has(edge.from) && !excluded.has(edge.to))
 
   // What each box stands for, over the WHOLE tree rather than what a view
   // shows; `resolveCanvasScene` narrows the chip to the view.
@@ -132,7 +149,7 @@ export function canvasSceneInput(
   }
   const folded = fold.folded ?? new Set<string>()
 
-  const nodes = graph.nodes.map((node): CanvasSceneNode => {
+  const nodes = sceneNodes.map((node): CanvasSceneNode => {
     const parent = tree.parentOf.get(node.id)
     return {
       id: node.id,
@@ -144,14 +161,14 @@ export function canvasSceneInput(
     }
   })
 
-  const drawn = drawnCanvasEdges(graph, tree, fold.showResponsibility === true)
+  const drawn = drawnCanvasEdges({ edges: sceneEdges }, tree, fold.showResponsibility === true)
   // Every relationship with an end inside a shut box, lifted onto the box
   // (#473). The originals stay: the view hides them, so opening the box has
   // nothing to rebuild.
   const lifted =
     folded.size === 0
       ? []
-      : foldGraph({ nodes: graph.nodes, edges: drawn }, tree, folded).edges.flatMap(
+      : foldGraph({ nodes: sceneNodes, edges: drawn }, tree, folded).edges.flatMap(
           (edge): CanvasSceneEdge[] =>
             'count' in edge
               ? [

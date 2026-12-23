@@ -31,11 +31,14 @@ involved. Existing documents are not backfilled. A document saved by 1.50.0 as
 `subjects: [a, d]` after a removal can still resolve B; Remove on B repairs it
 by appending `exclude: [b]` without changing those seeds.
 
-The canvas still has a separate limit: an excluded container or instance root
-with selected parts can reappear as context or a folded proxy. Its menu offers
-Add while that box is drawn, stating the document's exclusion. This membership
-change does not fix that drawing limit or close #734. Native model documents
-are untouched; committing the edit writes the view document.
+An explicit exclusion also cuts the canvas containment tree before context,
+fold visibility and edge lifting. An excluded container or instance root is
+absent even when its parts are selected; those parts keep their surviving
+subtree, detached at the excluded boundary. Ordinary unmatched ancestors still
+provide context, but none is pulled across an excluded parent. Stored fold
+preferences are kept. Reading a view writes no sidecar: a vanished box's pin
+is inert until the next ordinary save prunes it. Native model documents remain
+untouched; committing a membership edit writes the view document.
 
 ## Projection document
 

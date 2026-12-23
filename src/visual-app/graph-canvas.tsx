@@ -1,5 +1,5 @@
 import type React from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import cytoscape from 'cytoscape'
 import type { Core, CollectionReturnValue, EdgeSingular, ElementDefinition, NodeCollection, NodeSingular } from 'cytoscape'
 import { spansNesting } from '../nesting-span.js'
@@ -816,6 +816,8 @@ export function graphToElements(
   fold?: {
     /** Which instances draw folded. Empty or absent draws everything. */
     readonly folded: ReadonlySet<string>
+    /** The query's explicit veto, shared with exporters of this scene. */
+    readonly excluded?: ReadonlySet<string>
     /** From the model frame; without them only view nesting contains anything. */
     readonly memberships?: readonly FoldMembership[]
     /**
@@ -838,13 +840,14 @@ export function graphToElements(
   // (#577); this function only dresses it as cytoscape elements.
   const scene = canvasSceneInput(graph, nesting, {
     ...(fold?.folded === undefined ? {} : { folded: fold.folded }),
+    ...(fold?.excluded === undefined ? {} : { excluded: fold.excluded }),
     ...(fold?.memberships === undefined ? {} : { memberships: fold.memberships }),
     ...(fold?.showResponsibility === undefined ? {} : { showResponsibility: fold.showResponsibility }),
   })
   warnAboutNesting(scene.tree)
   const sceneNodeById = new Map(scene.nodes.map((node) => [node.id, node]))
 
-  const nodeElements = graph.nodes.map((node): ElementDefinition => {
+  const nodeElements = graph.nodes.filter(node => sceneNodeById.has(node.id)).map((node): ElementDefinition => {
     const sceneNode = sceneNodeById.get(node.id)!
     const parent = sceneNode.parent
     const inside = sceneNode.insideIds
@@ -905,7 +908,9 @@ export function graphToElements(
     }
   })
 
+  const sceneEdgeIds = new Set(scene.edges.map(edge => edge.id))
   const drawnEdges = drawnCanvasEdges(graph, scene.tree, fold?.showResponsibility === true)
+    .filter(edge => sceneEdgeIds.has(edge.id))
 
   // How many drawn edges share each unordered endpoint pair. Members of a
   // multiple get the `parallel` class, which swaps their curve style to one
@@ -2541,6 +2546,7 @@ interface GraphCanvasProps {
     position: { readonly x: number; readonly y: number },
   ) => void
   readonly matchedIds: readonly string[] | null
+  readonly excludedIds?: readonly string[]
   /**
    * The query `matchedIds` answers, as text (#636). An answer to the same query
    * for the same view is a re-delivery, which is what a host `refresh()` and a
@@ -2700,6 +2706,7 @@ function GraphCanvasDrawing({
   onContextMenu,
   matchedIds,
   matchedQueryKey,
+  excludedIds,
   quickFilterText,
   nesting,
   faultedIds,
@@ -2798,6 +2805,7 @@ function GraphCanvasDrawing({
   // The view the viewport was last framed for (#636), stamped by `decideLanding`.
   const landingMemoryRef = useRef<LandingMemory>(NO_LANDING_MEMORY)
   const matchedQueryKeyRef = useRef(matchedQueryKey)
+  const excluded = useMemo(() => excludedIds === undefined ? undefined : new Set(excludedIds), [excludedIds])
   const matchedIdsRef = useRef(matchedIds)
   // Seeded with the prop so the mount render never reads as "the quick filter
   // just changed" - the mount effect's own layout frames the first paint.
@@ -2942,6 +2950,7 @@ function GraphCanvasDrawing({
         nextQuestionSubjectId,
         folded: folded ?? new Set(),
         memberships,
+        ...(excluded === undefined ? {} : { excluded }),
         showResponsibility,
       }),
       // Multi-select, so fold and unfold can act on a set (#473). Additive on
@@ -3154,8 +3163,9 @@ function GraphCanvasDrawing({
     // change; the relayout a layout change needs is armed below.
   }, [showLifecycle, showEvidence, showOwnership, showNudges, showKindLabels, layout, stylePreset])
 
-  // Update elements whenever the graph itself changes. Keyed on the graph and
-  // nothing else: a full remove/re-add plus an unscoped layout over every
+  // Update elements whenever the graph or its scene structure changes.
+  // Explicit exclusions cut containment before folding (#734). A full
+  // remove/re-add plus an unscoped layout over every
   // element (not just what is currently visible) would blow away the
   // filtered, view-scoped canvas and reintroduce the sprawl a view switch once
   // had. A view switch is handled by the pending-fit effect below, which
@@ -3186,6 +3196,7 @@ function GraphCanvasDrawing({
         nextQuestionSubjectId,
         folded: folded ?? new Set(),
         memberships,
+        ...(excluded === undefined ? {} : { excluded }),
         showResponsibility,
       })
       rebuildElements(cyRef.current, elements, pinsOnScreen(), filterNow)
@@ -3231,7 +3242,7 @@ function GraphCanvasDrawing({
     // just clicked; routing it here would relayout the whole canvas instead,
     // and a rebuild here does not re-apply the fold or the filter at all.
     // `test/graph-canvas-effect-deps.test.ts` pins both halves.
-  }, [graph, openQuestionCounts, nextQuestionSubjectId, nesting, memberships, showResponsibility])
+  }, [graph, openQuestionCounts, nextQuestionSubjectId, nesting, memberships, showResponsibility, excluded])
 
   // A FOLD change is an element-set change, so a fit alone will not do: the
   // graph has to be placed again (#473). But the reader's eye is on the box
@@ -3272,6 +3283,7 @@ function GraphCanvasDrawing({
         nextQuestionSubjectId,
         folded: current,
         memberships,
+        ...(excluded === undefined ? {} : { excluded }),
         showResponsibility,
       }),
       pinsOnScreen(),
