@@ -1867,3 +1867,87 @@ describe('clearing a quick filter on a view that was never laid out (#662)', () 
     w.handle.dispose()
   })
 })
+
+
+it('a whole landing records the released cut ancestor, then an ordinary save and fresh open keep it clear (#734)', async () => {
+  gridEngine()
+  const make = () => cytoscape({ styleEnabled: true, layout: { name: 'null' },
+    style: [{ selector: 'node', style: { width: 190, height: 70 } }],
+    elements: ['r', 'p', 'o'].map(id => ({ group: 'nodes' as const,
+      data: { id, label: id, ...(id === 'r' ? { cutAwayIds: ['p'] } : {}) } })),
+  })
+  const cy = make(), w = world(cy, A, ['r', 'p', 'o'])
+  w.arrangements.hosted('A', { positions: { r: { x: 400, y: 390 }, p: { x: 400, y: 400 }, o: { x: 900, y: 900 } }, routes: undefined, folds: undefined }, () => false)
+  await w.lay()
+  const clear = { ...cy.getElementById('r').position() }
+  expect(clear).not.toEqual({ x: 400, y: 390 })
+  expect(w.arrangements.pins('A')!.positions.r).toEqual(clear)
+  expect(w.sent).toEqual([])
+  w.drop('o', 950, 950); w.handle.flush()
+  expect(w.sent).toHaveLength(1)
+  expect(w.sent[0]!.positions.r).toEqual(clear)
+  const fresh = make(), reopened = world(fresh, A, ['r', 'p', 'o'])
+  reopened.arrangements.hosted('A', { positions: w.sent[0]!.positions, routes: undefined, folds: undefined }, () => false)
+  await reopened.lay()
+  expect(fresh.getElementById('r').position()).toEqual(clear)
+  const a = fresh.getElementById('r').boundingBox(), b = fresh.getElementById('p').boundingBox()
+  expect(Math.min(a.x2, b.x2) <= Math.max(a.x1, b.x1) || Math.min(a.y2, b.y2) <= Math.max(a.y1, b.y1)).toBe(true)
+  expect(fresh.getElementById('p').position()).toEqual({ x: 400, y: 400 })
+  w.handle.dispose(); reopened.handle.dispose(); cy.destroy(); fresh.destroy()
+})
+
+
+it('a released pin drops its old routes and resized ancestor routes before another landing or save (#734)', async () => {
+  gridEngine()
+  const order = ['u', 'r', 'p', 'o']
+  const cy = cytoscape({ styleEnabled: true, layout: { name: 'null' },
+    style: [{ selector: 'node', style: { width: 190, height: 70 } }],
+    elements: [
+      { group: 'nodes', data: { id: 'u' } },
+      { group: 'nodes', data: { id: 'r', parent: 'u', cutAwayIds: ['p'] } },
+      { group: 'nodes', data: { id: 'p' } }, { group: 'nodes', data: { id: 'o' } },
+      ...['u', 'r', 'p'].map(id => ({ group: 'edges' as const, data: { id: id + '-o', source: id, target: 'o' } })),
+    ],
+  })
+  const w = world(cy, A, order)
+  const positions = { u: { x: 400, y: 378 }, r: { x: 400, y: 390 }, p: { x: 400, y: 400 }, o: { x: 900, y: 900 } }
+  const routes = Object.fromEntries(['u', 'r', 'p'].map(id => [id + '-o', {
+    points: [positions[id as 'u' | 'r' | 'p'], positions.o], labelAt: null,
+  }]))
+  w.arrangements.hosted('A', { positions, routes, folds: undefined }, id => id === 'u')
+  await w.lay()
+  expect(w.arrangements.pins('A')!.routes).toEqual({ 'p-o': routes['p-o'] })
+  const root = { ...cy.getElementById('r').position() }
+  await relayoutVisible(cy, 'top-down', 'routed', true, arrangementTicket(cy, w.arrangements, A, ''))
+  expect(cy.getElementById('r').position()).toEqual(root)
+  expect(cy.getElementById('r-o').hasClass('routed')).toBe(false)
+  expect(cy.getElementById('u-o').hasClass('routed')).toBe(false)
+  expect(cy.getElementById('p-o').hasClass('routed')).toBe(true)
+  const saved = layoutPayload(w.arrangements, 'A', order, { folded: [], unfolded: [] })!
+  expect(saved.routes).toEqual({ 'p-o': routes['p-o'] })
+  w.handle.dispose(); cy.destroy()
+})
+
+
+it('a real release on a narrowed landing leaves the saved pin for the next ordinary save (#734)', async () => {
+  gridEngine()
+  const cy = cytoscape({ styleEnabled: true, layout: { name: 'null' },
+    style: [{ selector: 'node', style: { width: 190, height: 70 } }],
+    elements: ['r', 'p', 'o'].map(id => ({ group: 'nodes' as const,
+      data: { id, label: id, ...(id === 'r' ? { cutAwayIds: ['p'] } : {}) } })),
+  })
+  const w = world(cy, A, ['r', 'p', 'o'])
+  const positions = { r: { x: 400, y: 390 }, p: { x: 400, y: 400 }, o: { x: 900, y: 900 } }
+  w.arrangements.hosted('A', { positions, routes: undefined, folds: undefined }, () => false)
+  w.state.quick = 'r'
+  await w.lay()
+  expect(cy.getElementById('r').position()).not.toEqual(positions.r)
+  const a = cy.getElementById('r').boundingBox(), b = cy.getElementById('p').boundingBox()
+  expect(Math.min(a.x2, b.x2) <= Math.max(a.x1, b.x1) || Math.min(a.y2, b.y2) <= Math.max(a.y1, b.y1)).toBe(true)
+  expect(w.arrangements.pins('A')!.positions.r).toEqual(positions.r)
+  expect(w.sent).toEqual([])
+  w.drop('o', 950, 950); w.handle.flush()
+  expect(w.sent).toHaveLength(1)
+  expect(w.sent[0]!.positions.r).toEqual(positions.r)
+  w.handle.dispose(); cy.destroy()
+})

@@ -1,5 +1,5 @@
 import type React from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import cytoscape from 'cytoscape'
 import type { Core, CollectionReturnValue, EdgeSingular, ElementDefinition, NodeCollection, NodeSingular } from 'cytoscape'
 import { spansNesting } from '../nesting-span.js'
@@ -816,6 +816,8 @@ export function graphToElements(
   fold?: {
     /** Which instances draw folded. Empty or absent draws everything. */
     readonly folded: ReadonlySet<string>
+    /** The query's explicit veto, shared with exporters of this scene. */
+    readonly excluded?: ReadonlySet<string>
     /** From the model frame; without them only view nesting contains anything. */
     readonly memberships?: readonly FoldMembership[]
     /**
@@ -838,13 +840,38 @@ export function graphToElements(
   // (#577); this function only dresses it as cytoscape elements.
   const scene = canvasSceneInput(graph, nesting, {
     ...(fold?.folded === undefined ? {} : { folded: fold.folded }),
+    ...(fold?.excluded === undefined ? {} : { excluded: fold.excluded }),
     ...(fold?.memberships === undefined ? {} : { memberships: fold.memberships }),
     ...(fold?.showResponsibility === undefined ? {} : { showResponsibility: fold.showResponsibility }),
   })
   warnAboutNesting(scene.tree)
   const sceneNodeById = new Map(scene.nodes.map((node) => [node.id, node]))
+  // Only an explicit cut can turn a former ancestor's saved centre into an
+  // overlapping standalone pin. Keep those relationships beside the cut
+  // scene, so a landing can compare the boxes actually drawn (#734).
+  const cutAway = new Map<string, string[]>()
+  if (fold?.excluded !== undefined && fold.excluded.size > 0) {
+    const parents = canvasSceneInput(graph, nesting, {
+      ...(fold.memberships === undefined ? {} : { memberships: fold.memberships }),
+    }).tree.parentOf
+    for (const node of scene.nodes) {
+      let parent = parents.get(node.id)
+      let crossed = false
+      const seen = new Set([node.id])
+      while (parent !== undefined && !seen.has(parent)) {
+        seen.add(parent)
+        if (fold.excluded.has(parent)) crossed = true
+        else if (crossed) {
+          const ids = cutAway.get(parent) ?? []
+          ids.push(node.id)
+          cutAway.set(parent, ids)
+        }
+        parent = parents.get(parent)
+      }
+    }
+  }
 
-  const nodeElements = graph.nodes.map((node): ElementDefinition => {
+  const nodeElements = graph.nodes.filter(node => sceneNodeById.has(node.id)).map((node): ElementDefinition => {
     const sceneNode = sceneNodeById.get(node.id)!
     const parent = sceneNode.parent
     const inside = sceneNode.insideIds
@@ -892,6 +919,7 @@ export function graphToElements(
         // nothing inside it in this view draws no chip at all.
         insideCount: inside.length,
         insideIds: inside,
+        ...(cutAway.has(node.id) ? { cutAwayIds: cutAway.get(node.id) } : {}),
         // `parent` is cytoscape's live nesting pointer and `applyFilter` moves
         // it as views come and go, so the model's own claim is kept alongside
         // it under a key cytoscape does not interpret. Without this the
@@ -905,7 +933,9 @@ export function graphToElements(
     }
   })
 
+  const sceneEdgeIds = new Set(scene.edges.map(edge => edge.id))
   const drawnEdges = drawnCanvasEdges(graph, scene.tree, fold?.showResponsibility === true)
+    .filter(edge => sceneEdgeIds.has(edge.id))
 
   // How many drawn edges share each unordered endpoint pair. Members of a
   // multiple get the `parallel` class, which swaps their curve style to one
@@ -1384,13 +1414,13 @@ function fitReserved(cy: Core, eles: CollectionReturnValue, padding: number): vo
  * after a view switch reports to the view it was started for.
  */
 export interface LayoutTicket {
-  /** The positions and routes nobody may move, or null where nothing is pinned. */
+  /** The standing pins, subject only to the explicit-cut overlap exception (#734). */
   readonly pins: () => {
     readonly positions: VisualLayoutPositions
     readonly routes: VisualLayoutRoutes
   } | null
-  /** The run finished: `placed` is what it laid out, `ids` the boxes it placed. */
-  readonly landed: (placed: CollectionReturnValue, ids: ReadonlySet<string>) => void
+  /** The run finished; `released` pins take their new place at a whole landing. */
+  readonly landed: (placed: CollectionReturnValue, ids: ReadonlySet<string>, released?: ReadonlySet<string>) => void
 }
 
 /**
@@ -1761,6 +1791,7 @@ async function runLayout(
   // the record is told. A run that was superseded, or that failed before it
   // placed anything, reports nothing.
   let ids: ReadonlySet<string> | null = null
+  let released: ReadonlySet<string> | undefined
   try {
     const { graph, reversed } = buildElkGraph(forLayout, {
       direction,
@@ -1790,7 +1821,7 @@ async function runLayout(
     // (ADR 0170, rule 4). The run fits after this, around the pinned positions
     // too, and says so with `LAYOUT_FRAMED` (#619).
     const pins = ticket?.pins() ?? null
-    if (pins !== null) applySavedPositions(cy, pins.positions)
+    if (pins !== null) released = applySavedPositions(cy, pins.positions)
     ids = new Set(
       forLayout
         .nodes()
@@ -1832,7 +1863,7 @@ async function runLayout(
       const waiting = cy.scratch(REBUILT) as Rebuilt | undefined
       if (!(ids !== null && waiting?.hold() === true)) stripUnplaced(cy)
     }
-    if (ids !== null && !cy.destroyed()) ticket?.landed(forLayout, ids)
+    if (ids !== null && !cy.destroyed()) ticket?.landed(forLayout, ids, released)
   }
 }
 
@@ -2108,13 +2139,51 @@ export function positionsOf(nodes: NodeCollection): Record<string, { x: number; 
 // reference API tiers. Pinning the members pins the box. A folded box is not a
 // parent by the time this runs, `applyFilter` having detached its hidden
 // members, so it is pinned like the leaf it is drawn as.
-export function applySavedPositions(cy: Core, saved: VisualLayoutPositions | undefined): void {
-  if (saved === undefined) return
+// A cut-away descendant can leave an old derived centre looking like a leaf
+// pin. Only the overlap exception in ADR 0170 releases it; no file role is
+// inferred, and a whole landing records the resulting place (#734).
+export function applySavedPositions(cy: Core, saved: VisualLayoutPositions | undefined): ReadonlySet<string> {
+  const released = new Set<string>()
+  if (saved === undefined) return released
+  const candidates = new Map<string, NodeSingular[]>()
   cy.nodes().forEach((node) => {
     if (!node.visible() || node.isParent()) return
     const position = saved[node.id()]
-    if (position !== undefined) node.position(position)
+    if (position === undefined) return
+    const cut = node.data('cutAwayIds') as readonly string[] | undefined
+    const descendants = node.hasClass('folded') ? [] : (cut ?? []).flatMap(id => {
+      const descendant = cy.getElementById(id)
+      return descendant.nonempty() && descendant.visible() ? [descendant as NodeSingular] : []
+    })
+    if (descendants.length > 0) candidates.set(node.id(), descendants)
+    else node.position(position)
   })
+  const bounds = (node: NodeSingular) => node.boundingBox({ includeLabels: false, includeOverlays: false })
+  const overlaps = (a: cytoscape.BoundingBox12, b: cytoscape.BoundingBox12): boolean =>
+    Math.min(a.x2, b.x2) > Math.max(a.x1, b.x1) &&
+    Math.min(a.y2, b.y2) > Math.max(a.y1, b.y1)
+  // Stage every pin before resolving releases: a later candidate may keep its
+  // pin, and an earlier release must clear that final shape too.
+  const automaticPlaces = new Map([...candidates.keys()].map(id =>
+    [id, { ...cy.getElementById(id).position() }] as const))
+  for (const id of candidates.keys()) cy.getElementById(id).position(saved[id]!)
+  // Descendants first, including detached containers whose bounds derive from
+  // their pinned leaves. Then an ancestor is tested against their final boxes.
+  for (const [id, descendants] of [...candidates].sort((a, b) => a[1].length - b[1].length)) {
+    const node = cy.getElementById(id) as NodeSingular
+    const automatic = automaticPlaces.get(id)!
+    if (!descendants.some(part => overlaps(bounds(node), bounds(part)))) continue
+    released.add(id)
+    node.position(automatic)
+    const others = cy.nodes(':visible').difference(node.union(node.ancestors()))
+    if (others.nodes().map(part => bounds(part)).some(box => overlaps(bounds(node), box))) {
+      // Only released pins move. Clear unrelated shapes as well as cut-away
+      // descendants, using all retained pins and earlier releases' final boxes.
+      const right = Math.max(...others.nodes().map(part => bounds(part).x2))
+      node.position({ x: automatic.x + right + FIT_PADDING - bounds(node).x1, y: automatic.y })
+    }
+  }
+  return released
 }
 
 // Whether a saved layout is actually in force for what is on screen: the
@@ -2285,14 +2354,22 @@ export function arrangementTicket(
   const inView = viewNodeIds(cy)
   return {
     pins: () => (picture.viewId === '' ? null : arrangements.pins(picture.viewId)),
-    landed: (placed, ids) => {
+    landed: (placed, ids, released) => {
       if (!whole || picture.viewId === '') return
+      // A released pin moved an endpoint, and can resize its drawn ancestors.
+      // Their saved routes have the old endpoints, just as after a drag.
+      const edges = new Set<string>()
+      for (const id of released ?? []) {
+        const node = cy.getElementById(id)
+        node.union(node.ancestors()).connectedEdges().forEach(edge => { edges.add(edge.id()) })
+      }
       arrangements.placed(
         picture.viewId,
         positionsOf(placed.nodes().filter((node) => ids.has(node.id()))),
         inView,
         buildRouteMap(cy.edges()),
         boxInfoOf(cy),
+        released === undefined || released.size === 0 ? undefined : { ids: released, edges },
       )
     },
   }
@@ -2541,6 +2618,7 @@ interface GraphCanvasProps {
     position: { readonly x: number; readonly y: number },
   ) => void
   readonly matchedIds: readonly string[] | null
+  readonly excludedIds?: readonly string[]
   /**
    * The query `matchedIds` answers, as text (#636). An answer to the same query
    * for the same view is a re-delivery, which is what a host `refresh()` and a
@@ -2700,6 +2778,7 @@ function GraphCanvasDrawing({
   onContextMenu,
   matchedIds,
   matchedQueryKey,
+  excludedIds,
   quickFilterText,
   nesting,
   faultedIds,
@@ -2798,6 +2877,13 @@ function GraphCanvasDrawing({
   // The view the viewport was last framed for (#636), stamped by `decideLanding`.
   const landingMemoryRef = useRef<LandingMemory>(NO_LANDING_MEMORY)
   const matchedQueryKeyRef = useRef(matchedQueryKey)
+  // A host may repeat the same veto in a fresh array. Only a changed set
+  // changes the elements, never its order or the array's identity (#734).
+  const excludedKey = JSON.stringify([...new Set(excludedIds)].sort())
+  const excluded = useMemo<ReadonlySet<string> | undefined>(
+    () => excludedKey === '[]' ? undefined : new Set<string>(JSON.parse(excludedKey)),
+    [excludedKey],
+  )
   const matchedIdsRef = useRef(matchedIds)
   // Seeded with the prop so the mount render never reads as "the quick filter
   // just changed" - the mount effect's own layout frames the first paint.
@@ -2942,6 +3028,7 @@ function GraphCanvasDrawing({
         nextQuestionSubjectId,
         folded: folded ?? new Set(),
         memberships,
+        ...(excluded === undefined ? {} : { excluded }),
         showResponsibility,
       }),
       // Multi-select, so fold and unfold can act on a set (#473). Additive on
@@ -3154,8 +3241,18 @@ function GraphCanvasDrawing({
     // change; the relayout a layout change needs is armed below.
   }, [showLifecycle, showEvidence, showOwnership, showNudges, showKindLabels, layout, stylePreset])
 
-  // Update elements whenever the graph itself changes. Keyed on the graph and
-  // nothing else: a full remove/re-add plus an unscoped layout over every
+  // An element replacement drops all three kinds of standing marks. Restate
+  // them at the replacement, even when their inputs did not change (#734).
+  const restateMarks = (cy: Core): void => {
+    cy.elements().removeClass('faulted selected')
+    for (const id of faultedIds) cy.getElementById(id).addClass('faulted')
+    applyDecorations(cy, decorations)
+    if (selectedId) cy.getElementById(selectedId).addClass('selected')
+  }
+
+  // Update elements whenever the graph or its scene structure changes.
+  // Explicit exclusions cut containment before folding (#734). A full
+  // remove/re-add plus an unscoped layout over every
   // element (not just what is currently visible) would blow away the
   // filtered, view-scoped canvas and reintroduce the sprawl a view switch once
   // had. A view switch is handled by the pending-fit effect below, which
@@ -3186,9 +3283,11 @@ function GraphCanvasDrawing({
         nextQuestionSubjectId,
         folded: folded ?? new Set(),
         memberships,
+        ...(excluded === undefined ? {} : { excluded }),
         showResponsibility,
       })
       rebuildElements(cyRef.current, elements, pinsOnScreen(), filterNow)
+      restateMarks(cyRef.current)
     }
     // The same view's graph arriving again (a host refresh, a model that moved
     // under the reviewer) re-frames only a viewport that is still the canvas's
@@ -3231,7 +3330,7 @@ function GraphCanvasDrawing({
     // just clicked; routing it here would relayout the whole canvas instead,
     // and a rebuild here does not re-apply the fold or the filter at all.
     // `test/graph-canvas-effect-deps.test.ts` pins both halves.
-  }, [graph, openQuestionCounts, nextQuestionSubjectId, nesting, memberships, showResponsibility])
+  }, [graph, openQuestionCounts, nextQuestionSubjectId, nesting, memberships, showResponsibility, excluded])
 
   // A FOLD change is an element-set change, so a fit alone will not do: the
   // graph has to be placed again (#473). But the reader's eye is on the box
@@ -3240,21 +3339,25 @@ function GraphCanvasDrawing({
   // toggled node is under that screen position again, and re-frames only if the
   // result would otherwise be off screen.
   //
-  // Separate from the graph effect above and keyed only on the fold set: a
-  // fold must not repack the canvas the way a view switch does, and a graph
-  // change must not be treated as a fold.
-  const previousFoldedRef = useRef<ReadonlySet<string> | null>(null)
+  // Separate from the graph effect above: a fold must not repack the canvas
+  // the way a view switch does. A changed exclusion set already rebuilt with
+  // the current folds, so it must not also be treated as a fold gesture.
+  const previousFoldedRef = useRef<{
+    readonly folded: ReadonlySet<string>
+    readonly excluded: ReadonlySet<string> | undefined
+  } | null>(null)
   useEffect(() => {
     const cy = cyRef.current
     if (cy === null) return
     const previous = previousFoldedRef.current
-    previousFoldedRef.current = folded ?? new Set()
-    // Nothing to do on the first run: the mount already drew the fold state.
-    if (previous === null) return
+    previousFoldedRef.current = { folded: folded ?? new Set(), excluded }
+    // The mount already drew the folds. So did an exclusion rebuild above:
+    // its new fold eligibility is a scene change, not a reader's fold gesture.
+    if (previous === null || previous.excluded !== excluded) return
     const current = folded ?? new Set<string>()
     const changed = [
-      ...[...current].filter((id) => !previous.has(id)),
-      ...[...previous].filter((id) => !current.has(id)),
+      ...[...current].filter((id) => !previous.folded.has(id)),
+      ...[...previous.folded].filter((id) => !current.has(id)),
     ]
     if (changed.length === 0) return
     // The node the reader touched, where exactly one changed. On a fold-all
@@ -3272,11 +3375,13 @@ function GraphCanvasDrawing({
         nextQuestionSubjectId,
         folded: current,
         memberships,
+        ...(excluded === undefined ? {} : { excluded }),
         showResponsibility,
       }),
       pinsOnScreen(),
       () => applyFilter(cy, matchedIds, quickFilterText),
     )
+    restateMarks(cy)
     void relayoutAfterFold(
       cy,
       direction,
@@ -3287,7 +3392,7 @@ function GraphCanvasDrawing({
       anchorScreen,
       framesWhileOurs(framingRef),
     )
-  }, [folded])
+  }, [folded, excluded])
 
   // Mark every subject a diagnostic named. Runs on its own rather than with
   // selection, because a fault outlives whatever the reviewer happens to have

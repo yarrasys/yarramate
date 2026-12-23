@@ -1326,6 +1326,17 @@ describe("#473: fold state survives a view switch", () => {
     expect(twice).toBe(once);
   });
 
+  it("a local unfold preserves fold preferences beyond the cut subtree", () => {
+    const before = { ...workspaceState, foldMode: "instances" as const,
+      folded: ["root", "excluded", "detached"], unfolded: ["elsewhere"] };
+    const after = visualWorkspaceReducer(before, {
+      type: "fold.inside", folded: false, ids: ["root", "sibling"],
+    });
+    expect(after.folded).toEqual(["excluded", "detached"]);
+    expect(after.unfolded).toEqual(["elsewhere", "root", "sibling"]);
+    expect(after.foldsTouched).toBe(true);
+  });
+
   it("folds and unfolds everything at once, clearing the other opinion", () => {
     const opened = visualWorkspaceReducer(workspaceState, {
       type: "fold.toggled", id: "app",

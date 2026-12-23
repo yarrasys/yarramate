@@ -46,11 +46,55 @@ and no edges; Add names B as a seed and draws three concepts and two edges.
 Existing documents are not rewritten. A removal saved by an older version that
 only deleted a seed is repaired by Remove on the walked-in subject.
 
-This fixes leaves, not the whole of #734: an excluded container or instance
-root can still be drawn as context or a folded proxy when its parts are
-selected. Its menu offers Add to this view while the box remains drawn,
-reflecting the exclusion in the document. That remaining drawing defect is
-tracked separately within #734.
+### Explicit exclusions also cut canvas context and folds (#734, part B)
+
+**fix:** an excluded container or instance root no longer reappears as context
+for its selected parts or as their folded proxy. The shared scene cuts the
+containment tree at the veto before counting descendants, folding or lifting
+edges. Selected descendants keep their surviving subtree, detached at that
+boundary. No unmatched ancestor is pulled across an excluded one. Ordinary
+unmatched ancestors without an explicit veto behave as before.
+
+Exporters of the canvas picture can pass `excluded: new Set(query.exclude ?? [])`
+in the existing third argument to `canvasSceneInput`. This field is optional;
+a call without it retains the old context behavior and cannot infer a veto
+from the match set alone. Both editor hosts use that same scene path.
+
+Changing the explicit exclusion set preserves fault highlights, host decorations
+and selection on the replacement elements. Repeating the same exclusions in a
+new array does not rebuild the picture. Local unfold commands and rail fold
+counts use the same cut tree as the canvas; fold choices outside the requested
+subtree, including excluded ids, are preserved. Global commands retain their
+whole-model scope and remain available when the view cuts every containment
+link.
+
+A saved place has one narrow exception: an unfolded box made childless by an
+explicit cut is placed clear if its saved shape bounds overlap any drawn
+cut-away descendant's final bounds, including a descendant container. The
+ancestor moves; surviving pins stay. After the landing, every released box clears
+its cut-away drawn descendants, all drawn childless or folded boxes, and the
+other released boxes. A drawn container that grows to hold a moved part can
+reach across a neighbour, as it does when a part is dragged. Retained pins keep
+any overlaps they already had. The current layout's automatic place is used if
+clear; otherwise the box moves past the rightmost other drawn shape with a
+20 px gap. Old incident routes are dropped as after a drag,
+including those of resized drawn ancestors.
+A whole landing over the view's own query records that new place; a subsequent
+ordinary save writes it. A deliberately overlapping drop is moved clear too,
+because the file cannot distinguish it from a derived parent centre. Ordinary
+leaves, folded boxes and non-overlapping pins keep their existing behavior.
+During a view switch, a newly standalone box can still show its carried derived centre over
+a detached part before the replacement layout lands; this landing rule does
+not suppress that intermediate picture (#727).
+
+Reading the view writes no layout sidecar and keeps stored fold preferences.
+A position for a box that disappears is inert. The next whole layout landing
+over the view's own query prunes it from the live record, and a subsequent
+ordinary save writes that result; surviving leaf pins remain applied. Add restores membership, not a
+promise of an earlier coordinate after the live record or a later save prunes
+it. Once committed, an excluded root is absent from the drawing, so Part A's
+interim drawn-root with Add label no longer occurs. A pending membership edit
+still leaves the committed picture on screen until commit.
 
 ## 1.51.0
 

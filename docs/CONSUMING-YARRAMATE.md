@@ -67,11 +67,62 @@ involved. Existing documents are not backfilled. A document saved by 1.50.0 as
 `subjects: [a, d]` after a removal can still resolve B; Remove on B repairs it
 by appending `exclude: [b]` without changing those seeds.
 
-The canvas still has a separate limit: an excluded container or instance root
-with selected parts can reappear as context or a folded proxy. Its menu offers
-Add while that box is drawn, stating the document's exclusion. This membership
-change does not fix that drawing limit or close #734. Native model documents
-are untouched; committing the edit writes the view document.
+An explicit exclusion also cuts the canvas containment tree before context,
+fold visibility and edge lifting. An excluded container or instance root is
+absent even when its parts are selected; those parts keep their surviving
+subtree, detached at the excluded boundary. Ordinary unmatched ancestors still
+provide context, but none is pulled across an excluded parent. Stored fold
+preferences are kept. Reading a view writes no sidecar: a vanished box's pin
+is inert. The next whole layout landing over the view's own query prunes it
+from the live record; a subsequent ordinary save writes that result. Native
+model documents remain untouched; committing a membership edit writes the view document.
+
+
+When exporting the canvas picture through `yarramate/adapter/visual-graph`,
+pass the query's explicit veto to the shared scene input:
+
+```ts
+import { canvasSceneInput, resolveCanvasScene } from 'yarramate/adapter/visual-graph'
+
+const input = canvasSceneInput(graph, nesting, {
+  memberships,
+  folded,
+  excluded: new Set(query.exclude ?? []),
+})
+const scene = resolveCanvasScene(input, matchedIds, quickFilterText)
+```
+
+`CanvasSceneFold.excluded?: ReadonlySet<string>` is optional. Existing calls
+without it keep their existing behavior. A matched set alone cannot distinguish
+an ordinary unmatched ancestor from an explicitly excluded one, so an exporter
+that omits this input cannot infer the veto. Use the same folds and nesting as
+the editor to export the same picture, including parent links and lifted-edge
+counts. The semantic projection result still selects subjects by its existing
+rules; this input controls how the shared scene draws their context.
+
+A saved place has one narrow exception: an unfolded box made childless by an
+explicit cut is placed clear if its saved shape bounds overlap any drawn
+cut-away descendant's final bounds, including a descendant container. The
+ancestor moves; surviving pins stay. After the landing, every released box clears
+its cut-away drawn descendants, all drawn childless or folded boxes, and the
+other released boxes. A drawn container that grows to hold a moved part can
+reach across a neighbour, as it does when a part is dragged. Retained pins keep
+any overlaps they already had. The current layout's automatic place is used if
+clear; otherwise the box moves past the rightmost other drawn shape with a
+20 px gap.
+A whole landing over the view's own query records that new place; a subsequent
+ordinary save writes it. A deliberately overlapping drop is moved clear too,
+because the file cannot distinguish it from a derived parent centre. Ordinary
+leaves, folded boxes and non-overlapping pins keep their existing behavior.
+During a view switch, a newly standalone box can still show its carried derived centre over
+a detached part before the replacement layout lands; this landing rule does
+not suppress that intermediate picture (#727).
+
+Add restores membership, not layout history. A vanished box's place may already
+have left the live arrangement record after a whole-view landing. A fresh
+editor can still read the unchanged sidecar until a whole layout landing over
+the view's own query prunes the live record and a subsequent ordinary save
+writes that result. No archive of removed pins is maintained.
 
 ## Install a local artifact
 

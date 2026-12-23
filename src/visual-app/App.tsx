@@ -51,7 +51,7 @@ import {
 } from "react";
 import type { NestingKind } from "../nesting.js";
 import type { PatternMembership } from "../compiler.js";
-import { foldTree } from "../fold-tree.js";
+import { canvasSceneInput } from "../canvas-scene.js";
 import type { LayoutDirection } from "../layout-direction.js";
 import type { LayoutMode } from "../layout-mode.js";
 import { LayoutControls } from "./layout-controls.js";
@@ -759,6 +759,7 @@ const DiagramWorkspace = ({
             }}
             onContextMenu={onCanvasMenu}
             matchedIds={state.activeFilter?.matchedIds ?? null}
+            excludedIds={state.activeFilter?.query.exclude}
             matchedQueryKey={
               state.activeFilter === null
                 ? undefined
@@ -2040,18 +2041,32 @@ export const App = ({
         folded: new Set<string>(),
         insideCounts: new Map<string, number>(),
         insideIds: new Map<string, string[]>(),
+        globalIds: new Set<string>(),
       };
     }
-    const tree = foldTree({
-      nodes: graph.nodes.map((node) => ({
-        id: node.id,
-        kind: node.kind,
-        coreKind: node.coreKindLabel,
-      })),
-      edges: graph.edges,
+    const modelScene = canvasSceneInput(graph, workspace.nesting, {
       memberships: state.model?.memberships ?? [],
-      nesting: workspace.nesting,
     });
+    const excluded = state.activeFilter?.query.exclude;
+    const scene = excluded === undefined || excluded.length === 0
+      ? modelScene
+      : canvasSceneInput(graph, workspace.nesting, {
+          memberships: state.model?.memberships ?? [],
+          excluded: new Set(excluded),
+        });
+    const tree = scene.tree;
+    // Global commands retain their whole-model reach. Local commands and the
+    // rail read the same cut tree as the canvas, including detached branches.
+    const globalIds = new Set<string>();
+    for (const id of modelScene.tree.parentOf.keys()) {
+      let ancestor = modelScene.tree.parentOf.get(id);
+      const seen = new Set<string>([id]);
+      while (ancestor !== undefined && !seen.has(ancestor)) {
+        seen.add(ancestor);
+        globalIds.add(ancestor);
+        ancestor = modelScene.tree.parentOf.get(ancestor);
+      }
+    }
     const insideCounts = new Map<string, number>();
     const insideIds = new Map<string, string[]>();
     for (const id of tree.parentOf.keys()) {
@@ -2077,9 +2092,10 @@ export const App = ({
         folded.add(id);
       }
     }
-    return { folded, insideCounts, insideIds };
+    return { folded, insideCounts, insideIds, globalIds };
   }, [
     state.model,
+    state.activeFilter?.query.exclude,
     workspace.nesting,
     workspace.foldMode,
     workspace.folded,
@@ -2202,6 +2218,7 @@ export const App = ({
           // hold nothing, and offers "Fold" on a box already shut.
           folded: foldedIds,
           containerIds: new Set(containment.insideCounts.keys()),
+          globalContainerIds: containment.globalIds,
           // Which subjects the model knows as instances, which is not the same
           // question as which ones contain something: a component with a
           // composition contains, and has no parts to focus on.
@@ -2415,7 +2432,7 @@ export const App = ({
         // folded box under this one opens with it, not just this one.
         const inside = containment.insideIds.get(intent.id) ?? [];
         dispatchWorkspace({
-          type: "fold.all",
+          type: "fold.inside",
           folded: false,
           ids: [intent.id, ...inside],
         });
@@ -2438,7 +2455,7 @@ export const App = ({
         dispatchWorkspace({
           type: "fold.all",
           folded: intent.type === "canvas.fold-all",
-          ids: [...containment.insideCounts.keys()],
+          ids: [...containment.globalIds],
         });
         dispatchWorkspace({ type: "menu.dismissed" });
         return;
