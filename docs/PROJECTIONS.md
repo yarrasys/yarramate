@@ -37,8 +37,9 @@ absent even when its parts are selected; those parts keep their surviving
 subtree, detached at the excluded boundary. Ordinary unmatched ancestors still
 provide context, but none is pulled across an excluded parent. Stored fold
 preferences are kept. Reading a view writes no sidecar: a vanished box's pin
-is inert until the next ordinary save prunes it. Native model documents remain
-untouched; committing a membership edit writes the view document.
+is inert. The next whole layout landing over the view's own query prunes it
+from the live record; a subsequent ordinary save writes that result. Native
+model documents remain untouched; committing a membership edit writes the view document.
 
 ## Projection document
 

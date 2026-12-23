@@ -353,7 +353,8 @@ export function createArrangements() {
 
     /**
      * A layout over the view's whole own picture finished. It places the boxes
-     * nobody has pinned; a pinned box stays. Entries for what the view no
+     * nobody has pinned; a pinned box stays, except a cut ancestor the landing
+     * released under ADR 0170's overlap rule (#734). Entries for what the view no
      * longer draws go, and a folded box's hidden parts move with it.
      */
     placed(
@@ -362,6 +363,7 @@ export function createArrangements() {
       inView: ReadonlySet<string> | null,
       routes: VisualLayoutRoutes,
       info: BoxInfo,
+      released?: { readonly ids: ReadonlySet<string>; readonly edges: ReadonlySet<string> },
     ): void {
       const entry = of(view)
       entry.laid = true
@@ -373,7 +375,7 @@ export function createArrangements() {
       const landed: Spots = {}
       for (const [id, p] of Object.entries(placed)) {
         const pin = entry.held?.positions[id]
-        landed[id] = pin !== undefined && !info.isBox(id) ? pin : p
+        landed[id] = pin !== undefined && !info.isBox(id) && !released?.ids.has(id) ? pin : p
       }
       carry(kept, before, landed, info)
       const all = { ...kept, ...landed }
@@ -389,7 +391,9 @@ export function createArrangements() {
         entry.held = {
           ...entry.held,
           positions: pinned,
-          routes: entry.partial ? without(routes, entry.pending.edges) : entry.held.routes,
+          routes: entry.partial
+            ? without(routes, entry.pending.edges)
+            : released === undefined ? entry.held.routes : without(entry.held.routes, released.edges),
         }
         entry.partial = false
       }

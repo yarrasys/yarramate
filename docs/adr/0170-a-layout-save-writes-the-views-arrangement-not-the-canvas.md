@@ -235,6 +235,37 @@ remembered one is that ask's (its setting, its view, used up once), so it is no
 longer read as an answer nobody asked for; an answer matching neither is a push,
 as before. A remembered ask is forgotten when the connection goes.
 
+## 2026-12-23: an overlapping saved centre at an explicit cut (#734)
+
+A narrow exception to keeping a saved place applies when a box is drawn
+without children, is not folded, and an explicit exclusion lies between it
+and a drawn descendant in the model's containment tree. If its box at the
+saved place overlaps any such detached descendant's final drawn box, the
+ancestor's pin is not applied. The descendant keeps its own pin, or the
+layout's place if unpinned. Ordinary leaves, folded boxes, ancestors that
+still contain drawn children, and saved places with no overlap keep the
+existing rule.
+
+Overlap means positive area between shape bounding boxes, excluding labels
+and overlays. A detached descendant may itself be a drawn container. The
+existing layout's automatic place is used for the released ancestor when
+clear. If a pinned part also overlaps that place, only the ancestor moves
+past the rightmost other drawn box with 20 px clearance. This requires no
+second layout. At a whole landing over the view's own query the record takes
+the ancestor's resulting place, so the next ordinary save writes it. Its old
+incident routes, and those of any resized drawn ancestors, are dropped as
+after a drag; unrelated routes remain. Reading
+a view still writes nothing, and the sidecar's shape and save contents do
+not change.
+
+The reason is that the file stores x and y, not whether the coordinate was a
+derived parent centre or a hand placement. Two histories can save identical
+bytes and reopen with identical records. The owner accepted the cost: a box
+someone deliberately dropped onto its own cut-away part is moved clear too.
+Keeping parent coordinates remains necessary for later folded pictures and
+for carrying hidden parts when the folded box is dragged; they are not
+removed from future saves.
+
 ## Rules for slice 2
 
 These are rules the build must follow that the design left unstated. They are the

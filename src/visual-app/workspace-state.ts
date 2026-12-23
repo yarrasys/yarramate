@@ -641,6 +641,12 @@ export type VisualWorkspaceAction =
       readonly id: string;
     }
   | {
+      /** Only this surviving subtree, leaving other fold preferences alone. */
+      readonly type: "fold.inside";
+      readonly folded: boolean;
+      readonly ids: readonly string[];
+    }
+  | {
       /** Every instance at once, from the canvas menu. */
       readonly type: "fold.all";
       readonly folded: boolean;
@@ -2082,6 +2088,17 @@ export const visualWorkspaceReducer = (
         unfolded: shut
           ? [...state.unfolded.filter((id) => id !== action.id), action.id]
           : state.unfolded.filter((id) => id !== action.id),
+        foldsTouched: true,
+      };
+    }
+    case "fold.inside": {
+      const inside = new Set(action.ids);
+      const folded = state.folded.filter((id) => !inside.has(id));
+      const unfolded = state.unfolded.filter((id) => !inside.has(id));
+      return {
+        ...state,
+        folded: action.folded ? [...folded, ...inside] : folded,
+        unfolded: action.folded ? unfolded : [...unfolded, ...inside],
         foldsTouched: true,
       };
     }

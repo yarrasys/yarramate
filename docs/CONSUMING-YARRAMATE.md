@@ -73,8 +73,9 @@ absent even when its parts are selected; those parts keep their surviving
 subtree, detached at the excluded boundary. Ordinary unmatched ancestors still
 provide context, but none is pulled across an excluded parent. Stored fold
 preferences are kept. Reading a view writes no sidecar: a vanished box's pin
-is inert until the next ordinary save prunes it. Native model documents remain
-untouched; committing a membership edit writes the view document.
+is inert. The next whole layout landing over the view's own query prunes it
+from the live record; a subsequent ordinary save writes that result. Native
+model documents remain untouched; committing a membership edit writes the view document.
 
 
 When exporting the canvas picture through `yarramate/adapter/visual-graph`,
@@ -99,10 +100,21 @@ the editor to export the same picture, including parent links and lifted-edge
 counts. The semantic projection result still selects subjects by its existing
 rules; this input controls how the shared scene draws their context.
 
+A saved place has one narrow exception: an unfolded box made childless by an
+explicit cut is placed clear if its saved shape bounds overlap any drawn
+cut-away descendant's final bounds, including a descendant container. The
+ancestor moves; surviving pins stay. The current layout places it, with a
+20 px gap beyond the other drawn boxes if the automatic place also collides.
+A whole landing over the view's own query records that new place; a subsequent
+ordinary save writes it. A deliberately overlapping drop is moved clear too,
+because the file cannot distinguish it from a derived parent centre. Ordinary
+leaves, folded boxes and non-overlapping pins keep their existing behavior.
+
 Add restores membership, not layout history. A vanished box's place may already
 have left the live arrangement record after a whole-view landing. A fresh
-editor can still read the unchanged sidecar until the next ordinary save
-prunes the out-of-view entry. No archive of removed pins is maintained.
+editor can still read the unchanged sidecar until a whole layout landing over
+the view's own query prunes the live record and a subsequent ordinary save
+writes that result. No archive of removed pins is maintained.
 
 ## Install a local artifact
 

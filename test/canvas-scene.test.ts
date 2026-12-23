@@ -4,7 +4,7 @@ import { projectGraphForCanvas } from '../src/graph-projection.js'
 import cytoscape from 'cytoscape'
 import { describe, expect, it } from 'vitest'
 import { canvasSceneInput, resolveCanvasScene } from '../src/canvas-scene.js'
-import { applyFilter, graphToElements } from '../src/visual-app/graph-canvas.js'
+import { applyFilter, graphToElements, applySavedPositions } from '../src/visual-app/graph-canvas.js'
 import type { CanvasEdge, CanvasGraph, CanvasNode } from '../src/graph-projection.js'
 import type { NestingKind } from '../src/nesting.js'
 
@@ -191,7 +191,8 @@ describe('excluded context and fold boundaries (#734)', () => {
       node('p', 'applicationComponent'), node('o', 'applicationComponent')],
     edges: [edge('rc', COMPOSITION, 'r', 'c'), edge('cp', COMPOSITION, 'c', 'p'),
       edge('ci', COMPOSITION, 'c', 'i'), edge('is', ASSIGNMENT, 'i', 's'),
-      edge('r1', SERVING, 's', 'o'), edge('r2', SERVING, 'p', 'o')],
+      edge('r1', SERVING, 's', 'o'), edge('r2', SERVING, 'p', 'o'),
+      edge('incoming', SERVING, 'o', 'p')],
   }
   const cases = [
     { name: 'ordinary context', matched: ['p'], excluded: [], folded: [], nodes: ['c', 'p', 'r'], parents: [['c', 'r'], ['p', 'c']] },
@@ -285,4 +286,143 @@ it('does not build vetoed original edges while dressing the shared scene (#734)'
   expect(cy.getElementById('r1').empty()).toBe(true)
   expect(new Set(cy.edges(':visible').map(edge => edge.id()))).toEqual(scene.visibleEdgeIds)
   cy.destroy()
+})
+
+
+describe('only overlapping pins made standalone by an explicit cut are released (#734)', () => {
+  const graph: CanvasGraph = {
+    nodes: ['r', 'c', 'p', 'o'].map(id => node(id, 'applicationComponent')),
+    edges: [edge('rc', COMPOSITION, 'r', 'c'), edge('cp', COMPOSITION, 'c', 'p')],
+  }
+  const open = (excluded: readonly string[] = ['c']) => {
+    const cy = cytoscape({ styleEnabled: true, layout: { name: 'null' },
+      style: [{ selector: 'node', style: { width: 190, height: 70, padding: '30px' } }],
+      elements: graphToElements(graph, ['composition'], new Map(), { folded: new Set(), excluded: new Set(excluded) }),
+    })
+    applyFilter(cy, ['r', 'p', 'o'], '')
+    cy.getElementById('r').position({ x: 100, y: 100 })
+    return cy
+  }
+  const saved = { r: { x: 400, y: 390 }, p: { x: 400, y: 400 }, o: { x: 1000, y: 1000 } }
+  const overlap = (cy: cytoscape.Core, a: string, b: string) => {
+    const left = cy.getElementById(a).boundingBox({ includeLabels: false, includeOverlays: false })
+    const right = cy.getElementById(b).boundingBox({ includeLabels: false, includeOverlays: false })
+    return Math.min(left.x2, right.x2) > Math.max(left.x1, right.x1) &&
+      Math.min(left.y2, right.y2) > Math.max(left.y1, right.y1)
+  }
+
+  it('leaves the detached part pinned and uses the clear automatic place of its former ancestor', () => {
+    const cy = open()
+    expect(applySavedPositions(cy, saved)).toEqual(new Set(['r']))
+    expect(cy.getElementById('p').position()).toEqual(saved.p)
+    expect(cy.getElementById('r').position()).toEqual({ x: 100, y: 100 })
+    expect(overlap(cy, 'r', 'p')).toBe(false)
+    cy.destroy()
+  })
+
+  it('guarantees clearance when the automatic place also collides with the pinned part', () => {
+    const cy = open()
+    cy.getElementById('r').position(saved.p)
+    expect(applySavedPositions(cy, saved)).toEqual(new Set(['r']))
+    expect(overlap(cy, 'r', 'p')).toBe(false)
+    expect(overlap(cy, 'r', 'o')).toBe(false)
+    expect(cy.getElementById('p').position()).toEqual(saved.p)
+    expect(cy.getElementById('o').position()).toEqual(saved.o)
+    cy.destroy()
+  })
+
+  it('two released ancestors in one landing stay clear of each other and every pinned part', () => {
+    const both: CanvasGraph = {
+      nodes: [...graph.nodes, ...['r2', 'c2', 'p2'].map(id => node(id, 'applicationComponent'))],
+      edges: [...graph.edges, edge('r2c2', COMPOSITION, 'r2', 'c2'), edge('c2p2', COMPOSITION, 'c2', 'p2')],
+    }
+    const cy = cytoscape({ styleEnabled: true, layout: { name: 'null' },
+      style: [{ selector: 'node', style: { width: 190, height: 70 } }],
+      elements: graphToElements(both, ['composition'], new Map(), { folded: new Set(), excluded: new Set(['c', 'c2']) }),
+    })
+    applyFilter(cy, ['r', 'p', 'r2', 'p2', 'o'], '')
+    cy.getElementById('r').position(saved.p)
+    cy.getElementById('r2').position({ x: 600, y: 400 })
+    const pins = { ...saved, r2: { x: 600, y: 390 }, p2: { x: 600, y: 400 } }
+    expect(applySavedPositions(cy, pins)).toEqual(new Set(['r', 'r2']))
+    for (const [a, b] of [['r', 'r2'], ['r', 'p'], ['r', 'p2'], ['r2', 'p'], ['r2', 'p2']]) {
+      expect(overlap(cy, a!, b!)).toBe(false)
+    }
+    expect(cy.getElementById('p').position()).toEqual(pins.p)
+    expect(cy.getElementById('p2').position()).toEqual(pins.p2)
+    cy.destroy()
+  })
+
+  it('touching edges have no positive-area overlap, so the saved place stays', () => {
+    const cy = open()
+    cy.getElementById('p').position(saved.p)
+    const part = cy.getElementById('p').boundingBox({ includeLabels: false, includeOverlays: false })
+    const ancestor = cy.getElementById('r').boundingBox({ includeLabels: false, includeOverlays: false })
+    const pin = { x: part.x2 + 100 - ancestor.x1, y: saved.p.y }
+    expect(applySavedPositions(cy, { ...saved, r: pin }).size).toBe(0)
+    expect(cy.getElementById('r').position()).toEqual(pin)
+    expect(cy.getElementById('r').boundingBox({ includeLabels: false, includeOverlays: false }).x1).toBe(part.x2)
+    cy.destroy()
+  })
+
+  it('an unrelated leaf keeps its deliberate overlap with a cut-away part', () => {
+    const cy = open()
+    const pins = { ...saved, r: { x: 1600, y: 900 }, o: { x: saved.p.x, y: saved.p.y - 10 } }
+    expect(applySavedPositions(cy, pins).size).toBe(0)
+    expect(cy.getElementById('o').position()).toEqual(pins.o)
+    expect(overlap(cy, 'o', 'p')).toBe(true)
+    cy.destroy()
+  })
+
+  it.each(['clear', 'ordinary leaf', 'folded', 'hidden part', 'drawn parent'] as const)('%s keeps the existing pin rule', scenario => {
+    const cy = open(scenario === 'ordinary leaf' || scenario === 'drawn parent' ? [] : ['c'])
+    if (scenario === 'ordinary leaf') {
+      cy.getElementById('p').move({ parent: null }); cy.getElementById('c').remove()
+    }
+    if (scenario === 'folded') cy.getElementById('r').addClass('folded')
+    if (scenario === 'hidden part') cy.getElementById('p').style('display', 'none')
+    const pins = scenario === 'clear' ? { ...saved, r: { x: 1600, y: 900 } } : saved
+    expect(applySavedPositions(cy, pins).size).toBe(0)
+    if (scenario !== 'drawn parent') expect(cy.getElementById('r').position()).toEqual(pins.r)
+    expect(cy.getElementById('o').position()).toEqual(pins.o)
+    cy.destroy()
+  })
+
+  it('never releases an ancestor that is still drawn as a parent', () => {
+    const nested: CanvasGraph = { nodes: [...graph.nodes, node('s', 'applicationService')],
+      edges: [...graph.edges, edge('rs', COMPOSITION, 'r', 's')] }
+    const cy = cytoscape({ styleEnabled: true, layout: { name: 'null' },
+      style: [{ selector: 'node', style: { width: 190, height: 70, padding: '30px' } }],
+      elements: graphToElements(nested, ['composition'], new Map(), { folded: new Set(), excluded: new Set(['c']) }),
+    })
+    applyFilter(cy, ['r', 's', 'p', 'o'], '')
+    const pins = { ...saved, s: { x: 900, y: 100 } }
+    expect(applySavedPositions(cy, pins).size).toBe(0)
+    expect(cy.getElementById('s').position()).toEqual(pins.s)
+    cy.destroy()
+  })
+
+  it('tests the bounds of a detached drawn container as well as its leaves', () => {
+    const nested: CanvasGraph = { nodes: [...graph.nodes, node('s', 'applicationService')],
+      edges: [...graph.edges, edge('ps', COMPOSITION, 'p', 's')] }
+    const cy = cytoscape({ styleEnabled: true, layout: { name: 'null' },
+      style: [{ selector: 'node', style: { width: 190, height: 70, padding: '30px' } }],
+      elements: graphToElements(nested, ['composition'], new Map(), { folded: new Set(), excluded: new Set(['c']) }),
+    })
+    applyFilter(cy, ['r', 'p', 's', 'o'], '')
+    cy.getElementById('r').position({ x: 100, y: 100 })
+    cy.getElementById('s').position({ x: 400, y: 400 })
+    const leaf = cy.getElementById('s').boundingBox({ includeLabels: false, includeOverlays: false })
+    const box = cy.getElementById('r').boundingBox({ includeLabels: false, includeOverlays: false })
+    const pin = { x: leaf.x2 + 5 + 100 - box.x1, y: 400 }
+    cy.getElementById('r').position(pin)
+    expect(overlap(cy, 'r', 's')).toBe(false)
+    expect(overlap(cy, 'r', 'p')).toBe(true)
+    cy.getElementById('r').position({ x: 100, y: 100 })
+    const pins = { ...saved, r: pin, s: { x: 400, y: 400 } }
+    expect(applySavedPositions(cy, pins)).toEqual(new Set(['r']))
+    expect(overlap(cy, 'r', 'p')).toBe(false)
+    expect(cy.getElementById('s').position()).toEqual(pins.s)
+    cy.destroy()
+  })
 })

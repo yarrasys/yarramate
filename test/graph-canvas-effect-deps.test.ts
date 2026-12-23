@@ -149,7 +149,7 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     const movers = [
       'activeViewIdRef.current = activeViewId',
       'const elements = graphToElements(',
-      'previousFoldedRef.current = folded ?? new Set()',
+      'previousFoldedRef.current = { folded: folded ?? new Set(), excluded }',
       'applyFilter(cyRef.current, matchedIds, quickFilterText)',
     ]
     for (const marker of movers) {
@@ -275,7 +275,7 @@ describe('a pending layout save is sent, not dropped (#641)', () => {
     expect(run.indexOf('ticket?.pins()')).toBeGreaterThan(run.indexOf('await layoutWithElk('))
     const finallyAt = run.indexOf('} finally {')
     expect(finallyAt).toBeGreaterThan(-1)
-    expect(run.slice(finallyAt)).toContain('ticket?.landed(forLayout, ids)')
+    expect(run.slice(finallyAt)).toContain('ticket?.landed(forLayout, ids, released)')
     // The old pin on `layoutstop` is gone: pins come from the ticket alone.
     expect(SOURCE).not.toContain("cy.on('layoutstop'")
   })
@@ -676,6 +676,6 @@ describe('which layout triggers keep the reviewer\'s viewport (#636)', () => {
     expect(body).toContain("? () => 'keep'")
     expect(body).toContain(': mayFitUnanchored')
     const effect = SOURCE.slice(SOURCE.indexOf('void relayoutAfterFold('))
-    expect(effect.slice(0, effect.indexOf('}, [folded])'))).toContain(KEEPS)
+    expect(effect.slice(0, effect.indexOf('}, [folded, excluded])'))).toContain(KEEPS)
   })
 })

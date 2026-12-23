@@ -191,8 +191,8 @@ fold and a default that also closes inner containers can therefore leave
 different surviving pictures. Neither choice is silently rewritten.
 
 Reading a view causes no sidecar write. A pin for a vanished box is inert and
-leaves the file only on the next normal save, under the existing arrangement
-record rules. Surviving leaf pins keep their places; compound bounds remain
+leaves the live record at the next whole layout landing over the view's own
+query. A subsequent ordinary save writes that pruned record to the file. Surviving leaf pins keep their places; compound bounds remain
 derived from their surviving parts. Add restores membership rather than an
 archived coordinate. This completes the canvas part of #734: a committed excluded root can no
 longer remain drawn beside Part A's Add label. Pending intent still does not

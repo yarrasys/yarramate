@@ -60,9 +60,28 @@ in the existing third argument to `canvasSceneInput`. This field is optional;
 a call without it retains the old context behavior and cannot infer a veto
 from the match set alone. Both editor hosts use that same scene path.
 
+Changing the explicit exclusion set preserves fault highlights, host decorations
+and selection on the replacement elements. Repeating the same exclusions in a
+new array does not rebuild the picture. Local unfold commands and rail fold
+counts use the same cut tree as the canvas; fold choices outside the requested
+subtree, including excluded ids, are preserved. Global commands retain their
+whole-model scope.
+
+A saved place has one narrow exception: an unfolded box made childless by an
+explicit cut is placed clear if its saved shape bounds overlap any drawn
+cut-away descendant's final bounds, including a descendant container. The
+ancestor moves; surviving pins stay. Old incident routes are dropped as after
+a drag, including those of resized drawn ancestors. The current layout places it, with a
+20 px gap beyond the other drawn boxes if the automatic place also collides.
+A whole landing over the view's own query records that new place; a subsequent
+ordinary save writes it. A deliberately overlapping drop is moved clear too,
+because the file cannot distinguish it from a derived parent centre. Ordinary
+leaves, folded boxes and non-overlapping pins keep their existing behavior.
+
 Reading the view writes no layout sidecar and keeps stored fold preferences.
-A position for a box that disappears is inert, then pruned by the next normal
-save; surviving leaf pins remain applied. Add restores membership, not a
+A position for a box that disappears is inert. The next whole layout landing
+over the view's own query prunes it from the live record, and a subsequent
+ordinary save writes that result; surviving leaf pins remain applied. Add restores membership, not a
 promise of an earlier coordinate after the live record or a later save prunes
 it. Once committed, an excluded root is absent from the drawing, so Part A's
 interim drawn-root with Add label no longer occurs. A pending membership edit
