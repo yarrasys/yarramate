@@ -246,13 +246,23 @@ layout's place if unpinned. Ordinary leaves, folded boxes, ancestors that
 still contain drawn children, and saved places with no overlap keep the
 existing rule.
 
+This is a landing rule. During a view switch a newly standalone box may still
+paint its carried derived centre over a detached part until the replacement
+layout lands. Suppressing that intermediate picture remains with #727.
+
 Overlap means positive area between shape bounding boxes, excluding labels
 and overlays. A detached descendant may itself be a drawn container. The
 existing layout's automatic place is used for the released ancestor when
-clear. If a pinned part also overlaps that place, only the ancestor moves
-past the rightmost other drawn box with 20 px clearance. This requires no
-second layout. At a whole landing over the view's own query the record takes
-the ancestor's resulting place, so the next ordinary save writes it. Its old
+clear of every other drawn shape except its drawn ancestors. All retained pins
+are applied before releases are resolved, descendants before ancestors, and
+each release sees earlier releases' final bounds. On collision, only the
+released box moves past the rightmost other drawn shape with 20 px clearance.
+After the landing, each released box clears its cut-away drawn descendants,
+every drawn childless or folded box, and the other released boxes. A drawn
+container that grows to hold a moved part can reach across a neighbour, as it
+does when a part is dragged. This does not clear overlaps belonging to boxes
+whose pins were not released. It requires no second layout. At a whole landing
+over the view's own query the record takes the ancestor's resulting place, so the next ordinary save writes it. Its old
 incident routes, and those of any resized drawn ancestors, are dropped as
 after a drag; unrelated routes remain. Reading
 a view still writes nothing, and the sidecar's shape and save contents do

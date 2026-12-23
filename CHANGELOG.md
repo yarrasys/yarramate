@@ -65,18 +65,27 @@ and selection on the replacement elements. Repeating the same exclusions in a
 new array does not rebuild the picture. Local unfold commands and rail fold
 counts use the same cut tree as the canvas; fold choices outside the requested
 subtree, including excluded ids, are preserved. Global commands retain their
-whole-model scope.
+whole-model scope and remain available when the view cuts every containment
+link.
 
 A saved place has one narrow exception: an unfolded box made childless by an
 explicit cut is placed clear if its saved shape bounds overlap any drawn
 cut-away descendant's final bounds, including a descendant container. The
-ancestor moves; surviving pins stay. Old incident routes are dropped as after
-a drag, including those of resized drawn ancestors. The current layout places it, with a
-20 px gap beyond the other drawn boxes if the automatic place also collides.
+ancestor moves; surviving pins stay. After the landing, every released box clears
+its cut-away drawn descendants, all drawn childless or folded boxes, and the
+other released boxes. A drawn container that grows to hold a moved part can
+reach across a neighbour, as it does when a part is dragged. Retained pins keep
+any overlaps they already had. The current layout's automatic place is used if
+clear; otherwise the box moves past the rightmost other drawn shape with a
+20 px gap. Old incident routes are dropped as after a drag,
+including those of resized drawn ancestors.
 A whole landing over the view's own query records that new place; a subsequent
 ordinary save writes it. A deliberately overlapping drop is moved clear too,
 because the file cannot distinguish it from a derived parent centre. Ordinary
 leaves, folded boxes and non-overlapping pins keep their existing behavior.
+During a view switch, a newly standalone box can still show its carried derived centre over
+a detached part before the replacement layout lands; this landing rule does
+not suppress that intermediate picture (#727).
 
 Reading the view writes no layout sidecar and keeps stored fold preferences.
 A position for a box that disappears is inert. The next whole layout landing

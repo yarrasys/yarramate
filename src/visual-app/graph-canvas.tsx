@@ -2162,20 +2162,23 @@ export function applySavedPositions(cy: Core, saved: VisualLayoutPositions | und
   const overlaps = (a: cytoscape.BoundingBox12, b: cytoscape.BoundingBox12): boolean =>
     Math.min(a.x2, b.x2) > Math.max(a.x1, b.x1) &&
     Math.min(a.y2, b.y2) > Math.max(a.y1, b.y1)
+  // Stage every pin before resolving releases: a later candidate may keep its
+  // pin, and an earlier release must clear that final shape too.
+  const automaticPlaces = new Map([...candidates.keys()].map(id =>
+    [id, { ...cy.getElementById(id).position() }] as const))
+  for (const id of candidates.keys()) cy.getElementById(id).position(saved[id]!)
   // Descendants first, including detached containers whose bounds derive from
   // their pinned leaves. Then an ancestor is tested against their final boxes.
   for (const [id, descendants] of [...candidates].sort((a, b) => a[1].length - b[1].length)) {
     const node = cy.getElementById(id) as NodeSingular
-    const automatic = { ...node.position() }
-    node.position(saved[id]!)
+    const automatic = automaticPlaces.get(id)!
     if (!descendants.some(part => overlaps(bounds(node), bounds(part)))) continue
     released.add(id)
     node.position(automatic)
-    if (descendants.some(part => overlaps(bounds(node), bounds(part)))) {
-      // Pins can put a part on ELK's automatic place too. Moving only this
-      // ancestor past every other drawn box guarantees clearance in this run,
-      // with no extra layout and no movement of any surviving pin (#734).
-      const others = cy.nodes(':visible').difference(node.union(node.ancestors()))
+    const others = cy.nodes(':visible').difference(node.union(node.ancestors()))
+    if (others.nodes().map(part => bounds(part)).some(box => overlaps(bounds(node), box))) {
+      // Only released pins move. Clear unrelated shapes as well as cut-away
+      // descendants, using all retained pins and earlier releases' final boxes.
       const right = Math.max(...others.nodes().map(part => bounds(part).x2))
       node.position({ x: automatic.x + right + FIT_PADDING - bounds(node).x1, y: automatic.y })
     }

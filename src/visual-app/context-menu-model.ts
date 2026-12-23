@@ -207,6 +207,8 @@ export interface ContextMenuContext {
    */
   readonly folded?: ReadonlySet<string>;
   readonly containerIds?: ReadonlySet<string>;
+  /** Global commands use the full model, even when the view cuts every link. */
+  readonly globalContainerIds?: ReadonlySet<string>;
   /**
    * Which subjects the model knows as pattern INSTANCES (#473 phase 2).
    *
@@ -662,7 +664,7 @@ const canvasMenu = (
         },
         // Only where something can actually fold: an item that could only ever
         // do nothing is worse than no item (#255).
-        ...(context.containerIds !== undefined && context.containerIds.size > 0
+        ...(((context.globalContainerIds ?? context.containerIds)?.size ?? 0) > 0
           ? [
               {
                 key: "canvas.fold-all",

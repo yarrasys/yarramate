@@ -193,10 +193,18 @@ it('mounted veto switches preserve physical marks, equal vetoes keep elements, a
     await render()
     expect(rail.insideCounts.has('root')).toBe(false)
     expect(JSON.stringify(menu.groups)).not.toContain('subject.unfold-all')
+    // Cutting the remaining container leaves no local fold commands, but
+    // global commands still act on the full model, including hidden choices.
+    state = { ...state, activeFilter: { ...state.activeFilter!,
+      matchedIds: nodes.map(n => n.id).filter(id => !['middle', 'part'].includes(id)),
+      query: { subjects: nodes.map(n => n.id), exclude: ['middle', 'part'], relationships: 'between' } } }
+    await render()
+    expect(rail.insideCounts.size).toBe(0)
     // Global commands still replace the whole model's choices, including
     // ids excluded from this drawing and the detached branch.
     canvasProps.onContextMenu({ type: 'canvas', id: null }, { x: 10, y: 10 })
     await render()
+    expect(JSON.stringify(menu.groups)).toContain('canvas.fold-all')
     expect(JSON.stringify(menu.groups)).toContain('canvas.unfold-all')
     menu.onChoose({ type: 'canvas.unfold-all' })
     await render()

@@ -1927,3 +1927,27 @@ it('a released pin drops its old routes and resized ancestor routes before anoth
   expect(saved.routes).toEqual({ 'p-o': routes['p-o'] })
   w.handle.dispose(); cy.destroy()
 })
+
+
+it('a real release on a narrowed landing leaves the saved pin for the next ordinary save (#734)', async () => {
+  gridEngine()
+  const cy = cytoscape({ styleEnabled: true, layout: { name: 'null' },
+    style: [{ selector: 'node', style: { width: 190, height: 70 } }],
+    elements: ['r', 'p', 'o'].map(id => ({ group: 'nodes' as const,
+      data: { id, label: id, ...(id === 'r' ? { cutAwayIds: ['p'] } : {}) } })),
+  })
+  const w = world(cy, A, ['r', 'p', 'o'])
+  const positions = { r: { x: 400, y: 390 }, p: { x: 400, y: 400 }, o: { x: 900, y: 900 } }
+  w.arrangements.hosted('A', { positions, routes: undefined, folds: undefined }, () => false)
+  w.state.quick = 'r'
+  await w.lay()
+  expect(cy.getElementById('r').position()).not.toEqual(positions.r)
+  const a = cy.getElementById('r').boundingBox(), b = cy.getElementById('p').boundingBox()
+  expect(Math.min(a.x2, b.x2) <= Math.max(a.x1, b.x1) || Math.min(a.y2, b.y2) <= Math.max(a.y1, b.y1)).toBe(true)
+  expect(w.arrangements.pins('A')!.positions.r).toEqual(positions.r)
+  expect(w.sent).toEqual([])
+  w.drop('o', 950, 950); w.handle.flush()
+  expect(w.sent).toHaveLength(1)
+  expect(w.sent[0]!.positions.r).toEqual(positions.r)
+  w.handle.dispose(); cy.destroy()
+})

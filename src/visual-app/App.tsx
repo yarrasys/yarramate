@@ -2218,6 +2218,7 @@ export const App = ({
           // hold nothing, and offers "Fold" on a box already shut.
           folded: foldedIds,
           containerIds: new Set(containment.insideCounts.keys()),
+          globalContainerIds: containment.globalIds,
           // Which subjects the model knows as instances, which is not the same
           // question as which ones contain something: a component with a
           // composition contains, and has no parts to focus on.

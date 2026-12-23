@@ -103,12 +103,20 @@ rules; this input controls how the shared scene draws their context.
 A saved place has one narrow exception: an unfolded box made childless by an
 explicit cut is placed clear if its saved shape bounds overlap any drawn
 cut-away descendant's final bounds, including a descendant container. The
-ancestor moves; surviving pins stay. The current layout places it, with a
-20 px gap beyond the other drawn boxes if the automatic place also collides.
+ancestor moves; surviving pins stay. After the landing, every released box clears
+its cut-away drawn descendants, all drawn childless or folded boxes, and the
+other released boxes. A drawn container that grows to hold a moved part can
+reach across a neighbour, as it does when a part is dragged. Retained pins keep
+any overlaps they already had. The current layout's automatic place is used if
+clear; otherwise the box moves past the rightmost other drawn shape with a
+20 px gap.
 A whole landing over the view's own query records that new place; a subsequent
 ordinary save writes it. A deliberately overlapping drop is moved clear too,
 because the file cannot distinguish it from a derived parent centre. Ordinary
 leaves, folded boxes and non-overlapping pins keep their existing behavior.
+During a view switch, a newly standalone box can still show its carried derived centre over
+a detached part before the replacement layout lands; this landing rule does
+not suppress that intermediate picture (#727).
 
 Add restores membership, not layout history. A vanished box's place may already
 have left the live arrangement record after a whole-view landing. A fresh
