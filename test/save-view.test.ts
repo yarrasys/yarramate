@@ -341,10 +341,10 @@ describe('view membership', () => {
       .toEqual(['checkout', 'ledger', 'a-first-alphabetically'])
   })
 
-  it('takes a subject out of the list', () => {
-    expect(withMembership(listed, 'ledger', 'remove')?.query.subjects).toEqual([
-      'checkout',
-    ])
+  it('keeps the seeds and states removal as an exclusion', () => {
+    expect(withMembership(listed, 'ledger', 'remove')?.query).toEqual({
+      ...listed.query, exclude: ['ledger'],
+    })
   })
 
   // A facet query states a RULE, and every interesting rule has an exception
@@ -388,7 +388,8 @@ describe('view membership', () => {
     // Not an unchanged document: the absence, so no row reaches the tray for
     // a reviewer to read and discard for nothing.
     expect(withMembership(listed, 'checkout', 'add')).toBeNull()
-    expect(withMembership(listed, 'fraud-screening', 'remove')).toBeNull()
+    const removed = withMembership(listed, 'fraud-screening', 'remove')!
+    expect(withMembership(removed, 'fraud-screening', 'remove')).toBeNull()
   })
 
   it('carries every other field of the document through untouched', () => {
@@ -405,6 +406,14 @@ describe('view membership', () => {
         subjects: ['checkout', 'fraud-screening'],
       }),
     ).toEqual(['+fraud-screening', '-ledger'])
+  })
+
+  it('reports exclusion intent on listed views once, including a simultaneous seed change', () => {
+    expect(membershipDelta({ subjects: ['a'] }, { subjects: ['a'], exclude: ['b', 'c'] })).toEqual(['-b', '-c'])
+    expect(membershipDelta({ subjects: ['a'], exclude: ['b'] }, { subjects: ['a', 'b'] })).toEqual(['+b'])
+    expect(membershipDelta({ subjects: ['a', 'b'] }, { subjects: ['a'], exclude: ['b'] })).toEqual(['-b'])
+    expect(membershipDelta({ subjects: ['a'], exclude: ['b'] }, { subjects: ['a', 'b'], exclude: ['b'] })).toEqual([])
+    expect(membershipDelta({ subjects: ['a', 'b'], exclude: ['b'] }, { subjects: ['a'], exclude: ['b'] })).toEqual([])
   })
 
   it('reports nothing where the membership did not move', () => {

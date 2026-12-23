@@ -132,3 +132,32 @@ moves and no CLI verb changes.
 The View group returns to the half of the authored views that lost it,
 and it returns saying the truthful thing: on a rule, removing is stating
 an exception, and adding is lifting one.
+
+
+## 2026-12-23: listed views record the same exclusion (#734, part A)
+
+Remove on any view now appends the id to `exclude` once and keeps its seeds,
+instances and facets intact. Deleting only a listed seed was insufficient:
+`connected` could walk back to it, and deleting the last seed made an invalid
+empty list. An excluded seed starts no walk. Add on a listed view ensures the
+seed and lifts its exclusion, dropping the key if empty. The existing faceted
+asymmetry above remains: Add only lifts an exception there.
+
+This makes a Git diff explicit: removing B then C from `[a, b, c, d]` retains
+that list and writes `exclude: [b, c]`. The tray reports `-b, -c` in one row,
+without duplicating a seed edit and its exclusion edit. The menu reads resolved
+view membership with pending intent first, so a walked-in leaf offers Remove
+and an excluded id offers Add regardless of quick-filter visibility.
+
+Add's reach is one hop from each initial seed. For A–B–C, `[A]` connected
+selects two concepts and one edge. Excluding B selects one concept and no
+edges. Add writes `[A, B]` without the veto and selects three concepts and two
+edges. It is not an exact whole-picture undo. Existing 1.50.0 documents are not
+backfilled: Remove can repair a walked-in subject by writing its exclusion.
+
+The earlier statement that an excluded subject is never drawn describes the
+projection selection. The canvas can still draw an excluded container or
+instance root as context or a folded proxy for selected parts. Part A does not
+change that reader. Its menu offers Add while it remains drawn, reflecting the
+document; no new marker or copy is introduced. #734 remains open for that
+separate drawing defect.

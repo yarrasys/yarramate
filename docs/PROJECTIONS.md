@@ -4,6 +4,37 @@ A projection is a versioned semantic query over graph v2 with optional
 presentation hints. Its normative YAML structure is
 `schema/yarramate-projection.schema.json`.
 
+## Editing view membership (#734)
+
+Remove from view appends the id to `query.exclude`, once, in listed and faceted
+views alike. It leaves `subjects`, `instances` and every other facet unchanged.
+For example, removing B then C from `subjects: [a, b, c, d]` with
+`relationships: connected` writes `exclude: [b, c]` in one view row. Those
+exclusions prevent either subject from starting or joining the walk. Removing
+the last listed subject retains that seed with an exclusion, so the document
+remains valid and its selection can be empty.
+
+On a listed view, Add to this view ensures the id is in `subjects` and lifts
+its exclusion. The last exclusion leaving removes the key. On a faceted view,
+Add only lifts the exclusion; it does not invent a seed or override the facets.
+The menu offers Add for an excluded id and Remove for a seed or resolved view
+subject, including a walked-in leaf. Pending edits take precedence; the quick
+filter does not decide membership.
+
+Add is explicit seeding, not an exact undo of the picture. In A–B–C with
+`relationships: connected`, `[A]` selects two concepts and one edge; excluding
+B leaves one concept and no edges. Add makes the seeds `[A, B]`, so one hop
+from each seed selects three concepts and two edges. No new include tier is
+involved. Existing documents are not backfilled. A document saved by 1.50.0 as
+`subjects: [a, d]` after a removal can still resolve B; Remove on B repairs it
+by appending `exclude: [b]` without changing those seeds.
+
+The canvas still has a separate limit: an excluded container or instance root
+with selected parts can reappear as context or a folded proxy. Its menu offers
+Add while that box is drawn, stating the document's exclusion. This membership
+change does not fix that drawing limit or close #734. Native model documents
+are untouched; committing the edit writes the view document.
+
 ## Projection document
 
 ```yaml

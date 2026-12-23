@@ -1,0 +1,15 @@
+format: yarramate/v1
+id: membership
+profile: yarramate/core@0.1
+concepts:
+  - {id: a, kind: applicationComponent, name: A}
+  - {id: b, kind: applicationComponent, name: B}
+  - {id: c, kind: applicationComponent, name: C}
+  - id: box
+    kind: grouping
+    name: Box
+    parts:
+      member: c
+relationships:
+  - {id: ab, kind: association, from: a, to: b}
+  - {id: bc, kind: association, from: b, to: c}

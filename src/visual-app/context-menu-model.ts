@@ -190,8 +190,9 @@ export interface ContextMenuContext {
    * How the active view can be told what it holds, or `null` when no view is
    * active and there is nothing to tell.
    *
-   * A view that enumerates its subjects is told by its list; one that
-   * describes them with facets is told by `exclude` (#267, ADR 0122). A
+   * Listed membership is the effective set from `activeViewMembership`,
+   * including resolved subjects and pending exclusion intent (#734). A view
+   * described by facets is told by `exclude` (#267, ADR 0122). A
    * faceted view used to be `null` here, on the reasoning that an item which
    * could only ever do nothing is worse than no item (#255) - true of adding a
    * subject to a rule, and never true of taking one out of it.
@@ -263,9 +264,9 @@ const READING_INTENTS: ReadonlySet<ContextMenuIntent["type"]> = new Set([
  * view does not already say. One group, because a subject is either in the
  * view or not and only one of the two items is ever true.
  *
- * The two kinds of view read the same question from opposite fields: an
- * enumerating view holds a subject when its list names it, a faceted one holds
- * a subject unless `exclude` names it. On a faceted view the item that is NOT
+ * Listed membership is already resolved, with pending seeds and exclusions
+ * applied by the state selector (#734). Faceted membership holds a subject
+ * unless `exclude` names it. On a faceted view the item that is NOT
  * offered is the honest one: "add" only ever lifts an exception, because
  * adding a subject the facets do not select would need an `include` tier that
  * does not exist and would quietly turn the rule into a list (#267).

@@ -17,6 +17,7 @@ import {
 import {
   composeProjection,
   enumeratesSubjects,
+  membershipDelta,
   sameDocument,
   withMembership,
 } from "../adapters/visual/view-identity.js";
@@ -1117,8 +1118,7 @@ const transition = (
       });
       const base = pending?.op === "write-view" ? pending.projection : saved;
       const amended = withMembership(base, action.subjectId, action.membership);
-      // A view that describes its subjects has nothing to be told, and a list
-      // that already says this has nothing to change.
+      // The document already states this seed or exclusion intent.
       if (amended === null) return state;
       const others = state.pendingChangeset.viewOperations.filter(
         (operation) => operation.path !== view.path,
@@ -1390,12 +1390,10 @@ export const visualBrowserInputFor = (
 /**
  * How the active view can be told what it holds, as the menus must read it.
  *
- * `null` only where there is no view at all. A view that ENUMERATES its
- * subjects is told by editing that list; a view that describes them with
- * FACETS is told by editing `exclude`, the exception a rule cannot state
- * (#267, ADR 0122). Both are membership; they differ in which field moves and
- * in which direction, which is why the shape is a union rather than a list
- * with a flag.
+ * `null` only where there is no view at all. Listed membership is the
+ * declared seeds plus the view's resolved subjects, with exclusions and
+ * pending intent applied. Faceted membership keeps its exclusion rule.
+ * Neither the quick filter nor canvas coordinates decide membership (#734).
  *
  * Read through the PENDING row when one is staged, not off the saved document.
  * A reviewer who has just added a subject and right-clicks it again must be
@@ -1569,9 +1567,23 @@ export const activeViewMembership = (
   );
   const query =
     pending?.op === "write-view" ? pending.projection.query : view.query;
-  return enumeratesSubjects(query)
-    ? { kind: "enumerated", subjects: query.subjects }
-    : { kind: "faceted", excluded: query.exclude ?? [] };
+  if (!enumeratesSubjects(query)) {
+    return { kind: "faceted", excluded: query.exclude ?? [] };
+  }
+  const filter = state.activeFilter;
+  const resolved = filter?.picture.own === true && filter.picture.viewId === view.id
+    ? filter.matchedIds
+    : [];
+  const subjects = new Set([...query.subjects, ...resolved]);
+  if (pending?.op === "write-view") {
+    for (const change of membershipDelta(view.query, query)) {
+      const id = change.slice(1);
+      if (change.startsWith("+")) subjects.add(id);
+      else subjects.delete(id);
+    }
+  }
+  for (const id of query.exclude ?? []) subjects.delete(id);
+  return { kind: "enumerated", subjects: [...subjects] };
 };
 
 /**

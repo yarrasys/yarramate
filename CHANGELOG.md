@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Removing a subject from a listed view records an exclusion (#734, part A)
+
+**fix:** Remove from view now appends the subject to `query.exclude` in every
+view, retaining its `subjects`, `instances` and facets. A connected walk cannot
+bring the removed leaf back, and removing the last seed remains schema-valid.
+Add to this view on a listed view ensures a seed and lifts its exclusion;
+faceted views still only lift the exclusion. The menu reads resolved view
+membership, including walked-in subjects, with pending intent first. Successive
+removals share one view row and each exclusion is reported once.
+
+Add can widen a connected view rather than undo its whole picture: on A–B–C,
+`subjects: [A]` draws two concepts and one edge; excluding B draws one concept
+and no edges; Add names B as a seed and draws three concepts and two edges.
+Existing documents are not rewritten. A removal saved by an older version that
+only deleted a seed is repaired by Remove on the walked-in subject.
+
+This fixes leaves, not the whole of #734: an excluded container or instance
+root can still be drawn as context or a folded proxy when its parts are
+selected. Its menu offers Add to this view while the box remains drawn,
+reflecting the exclusion in the document. That remaining drawing defect is
+tracked separately within #734.
+
 ## 1.51.0
 
 ### A rebuild of the canvas keeps the previous drawing until the layout answers (#726, part of)
