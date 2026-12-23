@@ -2101,12 +2101,12 @@ describe("visualAppReducer view membership", () => {
   });
 
   it("drops the row when the membership comes back to what is on disk", () => {
-    // Adding and then removing is not a write that changes nothing; it is no
-    // change at all, and a row nobody can act on should not be in the tray.
+    // Lifting a newly stated veto restores the original document. Remove
+    // retains its seed, so even a last-seed removal can be reversed (#734).
     const undone = stage(
-      stage(on(), "fraud-screening", "add"),
-      "fraud-screening",
-      "remove",
+      stage(on(), "checkout", "remove"),
+      "checkout",
+      "add",
     );
 
     expect(undone.pendingChangeset.viewOperations).toEqual([]);
@@ -2239,6 +2239,20 @@ describe("activeViewMembership", () => {
     });
   });
 
+  it("retains an added seed and its later veto as an explicit pending document", () => {
+    let state: VisualAppState = {
+      ...initialVisualAppState, activeView: summary.id, views: [summary],
+    };
+    for (const membership of ["add", "remove"] as const) state = visualAppReducer(state, {
+      type: "changeset.viewMembership", viewId: summary.id, subjectId: "ledger", membership,
+    });
+    expect(state.pendingChangeset.viewOperations).toHaveLength(1);
+    expect(state.pendingChangeset.viewOperations[0]).toMatchObject({ projection: {
+      query: { subjects: ["checkout", "ledger"], exclude: ["ledger"] },
+    } });
+    expect(activeViewMembership(state)).toEqual({ kind: "enumerated", subjects: ["checkout"] });
+  });
+
   // The same motion on a faceted view, staged through the same action: the
   // reducer writes to `exclude` because `withMembership` reads the query it is
   // handed, and the menu is offered Add next time round.
@@ -2297,20 +2311,20 @@ describe("a membership edit under a rename", () => {
       type: "changeset.viewStaged",
       operation: renamed,
     });
-    const added = visualAppReducer(withRename, {
+    const removed = visualAppReducer(withRename, {
       type: "changeset.viewMembership",
       viewId: "payment-flow",
-      subjectId: "ledger",
-      membership: "add",
-    });
-    const removed = visualAppReducer(added, {
-      type: "changeset.viewMembership",
-      viewId: "payment-flow",
-      subjectId: "ledger",
+      subjectId: "checkout",
       membership: "remove",
     });
+    const restored = visualAppReducer(removed, {
+      type: "changeset.viewMembership",
+      viewId: "payment-flow",
+      subjectId: "checkout",
+      membership: "add",
+    });
 
-    expect(removed.pendingChangeset.viewOperations).toEqual([renamed]);
+    expect(restored.pendingChangeset.viewOperations).toEqual([renamed]);
   });
 });
 

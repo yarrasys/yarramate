@@ -1,0 +1,13 @@
+format: yarramate/pattern/v1
+id: membership-box
+version: "1.0"
+patterns:
+  - kind: yarramate/core@0.1#grouping
+    parts:
+      member:
+        kind: yarramate/core@0.1#applicationComponent
+        required: true
+    wiring:
+      - from: self
+        kind: yarramate/core@0.1#aggregation
+        to: member

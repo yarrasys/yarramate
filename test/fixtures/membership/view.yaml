@@ -1,0 +1,10 @@
+format: yarramate/projection/v1
+id: membership
+version: "1.0"
+query:
+  subjects: [a, b, c]
+  relationships: connected
+presentation:
+  title: Membership
+  nesting: [composition, assignment]
+  showKindLabels: false

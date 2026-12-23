@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
   EMPTY_FIELDS,
@@ -7,9 +8,10 @@ import {
   type PresentationFlag,
   type QueryFields,
 } from '../src/visual-app/query-fields.js'
+import { withMembership } from '../src/adapters/visual/view-identity.js'
 import type { ProjectionQuery } from '../src/projection.js'
 
-// A populated value for every one of the 13 `ProjectionQuery` dimensions, so
+// A populated value for every editable query field, so
 // each field's own round trip (composeQuery <-> queryToFields) is exercised
 // independently of the others.
 const filledFieldFor: { readonly [K in keyof QueryFields]: QueryFields[K] } = {
@@ -90,9 +92,6 @@ describe('queryToFields', () => {
     }
   })
 
-  it('round-trips a query using all 13 fields through composeQuery(queryToFields(query))', () => {
-    expect(composeQuery(queryToFields(allFilledQuery))).toEqual(allFilledQuery)
-  })
 })
 
 describe('presentationToggleHandler', () => {
@@ -124,4 +123,42 @@ describe('presentationToggleHandler', () => {
       vi.useRealTimers()
     }
   })
+})
+
+
+describe('query dimensions without a panel field (#735)', () => {
+  const query: ProjectionQuery = { ...allFilledQuery, exclude: ['b'], instances: ['box'] }
+
+  it('keeps the unedited remainder while changing and clearing editable dimensions', () => {
+    expect(composeQuery({ ...queryToFields(query), isolatedConcepts: 'include' }, query))
+      .toEqual({ ...query, isolatedConcepts: 'include' })
+    expect(composeQuery(EMPTY_FIELDS, query)).toEqual({ exclude: ['b'], instances: ['box'] })
+    expect(composeQuery({ ...queryToFields(query), subjects: ['d'] }, query))
+      .toEqual({ ...query, subjects: ['d'] })
+  })
+
+  it('round-trips every schema query dimension, including those without a field', () => {
+    const schema = JSON.parse(readFileSync(new URL('../schema/yarramate-projection.schema.json', import.meta.url), 'utf8'))
+    const keys = Object.keys(schema.$defs.query.properties)
+    const populated = Object.fromEntries(keys.map(key => [key,
+      filledFieldFor[key as keyof QueryFields] ?? ['retained'],
+    ])) as ProjectionQuery
+    expect(composeQuery(queryToFields(populated))).toEqual(populated)
+    // Runtime readers can see a dimension before this form adds a field.
+    const future = { ...populated, futureDimension: { opaque: ['kept'] } }
+    expect(composeQuery(queryToFields(future))).toEqual(future)
+  })
+
+  it('does not borrow a remainder when no query is active', () => {
+    expect(composeQuery(EMPTY_FIELDS, null)).toEqual({})
+  })
+})
+
+
+it('reviewer: a listed removal survives an isolated-concepts edit', () => {
+  const before = { format: 'yarramate/projection/v1', version: '1.0', id: 'x',
+    query: { subjects: ['a', 'b'], relationships: 'between' } } as const
+  const query = withMembership(before, 'b', 'remove')!.query
+  const edited = composeQuery({ ...queryToFields(query), isolatedConcepts: 'include' })
+  expect(edited).toEqual({ ...query, isolatedConcepts: 'include' })
 })

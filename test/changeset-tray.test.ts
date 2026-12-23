@@ -9,7 +9,7 @@ import type {
 } from '../src/adapters/visual/protocol-contract.js'
 import type { CanvasGraph } from '../src/graph-projection.js'
 import type { YarramateOperation } from '../src/operations.js'
-import type { VisualAppState } from '../src/visual-app/state.js'
+import { initialVisualAppState, visualAppReducer, type VisualAppState } from '../src/visual-app/state.js'
 import {
   ChangesetTray,
   changesetRowLabel,
@@ -667,5 +667,28 @@ describe('a rewritten list is one row (#697, #698)', () => {
       model: { ...baseState.model!, sourceDigests: { 'architecture/main.yaml': 'new' } },
     })
     expect(html).toContain('changed after this edit was staged')
+  })
+})
+
+
+describe('successive listed-view removals (#734)', () => {
+  it('keeps one view row and reports both exclusions once', () => {
+    const view: VisualViewSummary = {
+      id: 'v', title: 'V', description: '', path: 'projections/v.yaml',
+      query: { subjects: ['a', 'b', 'c', 'd'], relationships: 'connected' },
+      presentation: {}, subjectCount: 4,
+    }
+    let state: VisualAppState = { ...initialVisualAppState, views: [view] }
+    for (const subjectId of ['b', 'c']) state = visualAppReducer(state, {
+      type: 'changeset.viewMembership', viewId: 'v', subjectId, membership: 'remove',
+    })
+    expect(state.pendingChangeset.operations).toEqual([])
+    expect(state.pendingChangeset.viewOperations).toHaveLength(1)
+    const operation = state.pendingChangeset.viewOperations[0]!
+    expect(operation).toMatchObject({ projection: { query: {
+      subjects: ['a', 'b', 'c', 'd'], exclude: ['b', 'c'], relationships: 'connected',
+    } } })
+    expect(changesetRowLabel(describeViewRow(operation, [view])))
+      .toBe('write-view · V · -b, -c')
   })
 })

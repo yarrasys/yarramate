@@ -10,6 +10,7 @@ import {
   type ContextMenuContext,
   type ContextMenuGroup,
 } from "../src/visual-app/context-menu-model.js";
+import { activeViewMembership, initialVisualAppState, visualAppReducer, type VisualAppState } from "../src/visual-app/state.js";
 import { relationshipKindOffer } from "../src/visual-app/relationship-kind-options.js";
 
 const node = (overrides: Partial<CanvasNode> = {}): CanvasNode => ({
@@ -459,9 +460,8 @@ describe("putting a subject into a view, and taking it out", () => {
   });
 
   it("offers Add to this view for one it does not", () => {
-    // A subject can be DRAWN without being listed - `relationships: connected`
-    // takes the other end of a relationship with it - so what is on the canvas
-    // does not settle what the list says.
+    // The selector supplies resolved membership, not the raw seed list.
+    // This fixture represents a subject outside that resolved view.
     expect(
       labels(contextMenuFor({ kind: "subject", id: "api" }, notHeld)),
     ).toContain("Add to this view");
@@ -875,5 +875,94 @@ describe("the questions group", () => {
       }),
     );
     expect(markup).toContain('role="group" aria-label="Questions · 2 open"');
+  });
+});
+
+
+describe("the menu reads resolved view membership and pending intent (#734)", () => {
+  const view = {
+    id: "v", title: "V", description: "", path: "projections/v.yaml",
+    query: { subjects: ["ui"], relationships: "connected" as const },
+    presentation: {}, subjectCount: 2,
+  };
+  const state: VisualAppState = {
+    ...initialVisualAppState,
+    views: [view], activeView: "v", quickFilterText: "nothing matches",
+    activeFilter: {
+      query: view.query, matchedIds: ["ui", "api", "api-serving-ui"],
+      excluded: [], source: "view", picture: { viewId: "v", own: true },
+    },
+  };
+  const menu = (from: VisualAppState) => labels(contextMenuFor(
+    { kind: "subject", id: "api" }, context({ membership: activeViewMembership(from) }),
+  ));
+  const edit = (from: VisualAppState, membership: "add" | "remove") => visualAppReducer(from, {
+    type: "changeset.viewMembership", viewId: "v", subjectId: "api", membership,
+  });
+
+  it("offers Remove for a walked-in subject even while the quick filter hides it", () => {
+    expect(menu(state)).toContain("Remove from view");
+    expect(menu(state)).not.toContain("Add to this view");
+  });
+
+  it("uses pending intent before the old answer and Add seeds the walked-in subject", () => {
+    const removed = edit(state, "remove");
+    expect(removed.pendingChangeset.viewOperations).toHaveLength(1);
+    expect(removed.pendingChangeset.viewOperations[0]).toMatchObject({
+      projection: { query: { subjects: ["ui"], exclude: ["api"] } },
+    });
+    expect(menu(removed)).toContain("Add to this view");
+    expect(menu(removed)).not.toContain("Remove from view");
+    expect(edit(removed, "remove")).toBe(removed);
+    const added = edit(removed, "add");
+    expect(added.pendingChangeset.viewOperations).toHaveLength(1);
+    expect(added.pendingChangeset.viewOperations[0]).toMatchObject({
+      projection: { query: { subjects: ["ui", "api"] } },
+    });
+    expect(menu(added)).toContain("Remove from view");
+  });
+
+  it.each([
+    { viewId: "elsewhere", own: true },
+    { viewId: "v", own: false },
+  ])("ignores a result for a different picture: %j", (picture) => {
+    expect(menu({ ...state, activeFilter: { ...state.activeFilter!, picture } }))
+      .toContain("Add to this view");
+  });
+
+  it("offers Add for an excluded seed even if a context container is still drawn", () => {
+    // Part A records intent; selected parts can still draw this context box.
+    expect(menu({ ...state, views: [{ ...view, query: {
+      ...view.query, subjects: ["ui", "api"], exclude: ["api"],
+    } }] })).toContain("Add to this view");
+  });
+
+  it("reads a pending seed removal before the old resolved answer", () => {
+    const staged = visualAppReducer({ ...state, views: [{ ...view, query: {
+      ...view.query, subjects: ["ui", "api"],
+    } }] }, {
+      type: "changeset.viewStaged", operation: {
+        op: "write-view", path: view.path, projection: {
+          format: "yarramate/projection/v1", id: view.id, version: "1.0",
+          query: view.query, presentation: {},
+        },
+      },
+    });
+    expect(menu(staged)).toContain("Add to this view");
+  });
+
+  it("reads a pending lifted exclusion before a result that has not selected it yet", () => {
+    const staged = visualAppReducer({ ...state,
+      views: [{ ...view, query: { ...view.query, exclude: ["api"] } }],
+      activeFilter: { ...state.activeFilter!, matchedIds: ["ui"] },
+    }, {
+      type: "changeset.viewStaged", operation: {
+        op: "write-view", path: view.path, projection: {
+          format: "yarramate/projection/v1", id: view.id, version: "1.0",
+          query: view.query, presentation: {},
+        },
+      },
+    });
+    expect(menu(staged)).toContain("Remove from view");
   });
 });

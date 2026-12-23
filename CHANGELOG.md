@@ -1,5 +1,57 @@
 # Changelog
 
+## Unreleased
+
+### Removing a subject from a listed view records an exclusion (#734, part A)
+
+**fix:** Remove from view now appends the subject to `query.exclude` in every
+view, retaining its `subjects`, `instances` and facets. A connected walk cannot
+bring the removed leaf back, and removing the last seed remains schema-valid.
+Add to this view on a listed view ensures a seed and lifts its exclusion;
+faceted views still only lift the exclusion. The menu reads the active view's
+own resolved membership with pending intent first. A walked-in non-seed offers
+Add before that answer arrives or under an edited query, and Remove once the
+view's own answer arrives. Successive
+removals share one view row and each exclusion is reported once.
+Editing the view query also carries every dimension without a panel control,
+including `exclude` and `instances`, through live Apply, Stage and Save as new
+view. An unchanged panel no longer stages their accidental removal. Changing
+or clearing a controlled field cannot silently remove those dimensions.
+
+**fix:** View query also retains `instances`, a selector the panel has no
+control for. On an instance view, an unrelated panel edit previously changed
+6 → 1 drawn boxes; it now keeps 6 → 6. This loss also affected earlier versions.
+
+**fix:** a pending View query edit is cancelled when its panel unmounts or its
+view changes. A quick navigation within the 300 ms debounce no longer applies
+the previous view's controlled fields to the next view, a leak present in
+earlier versions, or transfers its exclusions and instance selectors through
+Save or Save As New.
+
+**fix:** when a queued View query edit fires, it reads the latest values for
+the fields the panel has no control for, `exclude` and `instances` included.
+The fields the panel does show are still written from the draft, the ones the
+reviewer did not touch too. A membership commit or refresh inside the debounce cannot restore an
+obsolete exclusion or drop a newly committed one. Stage and the document
+preview use the same current base query.
+
+**fix:** the public `canonicalProjection` helper now retains and lexically sorts
+`query.exclude`, matching its ordering of `subjects` and `instances`.
+Canonicalising a projection no longer removes its exclusion and brings its
+subjects back.
+
+Add can widen a connected view rather than undo its whole picture: on A–B–C,
+`subjects: [A]` draws two concepts and one edge; excluding B draws one concept
+and no edges; Add names B as a seed and draws three concepts and two edges.
+Existing documents are not rewritten. A removal saved by an older version that
+only deleted a seed is repaired by Remove on the walked-in subject.
+
+This fixes leaves, not the whole of #734: an excluded container or instance
+root can still be drawn as context or a folded proxy when its parts are
+selected. Its menu offers Add to this view while the box remains drawn,
+reflecting the exclusion in the document. That remaining drawing defect is
+tracked separately within #734.
+
 ## 1.51.0
 
 ### A rebuild of the canvas keeps the previous drawing until the layout answers (#726, part of)

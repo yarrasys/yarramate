@@ -176,56 +176,44 @@ export const composeProjection = (input: {
   };
 };
 
-/**
- * Whether a view can be told which subjects it holds.
- *
- * Only a view that ENUMERATES `subjects:` can. A view that describes its
- * subjects with facets — a layer, a kind, a state — already includes anything
- * matching them and excludes anything that does not, so there is nothing for a
- * membership edit to say to it: the subject is in or out by what it is, and
- * saying otherwise means editing the query rather than a list (#255).
- */
+/** Whether the view declares explicit seeds beside its other selectors. */
 export const enumeratesSubjects = (
   query: ProjectionQuery,
 ): query is ProjectionQuery & { readonly subjects: readonly string[] } =>
   query.subjects !== undefined;
 
 /**
- * The same view, holding one more subject or one fewer.
+ * Remove states a final exclusion, whatever selected the subject (#734).
+ * Seeds stay declared, including the last one: an excluded seed starts no
+ * walk, and an empty subjects list would be refused by the schema.
  *
- * `null` when there is nothing to stage: the view describes its subjects
- * rather than listing them, or the list already says what was asked for.
- * Returning the absence rather than an unchanged document is what keeps a
- * no-op out of the changeset, where a row that writes a file back exactly as
- * it was is a row the reviewer has to read and discard for nothing.
+ * Add on a listed view names the seed explicitly and lifts its veto. On a
+ * faceted view it only lifts an existing exception (ADR 0122). `null` means
+ * the document already says what was asked, so no redundant row is staged.
  */
 export const withMembership = (
   projection: ProjectionDefinition,
   subjectId: string,
   membership: "add" | "remove",
 ): ProjectionDefinition | null => {
-  if (!enumeratesSubjects(projection.query)) {
+  if (membership === "remove" || !enumeratesSubjects(projection.query)) {
     return withExclusion(projection, subjectId, membership);
   }
-  const subjects = projection.query.subjects;
-  const holds = subjects.includes(subjectId);
-  if (membership === "add" ? holds : !holds) return null;
+  const lifted = withExclusion(projection, subjectId, "add");
+  if (projection.query.subjects.includes(subjectId)) return lifted;
+  const base = lifted ?? projection;
   return {
-    ...projection,
+    ...base,
     query: {
-      ...projection.query,
-      subjects:
-        membership === "add"
-          ? // Appended rather than sorted in: the list is the author's, and
-            // reordering it would rewrite lines nobody touched.
-            [...subjects, subjectId]
-          : subjects.filter((id) => id !== subjectId),
+      ...base.query,
+      // Appended rather than sorted: the seeds belong to their author.
+      subjects: [...projection.query.subjects, subjectId],
     },
   };
 };
 
 /**
- * The same faceted view, holding one more exception or one fewer (#267,
+ * The same view, holding one more exception or one fewer (#267, #734,
  * ADR 0122).
  *
  * A view that describes its subjects with facets states a RULE, and there is
@@ -277,32 +265,35 @@ export const membershipDelta = (
   saved: ProjectionQuery,
   staged: ProjectionQuery,
 ): readonly string[] => {
-  if (!enumeratesSubjects(saved) && !enumeratesSubjects(staged)) {
-    // A faceted view's membership moves through `exclude`, and reads inverted
-    // there: a name ARRIVING in the exclusion list is a subject leaving the
-    // view (#267). The tray says what happened to the view, not what happened
-    // to the list.
-    const savedExclusions = saved.exclude ?? [];
-    const stagedExclusions = staged.exclude ?? [];
-    return [
-      ...savedExclusions
-        .filter((id) => !stagedExclusions.includes(id))
-        .map((id) => `+${id}`),
-      ...stagedExclusions
-        .filter((id) => !savedExclusions.includes(id))
-        .map((id) => `-${id}`),
-    ];
+  // A changed query shape is not a membership edit.
+  if (enumeratesSubjects(saved) !== enumeratesSubjects(staged)) return [];
+  const added = new Set<string>();
+  const removed = new Set<string>();
+  const savedExclusions = saved.exclude ?? [];
+  const stagedExclusions = staged.exclude ?? [];
+  if (enumeratesSubjects(saved) && enumeratesSubjects(staged)) {
+    for (const id of staged.subjects) {
+      if (!saved.subjects.includes(id) && !stagedExclusions.includes(id)) added.add(id);
+    }
+    for (const id of saved.subjects) {
+      if (!staged.subjects.includes(id) && !savedExclusions.includes(id)) removed.add(id);
+    }
   }
-  // One side enumerates and the other does not: the query changed shape rather
-  // than its membership, which the row says by other means.
-  if (!enumeratesSubjects(saved) || !enumeratesSubjects(staged)) return [];
+  // Exclusion intent wins over a simultaneous seed edit. Sets report it
+  // once even when Add both names a seed and lifts its veto (#734).
+  for (const id of savedExclusions) {
+    if (!stagedExclusions.includes(id)) {
+      added.add(id);
+    }
+  }
+  for (const id of stagedExclusions) {
+    if (!savedExclusions.includes(id)) {
+      removed.add(id);
+    }
+  }
   return [
-    ...staged.subjects
-      .filter((id) => !saved.subjects.includes(id))
-      .map((id) => `+${id}`),
-    ...saved.subjects
-      .filter((id) => !staged.subjects.includes(id))
-      .map((id) => `-${id}`),
+    ...[...added].map((id) => `+${id}`),
+    ...[...removed].map((id) => `-${id}`),
   ];
 };
 
