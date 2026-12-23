@@ -283,13 +283,11 @@ export const membershipDelta = (
   // once even when Add both names a seed and lifts its veto (#734).
   for (const id of savedExclusions) {
     if (!stagedExclusions.includes(id)) {
-      removed.delete(id);
       added.add(id);
     }
   }
   for (const id of stagedExclusions) {
     if (!savedExclusions.includes(id)) {
-      added.delete(id);
       removed.add(id);
     }
   }

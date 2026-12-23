@@ -13,7 +13,7 @@ import type { LifecycleStatus, ProjectionQuery } from '../projection.js'
  */
 
 /**
- * The form's own shape, not the wire shape: every one of the 13 query
+ * The form's own shape, not the wire shape: every one of the 13 editable query
  * dimensions is always present here (arrays default empty, single-choice
  * fields default to `''`), so every field is a controlled input with no
  * `undefined` to special-case. Composing back to `ProjectionQuery` — where an
@@ -22,6 +22,8 @@ import type { LifecycleStatus, ProjectionQuery } from '../projection.js'
  * — happens once, at the point this leaves the form.
  */
 export interface QueryFields {
+  /** Dimensions this form has no control for, carried without interpreting them. */
+  readonly remainder?: ProjectionQuery
   readonly subjects: readonly string[]
   readonly documents: readonly string[]
   readonly kinds: readonly string[]
@@ -59,10 +61,15 @@ const LIFECYCLE_STATUSES: readonly LifecycleStatus[] = [
   'retired',
 ]
 
+const uneditedQuery = (query: ProjectionQuery | null): ProjectionQuery =>
+  Object.fromEntries(Object.entries(query ?? {}).filter(([key]) =>
+    !Object.hasOwn(EMPTY_FIELDS, key)))
+
 export const queryToFields = (query: ProjectionQuery | null): QueryFields =>
   query === null
     ? EMPTY_FIELDS
     : {
+        ...(Object.keys(uneditedQuery(query)).length === 0 ? {} : { remainder: uneditedQuery(query) }),
         subjects: query.subjects ?? [],
         documents: query.documents ?? [],
         kinds: query.kinds ?? [],
@@ -78,10 +85,14 @@ export const queryToFields = (query: ProjectionQuery | null): QueryFields =>
         isolatedConcepts: query.isolatedConcepts ?? '',
       }
 
-/** Every populated field, and nothing else — an empty array or an unset
- * single-choice field is never sent, since `minItems: 1` on the schema's
- * array properties makes `[]` itself invalid. */
-export const composeQuery = (fields: QueryFields): ProjectionQuery => ({
+/** Edited dimensions replace their old values, including clearing a field.
+ * Dimensions with no field are carried unchanged from the active query.
+ * Empty fields are absent, since the schema refuses empty array values. */
+export const composeQuery = (
+  fields: QueryFields,
+  query: ProjectionQuery | null = fields.remainder ?? null,
+): ProjectionQuery => ({
+  ...uneditedQuery(query),
   ...(fields.subjects.length > 0 ? { subjects: fields.subjects } : {}),
   ...(fields.documents.length > 0 ? { documents: fields.documents } : {}),
   ...(fields.kinds.length > 0 ? { kinds: fields.kinds } : {}),
@@ -250,7 +261,7 @@ export const presentationToggleHandler =
     onTogglePresentation(flag, value)
 
 /**
- * All 13 `ProjectionQuery` dimensions as one always-valid-by-construction
+ * The editable `ProjectionQuery` dimensions as one always-valid-by-construction
  * grid. A malformed value (an unrecognised layer, say) is caught by the same
  * Ajv validation every other browser input goes through and surfaces through
  * `Faults` — this component adds no validation of its own.

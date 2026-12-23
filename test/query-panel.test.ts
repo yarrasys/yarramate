@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { CanvasNode } from '../src/graph-projection.js'
 import type { ProjectionExclusion } from '../src/projection.js'
+import { initialVisualAppState, visualAppReducer } from '../src/visual-app/state.js'
 import type { VisualViewSummary } from '../src/adapters/visual/protocol-contract.js'
 import {
   BOTTOM_PANEL_TABS,
@@ -502,5 +503,101 @@ describe('QueryPanel', () => {
     })
 
     expect(markup).toContain('and 5 more')
+  })
+})
+
+
+describe('the real panel handlers keep uneditable query dimensions (#735)', () => {
+  it.each(['between', 'none'] as const)('applies and stages both ways in %s without dropping exclusions or instances', async relationships => {
+    vi.resetModules()
+    const slots: unknown[] = []
+    let cursor = 0
+    vi.doMock('react', async importOriginal => {
+      const actual = await importOriginal<typeof import('react')>()
+      return { ...actual,
+        useRef: (initial: unknown) => {
+          const at = cursor++
+          if (!(at in slots)) slots[at] = { current: initial }
+          return slots[at]
+        },
+        useState: (initial: unknown) => {
+          const at = cursor++
+          if (!(at in slots)) slots[at] = typeof initial === 'function' ? (initial as () => unknown)() : initial
+          return [slots[at], (value: unknown) => {
+            slots[at] = typeof value === 'function' ? (value as (previous: unknown) => unknown)(slots[at]) : value
+          }]
+        },
+      }
+    })
+    vi.useFakeTimers()
+    vi.stubGlobal('window', globalThis)
+    try {
+      const { QueryPanel: Panel, APPLY_DEBOUNCE_MS } = await import('../src/visual-app/query-panel.js')
+      const { QueryFacets } = await import('../src/visual-app/query-fields.js')
+      let saved: VisualViewSummary = { ...view, query: {
+        subjects: ['a', 'b', 'c', 'd'], relationships, exclude: ['b', 'c'], instances: ['box'],
+      } }
+      let state = { ...initialVisualAppState, activeView: saved.id, views: [saved] }
+      const applied: unknown[] = []
+      const render = () => {
+        cursor = 0
+        return Panel({
+          nodes: [node('a', 'A'), node('b', 'B'), node('c', 'C'), node('d', 'D')],
+          view: saved, activeFilter: state.activeFilter, open: true, tab: 'view-query',
+          ...badges, showNudges: false,
+          onTogglePresentation: () => undefined, onToggleOpen: () => undefined,
+          onSelectTab: () => undefined,
+          onApply: query => {
+            applied.push(query)
+            state = visualAppReducer(state, { type: 'filter.applied', source: 'editor', query,
+              matchedIds: ['a', 'd'], excluded: [{ id: 'b', facet: 'exclude' }, { id: 'c', facet: 'exclude' }],
+            }) as typeof state
+          },
+          onStage: operation => {
+            state = visualAppReducer(state, { type: 'changeset.viewStaged', operation }) as typeof state
+          },
+        })
+      }
+      type Element = { type?: unknown; props?: { children?: unknown; disabled?: boolean; onClick?: () => void;
+        onChange?: (key: 'isolatedConcepts', value: 'include' | '') => void } }
+      const find = (tree: unknown, predicate: (element: Element) => boolean): Element | undefined => {
+        if (Array.isArray(tree)) {
+          for (const child of tree) { const found = find(child, predicate); if (found) return found }
+          return undefined
+        }
+        if (tree === null || typeof tree !== 'object') return undefined
+        const element = tree as Element
+        return predicate(element) ? element : find(element.props?.children, predicate)
+      }
+      expect(find(render(), element => element.type === 'button' && element.props?.children === 'Stage view change')!
+        .props!.disabled).toBe(true)
+      for (const value of ['include', ''] as const) {
+        find(render(), element => element.type === QueryFacets)!.props!.onChange!('isolatedConcepts', value)
+        vi.advanceTimersByTime(APPLY_DEBOUNCE_MS)
+        const expected = { ...saved.query, ...(value === '' ? {} : { isolatedConcepts: value }) }
+        expect(applied.at(-1)).toEqual(expected)
+        expect(state.activeFilter?.query).toEqual(expected)
+        expect(state.activeView).toBe(saved.id)
+        find(render(), element => element.type === 'button' && element.props?.children === 'Stage view change')!
+          .props!.onClick!()
+        expect(state.pendingChangeset.operations).toEqual([])
+        expect(state.pendingChangeset.viewOperations).toHaveLength(1)
+        expect(state.pendingChangeset.viewOperations[0]).toMatchObject({ projection: { query: expected } })
+      }
+      // A membership commit can update this same view without remounting the
+      // query panel. Uneditable dimensions must come from that current view.
+      saved = { ...saved, query: { ...saved.query, exclude: ['b'] } }
+      find(render(), element => element.type === QueryFacets)!.props!.onChange!('isolatedConcepts', 'include')
+      vi.advanceTimersByTime(APPLY_DEBOUNCE_MS)
+      expect(state.activeFilter?.query.exclude).toEqual(['b'])
+      find(render(), element => element.type === 'button' && element.props?.children === 'Stage view change')!
+        .props!.onClick!()
+      expect(state.pendingChangeset.viewOperations[0]).toMatchObject({ projection: { query: { exclude: ['b'] } } })
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+      vi.doUnmock('react')
+      vi.resetModules()
+    }
   })
 })

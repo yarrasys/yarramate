@@ -146,8 +146,10 @@ asymmetry above remains: Add only lifts an exception there.
 This makes a Git diff explicit: removing B then C from `[a, b, c, d]` retains
 that list and writes `exclude: [b, c]`. The tray reports `-b, -c` in one row,
 without duplicating a seed edit and its exclusion edit. The menu reads resolved
-view membership with pending intent first, so a walked-in leaf offers Remove
-and an excluded id offers Add regardless of quick-filter visibility.
+view membership with pending intent first. A walked-in leaf offers Remove
+once the active view's own answer arrives. Before that answer or under an
+edited query, only seeds and explicit intent are known, so a walked-in non-seed
+offers Add. An excluded id offers Add regardless of quick-filter visibility.
 
 Add's reach is one hop from each initial seed. For A–B–C, `[A]` connected
 selects two concepts and one edge. Excluding B selects one concept and no

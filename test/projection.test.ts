@@ -1304,3 +1304,40 @@ describe('explainProjection', () => {
     ).not.toContain('first-supports-second')
   })
 })
+
+
+describe('canonicalProjection keeps every query dimension (#735)', () => {
+  it('copies every schema query key and sorts arrays without changing the input', () => {
+    const schema = JSON.parse(readFileSync(new URL('../schema/yarramate-projection.schema.json', import.meta.url), 'utf8'))
+    const values = Object.fromEntries(Object.entries(schema.$defs.query.properties).map(([key, raw]) => {
+      const field = raw as { type: string; enum?: string[]; items?: { enum?: string[] } }
+      return [key, field.type === 'array' ? [...(field.items?.enum ?? ['z', 'a'])].reverse() : field.enum![0]]
+    }))
+    const projection: ProjectionDefinition = {
+      format: 'yarramate/projection/v1', id: 'all-query-keys', version: '1.0',
+      query: values, presentation: { title: 'Every query dimension' },
+    }
+    const before = JSON.stringify(projection)
+    expect(canonicalProjection(projection).query).toEqual(Object.fromEntries(
+      Object.entries(values).map(([key, value]) => [key, Array.isArray(value) ? [...value].sort() : value]),
+    ))
+    expect(JSON.stringify(projection)).toBe(before)
+  })
+
+  it.each(['between', 'connected', 'none'] as const)('preserves a loaded overlapping seed and veto in %s', relationships => {
+    const compiled = compileWorkspace([{ path: 'model.yaml', source }])
+    const loaded = loadProjection({ path: 'view.yaml', source: JSON.stringify({
+      format: 'yarramate/projection/v1', id: 'veto', version: '1.0', query: {
+        subjects: ['second', 'first', 'future'], exclude: ['second', 'platform-team'], relationships,
+      },
+    }) })
+    if (!compiled.ok || !loaded.ok) throw new Error(JSON.stringify({ compiled, loaded }))
+    const result = canonicalProjection(loaded.projection)
+    expect(result.query.exclude).toEqual(['platform-team', 'second'])
+    expect(result.query.exclude).not.toBe(loaded.projection.query.exclude)
+    const ids = (projection: ProjectionDefinition) => evaluateProjection(compiled.graph, projection).subjects.map(s => s.id)
+    expect(ids(result)).toEqual(ids(loaded.projection))
+    expect(ids(result)).not.toContain('second')
+    expect(loadProjection({ path: 'canonical.yaml', source: JSON.stringify(result) }).ok).toBe(true)
+  })
+})

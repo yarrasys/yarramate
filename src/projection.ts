@@ -212,6 +212,7 @@ export function canonicalProjection(
     query: {
       ...(query.subjects === undefined ? {} : { subjects: [...query.subjects].sort() }),
       ...(query.instances === undefined ? {} : { instances: [...query.instances].sort() }),
+      ...(query.exclude === undefined ? {} : { exclude: [...query.exclude].sort() }),
       ...(query.documents === undefined ? {} : { documents: [...query.documents].sort() }),
       ...(query.kinds === undefined ? {} : { kinds: [...query.kinds].sort() }),
       ...(query.layers === undefined ? {} : { layers: [...query.layers].sort() }),

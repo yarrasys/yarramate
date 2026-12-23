@@ -17,9 +17,11 @@ remains valid and its selection can be empty.
 On a listed view, Add to this view ensures the id is in `subjects` and lifts
 its exclusion. The last exclusion leaving removes the key. On a faceted view,
 Add only lifts the exclusion; it does not invent a seed or override the facets.
-The menu offers Add for an excluded id and Remove for a seed or resolved view
-subject, including a walked-in leaf. Pending edits take precedence; the quick
-filter does not decide membership.
+The menu offers Add for an excluded id and Remove for a seed. A walked-in
+subject offers Remove once the active view's own resolved answer arrives.
+Before that answer, or under an edited query on screen, only seeds and explicit
+intent are known, so a walked-in non-seed offers Add. Pending edits take
+precedence; the quick filter does not decide membership.
 
 Add is explicit seeding, not an exact undo of the picture. In A–B–C with
 `relationships: connected`, `[A]` selects two concepts and one edge; excluding

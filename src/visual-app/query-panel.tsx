@@ -448,8 +448,9 @@ export function QueryPanel({
   // answered, so seeding from the filter alone starts the tab empty and leaves
   // it empty: the fields say nothing, the document says `query: {}`, and
   // staging that would overwrite the view's query with nothing.
+  const query = view?.query ?? activeFilter?.query ?? null;
   const [fields, setFields] = useState<QueryFields>(() =>
-    queryToFields(view?.query ?? activeFilter?.query ?? null),
+    queryToFields(query),
   );
   const [staged, setStaged] = useState(false);
   // Captured once, when this view was opened: the panel is keyed on the active
@@ -467,7 +468,7 @@ export function QueryPanel({
       window.clearTimeout(debounceHandle.current);
     debounceHandle.current = window.setTimeout(() => {
       debounceHandle.current = null;
-      onApply(composeQuery(next));
+      onApply(composeQuery(next, query));
     }, APPLY_DEBOUNCE_MS);
   };
 
@@ -483,7 +484,7 @@ export function QueryPanel({
     });
   };
 
-  const composed = composeQuery(fields);
+  const composed = composeQuery(fields, query);
   const matchedIds = activeFilter?.matchedIds ?? null;
   const count = matchedSubjectCount(nodes, matchedIds);
   const groups = exclusionGroups(nodes, matchedIds, activeFilter?.excluded ?? null);

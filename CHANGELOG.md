@@ -8,9 +8,24 @@
 view, retaining its `subjects`, `instances` and facets. A connected walk cannot
 bring the removed leaf back, and removing the last seed remains schema-valid.
 Add to this view on a listed view ensures a seed and lifts its exclusion;
-faceted views still only lift the exclusion. The menu reads resolved view
-membership, including walked-in subjects, with pending intent first. Successive
+faceted views still only lift the exclusion. The menu reads the active view's
+own resolved membership with pending intent first. A walked-in non-seed offers
+Add before that answer arrives or under an edited query, and Remove once the
+view's own answer arrives. Successive
 removals share one view row and each exclusion is reported once.
+Editing the view query also carries every dimension without a panel control,
+including `exclude` and `instances`, through live Apply, Stage and Save as new
+view. An unchanged panel no longer stages their accidental removal. Changing
+or clearing a controlled field cannot silently remove those dimensions.
+
+**fix:** View query also retains `instances`, a selector the panel has no
+control for. On an instance view, an unrelated panel edit previously changed
+6 → 1 drawn boxes; it now keeps 6 → 6. This loss also affected earlier versions.
+
+**fix:** the public `canonicalProjection` helper now retains and lexically sorts
+`query.exclude`, matching its ordering of `subjects` and `instances`.
+Canonicalising a projection no longer removes its exclusion and brings its
+subjects back.
 
 Add can widen a connected view rather than undo its whole picture: on A–B–C,
 `subjects: [A]` draws two concepts and one edge; excluding B draws one concept
