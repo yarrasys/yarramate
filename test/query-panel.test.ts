@@ -515,6 +515,7 @@ describe('the real panel handlers keep uneditable query dimensions (#735)', () =
     vi.doMock('react', async importOriginal => {
       const actual = await importOriginal<typeof import('react')>()
       return { ...actual,
+        useLayoutEffect: (effect: () => void) => { effect() },
         useRef: (initial: unknown) => {
           const at = cursor++
           if (!(at in slots)) slots[at] = { current: initial }
@@ -586,8 +587,9 @@ describe('the real panel handlers keep uneditable query dimensions (#735)', () =
       }
       // A membership commit can update this same view without remounting the
       // query panel. Uneditable dimensions must come from that current view.
-      saved = { ...saved, query: { ...saved.query, exclude: ['b'] } }
       find(render(), element => element.type === QueryFacets)!.props!.onChange!('isolatedConcepts', 'include')
+      saved = { ...saved, query: { ...saved.query, exclude: ['b'] } }
+      render()
       vi.advanceTimersByTime(APPLY_DEBOUNCE_MS)
       expect(state.activeFilter?.query.exclude).toEqual(['b'])
       find(render(), element => element.type === 'button' && element.props?.children === 'Stage view change')!
@@ -600,4 +602,119 @@ describe('the real panel handlers keep uneditable query dimensions (#735)', () =
       vi.resetModules()
     }
   })
+})
+
+
+describe('a debounced query belongs to its current panel and query (#735 B2/B3)', () => {
+  it.each(['refresh', 'commit', 'switch', 'unmount', 'strict', 'stage-before-fire', 'latest-callback'] as const)(
+    '%s inside the debounce cannot write a stale query', async scenario => {
+      vi.resetModules()
+      const slots: unknown[] = []
+      const effects = new Map<number, { deps: readonly unknown[] | undefined; cleanup: (() => void) | void }>()
+      let cursor = 0
+      vi.doMock('react', async importOriginal => {
+        const actual = await importOriginal<typeof import('react')>()
+        return { ...actual,
+          useRef: (initial: unknown) => {
+            const at = cursor++
+            if (!(at in slots)) slots[at] = { current: initial }
+            return slots[at]
+          },
+          useState: (initial: unknown) => {
+            const at = cursor++
+            if (!(at in slots)) slots[at] = typeof initial === 'function' ? (initial as () => unknown)() : initial
+            return [slots[at], (value: unknown) => {
+              // StrictMode can invoke an updater twice; its first result is discarded.
+              if (scenario === 'strict' && typeof value === 'function') (value as (old: unknown) => unknown)(slots[at])
+              slots[at] = typeof value === 'function' ? (value as (old: unknown) => unknown)(slots[at]) : value
+            }]
+          },
+          useLayoutEffect: (effect: () => (() => void) | void, deps?: readonly unknown[]) => {
+            const at = cursor++, previous = effects.get(at)
+            if (deps === undefined || previous?.deps === undefined || deps.some((value, i) => value !== previous.deps![i])) {
+              previous?.cleanup?.()
+              effects.set(at, { deps, cleanup: effect() })
+            }
+          },
+        }
+      })
+      vi.useFakeTimers()
+      vi.stubGlobal('window', globalThis)
+      try {
+        const { QueryPanel: Panel, APPLY_DEBOUNCE_MS } = await import('../src/visual-app/query-panel.js')
+        const { QueryFacets } = await import('../src/visual-app/query-fields.js')
+        const { withMembership } = await import('../src/adapters/visual/view-identity.js')
+        let saved: VisualViewSummary = { ...view, query: {
+          subjects: ['a', 'b', 'c', 'd'], relationships: 'between',
+          ...(scenario === 'commit' ? {} : { exclude: ['b'] }),
+        } }
+        const originalApply = vi.fn(), newerApply = vi.fn(), onStage = vi.fn()
+        let onApply = originalApply
+        const render = () => {
+          cursor = 0
+          return Panel({ nodes, view: saved, activeFilter: null, open: true, tab: 'view-query',
+            ...badges, showNudges: false, onTogglePresentation: () => undefined,
+            onToggleOpen: () => undefined, onSelectTab: () => undefined, onApply, onStage,
+          })
+        }
+        type Element = { type?: unknown; props?: { children?: unknown; onClick?: () => void;
+          onChange?: (key: 'kindMatching', value: 'exact') => void } }
+        const find = (tree: unknown, predicate: (element: Element) => boolean): Element | undefined => {
+          if (Array.isArray(tree)) {
+            for (const child of tree) { const found = find(child, predicate); if (found) return found }
+            return undefined
+          }
+          if (tree === null || typeof tree !== 'object') return undefined
+          const element = tree as Element
+          return predicate(element) ? element : find(element.props?.children, predicate)
+        }
+        const edit = () => find(render(), e => e.type === QueryFacets)!.props!.onChange!('kindMatching', 'exact')
+        const unmount = () => { for (const effect of effects.values()) effect.cleanup?.(); effects.clear() }
+        render()
+        if (scenario === 'strict') { unmount(); render() }
+        edit()
+        expect(vi.getTimerCount()).toBe(1)
+        if (scenario === 'unmount' || scenario === 'strict') {
+          unmount()
+          expect(vi.getTimerCount()).toBe(0)
+        } else if (scenario === 'switch') {
+          saved = { ...saved, id: 'second', path: 'projections/second.yaml', query: {
+            subjects: ['a', 'b', 'c', 'd'], relationships: 'between',
+          } }
+          render()
+          expect(vi.getTimerCount()).toBe(0)
+        } else if (scenario === 'commit') {
+          const projection = withMembership({ format: 'yarramate/projection/v1', id: saved.id,
+            version: '1.0', query: saved.query }, 'b', 'remove')!
+          saved = { ...saved, query: projection.query }
+          render()
+        } else if (scenario === 'refresh') {
+          const { exclude: _removed, ...query } = saved.query
+          saved = { ...saved, query }
+          render()
+        } else if (scenario === 'stage-before-fire') {
+          saved = { ...saved, query: { ...saved.query, exclude: ['c'] } }
+          find(render(), e => e.type === 'button' && e.props?.children === 'Stage view change')!.props!.onClick!()
+          expect(onStage).toHaveBeenCalledWith(expect.objectContaining({ projection: expect.objectContaining({
+            query: { ...saved.query, kindMatching: 'exact' },
+          }) }))
+        } else {
+          onApply = newerApply
+          render()
+        }
+        vi.advanceTimersByTime(APPLY_DEBOUNCE_MS + 1000)
+        if (['switch', 'unmount', 'strict'].includes(scenario)) {
+          expect(originalApply).not.toHaveBeenCalled()
+          expect(newerApply).not.toHaveBeenCalled()
+        } else {
+          const used = scenario === 'latest-callback' ? newerApply : originalApply
+          expect(used).toHaveBeenCalledExactlyOnceWith({ ...saved.query, kindMatching: 'exact' })
+          if (scenario === 'latest-callback') expect(originalApply).not.toHaveBeenCalled()
+        }
+        unmount()
+      } finally {
+        vi.useRealTimers(); vi.unstubAllGlobals(); vi.doUnmock('react'); vi.resetModules()
+      }
+    },
+  )
 })

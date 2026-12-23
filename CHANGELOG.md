@@ -22,6 +22,17 @@ or clearing a controlled field cannot silently remove those dimensions.
 control for. On an instance view, an unrelated panel edit previously changed
 6 → 1 drawn boxes; it now keeps 6 → 6. This loss also affected earlier versions.
 
+**fix:** a pending View query edit is cancelled when its panel unmounts or its
+view changes. A quick navigation within the 300 ms debounce no longer applies
+the previous view's controlled fields to the next view, a leak present in
+earlier versions, or transfers its exclusions and instance selectors through
+Save or Save As New.
+
+**fix:** a queued query edit reads the current unedited dimensions when it
+fires. A membership commit or refresh inside the debounce cannot restore an
+obsolete exclusion or drop a newly committed one. Stage and the document
+preview use the same current base query.
+
 **fix:** the public `canonicalProjection` helper now retains and lexically sorts
 `query.exclude`, matching its ordering of `subjects` and `instances`.
 Canonicalising a projection no longer removes its exclusion and brings its

@@ -1,5 +1,5 @@
 import { emitYaml } from "../yaml-emission.js";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNode } from "../graph-projection.js";
 import type {
   ConceptFacet,
@@ -463,13 +463,33 @@ export function QueryPanel({
     showKindLabels,
   }));
 
+  // An edit belongs to this panel's view, but its hidden dimensions can
+  // change before the debounce fires (a commit or refresh). Read the latest
+  // committed render and callback rather than the render that queued it.
+  const latestApply = useRef({ query, onApply, viewId: view?.id });
+  useLayoutEffect(() => {
+    latestApply.current = { query, onApply, viewId: view?.id };
+  });
+  // Synchronous cleanup also covers unmount before passive effects run and
+  // StrictMode's setup/cleanup cycle. A preserved panel cancels on owner change.
+  useLayoutEffect(() => () => {
+    if (debounceHandle.current !== null)
+      window.clearTimeout(debounceHandle.current);
+    debounceHandle.current = null;
+  }, [view?.id]);
+
   const scheduleApply = (next: QueryFields) => {
     if (debounceHandle.current !== null)
       window.clearTimeout(debounceHandle.current);
-    debounceHandle.current = window.setTimeout(() => {
+    const owner = view?.id;
+    const handle = window.setTimeout(() => {
+      if (debounceHandle.current !== handle) return;
       debounceHandle.current = null;
-      onApply(composeQuery(next, query));
+      const latest = latestApply.current;
+      if (latest.viewId !== owner) return;
+      latest.onApply(composeQuery(next, latest.query));
     }, APPLY_DEBOUNCE_MS);
+    debounceHandle.current = handle;
   };
 
   const update = <K extends keyof QueryFields>(
