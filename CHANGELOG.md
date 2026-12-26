@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Edits of one view build on its staged version (#736)
+
+**fix:** query-panel Stage, Rename, Save over and membership edits compose on
+an existing staged write for the view, carrying everything the new edit does
+not own. Untouched query-panel controls show that staged version. Panel badge
+toggles also retain incoming declarations until the reviewer actually edits
+them; an idle panel no longer stages an older canvas flag over a peer change.
+An owned Subjects list replaces `subjects`, including an intentional clear, while the staged
+`exclude` is kept. Save over keeps the pending query when the canvas query
+matches the saved view; a differing canvas query replaces it as before. Save's
+layout, direction and badges, Save As New and Duplicate keep their existing
+rules. Save metadata stays based on persisted data: after a staged Rename,
+the form still shows the saved title, while an untouched Save over keeps the
+staged one. Save As New keeps its original metadata source.
+
+A write after a staged Delete is refused: "This view is staged for deletion.
+Discard that change to edit the view. Nothing was staged." The deletion and
+its revision pin remain; no Undo step is added, Stage does not claim success,
+and Save and Rename stay open. A confirmed Delete still replaces a staged
+write. One Changes row holds the combined edits: Undo unwinds each staging
+action and Discard removes the whole row. No wire operation or file format
+changes.
+
 ### View forms retain edited query fields and Save metadata (#736, part A)
 
 **fix:** the View query form, document preview, queued Apply and Stage take
@@ -16,9 +39,10 @@ untouched field adopts the latest value after focus stays elsewhere through
 the next render. A script that moves focus out and back in one call keeps the
 displayed text. Focus alone is not an edit: an untouched field submits the
 latest persisted value even while its older text is displayed.
-Presentation toggles still follow the local canvas, as before.
+Save's presentation settings still follow the local canvas. The panel's badge
+ownership is completed by the entry above.
 
-Staged view rows still replace by path; this is not the staging fix for #736.
+The staging rule is completed by the entry above.
 A refresh or model commit still re-asks the saved query while an unsaved query
 edit remains in the form (#722).
 

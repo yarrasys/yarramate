@@ -1,3 +1,4 @@
+import type { ViewEdit } from "./state.js";
 import { emitYaml } from "../yaml-emission.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNode } from "../graph-projection.js";
@@ -220,6 +221,8 @@ export interface ViewDocumentInput {
    * it, or when the reviewer has actually moved it.
    */
   readonly opened: BadgeChoices;
+  /** Present in the panel: only actual toggle edits may overwrite its base. */
+  readonly editedBadges?: Partial<BadgeChoices>;
 }
 
 const badgePresentation = (
@@ -255,13 +258,14 @@ export const viewDocument = ({
   query,
   badges,
   opened,
+  editedBadges,
 }: ViewDocumentInput): ProjectionDefinition =>
   composeProjection({
     id: view.id,
     title: view.title,
     description: view.description,
     query,
-    presentation: badgePresentation(view, badges, opened),
+    presentation: editedBadges === undefined ? badgePresentation(view, badges, opened) : { ...view.presentation, ...editedBadges },
   });
 
 /** The staged write this tab's Stage button issues. Nothing reaches disk until
@@ -298,6 +302,7 @@ export const documentChanged = (input: ViewDocumentInput): boolean => {
 };
 
 export interface QueryPanelProps {
+  readonly pendingView?: ProjectionDefinition;
   /** Every concept the workspace declares, not the ones on screen: the
    * excluded list is the difference between the two. */
   readonly nodes: readonly CanvasNode[];
@@ -321,7 +326,7 @@ export interface QueryPanelProps {
   /** Applies the edited query to the canvas. Live, debounced, and never a
    * write: what is on screen is what the reviewer is composing. */
   readonly onApply: (query: ProjectionQuery) => void;
-  readonly onStage: (operation: VisualViewOperation) => void;
+  readonly onStage: (operation: VisualViewOperation, edit?: ViewEdit) => boolean | void;
   /**
    * A viewer, not an author (#298): the fields still narrow the canvas - a
    * live filter writes nothing - but the affordance that stages the edit as a
@@ -413,6 +418,7 @@ const NextQuestionTab = ({
 };
 
 export function QueryPanel({
+  pendingView,
   nodes,
   activeFilter,
   view,
@@ -450,9 +456,24 @@ export function QueryPanel({
   // it empty: the fields say nothing, the document says `query: {}`, and
   // staging that would overwrite the view's query with nothing.
   const query = view?.query ?? activeFilter?.query ?? null;
-  const { fields, read: readFields, edit } = useEditedFields(
-    queryToFields(query), view?.query ?? null, view?.id,
+  const badges: BadgeChoices = { showLifecycle, showEvidence, showOwnership, showResponsibility, showKindLabels };
+  const declaredBadges = (base: VisualViewSummary | null): Partial<BadgeChoices> =>
+    Object.fromEntries(Object.keys(badges).filter(key => Object.hasOwn(base?.presentation ?? {}, key))
+      .map(key => [key, base!.presentation![key as keyof BadgeChoices]]));
+  // Persisted data acknowledges ownership; the pending document only supplies
+  // the unowned controls. Query fields and badge toggles share the one map.
+  const { owned, read: readFields, edit } = useEditedFields<QueryFields & Partial<BadgeChoices>>(
+    { ...queryToFields(query), ...declaredBadges(view) }, view, view?.id,
   );
+  const baseView = view === null || pendingView === undefined ? view : {
+    ...view, query: pendingView.query, presentation: pendingView.presentation,
+    title: pendingView.presentation?.title ?? view.title,
+    description: pendingView.presentation?.description ?? "",
+  };
+  const baseQuery = baseView?.query ?? query;
+  const fields = readFields({ ...queryToFields(baseQuery), ...badges, ...declaredBadges(baseView) });
+  const editedBadges = Object.fromEntries(Object.entries(owned).filter(([key]) =>
+    Object.hasOwn(badges, key))) as Partial<BadgeChoices>;
   const [staged, setStaged] = useState(false);
   // Captured once, when this view was opened: the panel is keyed on the active
   // view, so navigating remounts it and takes a fresh reading.
@@ -467,9 +488,9 @@ export function QueryPanel({
   // An edit belongs to this panel's view, but unedited controls and hidden
   // dimensions can change before the debounce fires (a commit or refresh).
   // Read the latest committed render and callback, with current ownership.
-  const latestApply = useRef({ query, onApply, viewId: view?.id });
+  const latestApply = useRef({ query: baseQuery, onApply, viewId: view?.id });
   useLayoutEffect(() => {
-    latestApply.current = { query, onApply, viewId: view?.id };
+    latestApply.current = { query: baseQuery, onApply, viewId: view?.id };
   });
   // Synchronous cleanup also covers unmount before passive effects run and
   // StrictMode's setup/cleanup cycle. A preserved panel cancels on owner change.
@@ -488,7 +509,7 @@ export function QueryPanel({
       debounceHandle.current = null;
       const latest = latestApply.current;
       if (latest.viewId !== owner) return;
-      latest.onApply(composeQuery(readFields(queryToFields(latest.query)), latest.query));
+      latest.onApply(composeQuery(readFields({ ...queryToFields(latest.query), ...badges }), latest.query));
     }, APPLY_DEBOUNCE_MS);
     debounceHandle.current = handle;
   };
@@ -502,7 +523,7 @@ export function QueryPanel({
     scheduleApply();
   };
 
-  const composed = composeQuery(fields, query);
+  const composed = composeQuery(fields, baseQuery);
   const matchedIds = activeFilter?.matchedIds ?? null;
   const count = matchedSubjectCount(nodes, matchedIds);
   const groups = exclusionGroups(nodes, matchedIds, activeFilter?.excluded ?? null);
@@ -519,10 +540,11 @@ export function QueryPanel({
     view === null
       ? null
       : {
-          view,
+          view: baseView!,
           query: composed,
-          badges: { showLifecycle, showEvidence, showOwnership, showResponsibility, showKindLabels },
+          badges,
           opened,
+          editedBadges,
         };
 
   return (
@@ -610,13 +632,16 @@ export function QueryPanel({
             <div className="query-tab-fields">
               <QueryFacets fields={fields} onChange={update} />
               <PresentationToggles
-                showLifecycle={showLifecycle}
-                showEvidence={showEvidence}
-                showOwnership={showOwnership}
-                showResponsibility={showResponsibility}
-                showKindLabels={showKindLabels}
+                showLifecycle={fields.showLifecycle ?? showLifecycle}
+                showEvidence={fields.showEvidence ?? showEvidence}
+                showOwnership={fields.showOwnership ?? showOwnership}
+                showResponsibility={fields.showResponsibility ?? showResponsibility}
+                showKindLabels={fields.showKindLabels ?? showKindLabels}
                 showNudges={showNudges}
-                onTogglePresentation={onTogglePresentation}
+                onTogglePresentation={(flag, value) => {
+                  if (flag !== "showNudges") { edit(flag, value); setStaged(false); }
+                  onTogglePresentation(flag, value);
+                }}
               />
             </div>
             <div className="query-tab-outcome">
@@ -695,8 +720,14 @@ export function QueryPanel({
                         type="button"
                         disabled={!documentChanged(documentInput)}
                         onClick={() => {
-                          onStage(stagedViewEdit(documentInput));
-                          setStaged(true);
+                          const accepted = onStage(stagedViewEdit(documentInput), base => viewDocument({
+                            ...documentInput,
+                            view: { ...documentInput.view, query: base.query, presentation: base.presentation,
+                              title: base.presentation?.title ?? documentInput.view.title,
+                              description: base.presentation?.description ?? "" },
+                            query: composeQuery({ ...queryToFields(base.query), ...owned }, base.query),
+                          }));
+                          setStaged(accepted !== false);
                         }}
                       >
                         Stage view change

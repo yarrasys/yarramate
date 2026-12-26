@@ -51,6 +51,7 @@ const session = vi.hoisted(() => {
     commitNotice: null,
   landedViews: [],
     layoutNotice: null,
+  stagingNotice: null,
   }
   return { baseState, state: baseState }
 })

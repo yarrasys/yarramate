@@ -65,17 +65,27 @@ const badges = { showLifecycle: true, showEvidence: true, showOwnership: false, 
 const panel = async (query: ProjectionQuery = { subjects: ['a', 'b'], relationships: 'between' }) => {
   const hooks = await setup()
   const { QueryPanel, APPLY_DEBOUNCE_MS } = await import('../src/visual-app/query-panel.js')
-  const { QueryFacets } = await import('../src/visual-app/query-fields.js')
+  const { QueryFacets, PresentationToggles } = await import('../src/visual-app/query-fields.js')
   let view = savedView(query)
-  const onApply = vi.fn(), onStage = vi.fn()
-  const render = () => hooks.render(() => QueryPanel({ nodes: [], view, activeFilter: null, open: true, tab: 'view-query',
-    ...badges, showNudges: false, onTogglePresentation() {}, onToggleOpen() {}, onSelectTab() {}, onApply, onStage }))
+  let pendingView: import("../src/projection.js").ProjectionDefinition | undefined
+  let canvasBadges = { ...badges }
+  const onApply = vi.fn(), onStage = vi.fn(), onTogglePresentation = vi.fn((flag: string, value: boolean) => {
+    if (Object.hasOwn(canvasBadges, flag)) canvasBadges = { ...canvasBadges, [flag]: value }
+  })
+  const render = () => hooks.render(() => QueryPanel({ nodes: [], view, pendingView, activeFilter: null, open: true, tab: 'view-query',
+    ...canvasBadges, showNudges: false, onTogglePresentation, onToggleOpen() {}, onSelectTab() {}, onApply, onStage }))
   const fields = () => find(render(), e => e.type === QueryFacets).props.fields as QueryFields
   const edit = <K extends keyof QueryFields>(key: K, value: QueryFields[K]) => find(render(), e => e.type === QueryFacets).props.onChange(key, value)
   const preview = () => parse(find(render(), e => e.type === 'pre' && e.props.className === 'query-document').props.children).query
   const stageButton = () => find(render(), e => e.type === 'button' && e.props.children === 'Stage view change')
   render()
-  return { hooks, onApply, onStage, fields, edit, preview, stageButton,
+  return { hooks, onApply, onStage, fields, edit, preview, stageButton, onTogglePresentation,
+    presentation(next: import('../src/projection.js').ProjectionDefinition['presentation']) { view = { ...view, presentation: next }; render() },
+    toggle(flag: import('../src/visual-app/query-fields.js').PresentationFlag, value: boolean) { find(render(), e => e.type === PresentationToggles).props.onTogglePresentation(flag, value) },
+    toggles: () => find(render(), e => e.type === PresentationToggles).props,
+    document: () => parse(find(render(), e => e.type === 'pre' && e.props.className === 'query-document').props.children),
+    status: () => find(render(), e => e.props?.className === "query-stage-status").props.children,
+    pending(next: import("../src/projection.js").ProjectionDefinition) { pendingView = next; render() },
     incoming(next: ProjectionQuery) { view = { ...view, query: next }; render() },
     navigate(next: ProjectionQuery) { view = { ...savedView(next), id: 'other' }; render(); render() },
     fire() { vi.advanceTimersByTime(APPLY_DEBOUNCE_MS) },
@@ -102,7 +112,7 @@ describe('form ownership (#736)', () => {
     p.fire()
     expect(p.onApply).toHaveBeenCalledExactlyOnceWith(expected)
     p.stageButton().props.onClick()
-    expect(p.onStage).toHaveBeenCalledWith(expect.objectContaining({ projection: expect.objectContaining({ query: expected }) }))
+    expect(p.onStage).toHaveBeenCalledWith(expect.objectContaining({ projection: expect.objectContaining({ query: expected }) }), expect.any(Function))
   })
 
   it('an idle panel takes incoming fields without enabling an unintended write', async () => {
@@ -386,4 +396,201 @@ it('the Save form is keyed by the active view, so navigation remounts its local 
   expect(p.key()).toBe('v')
   p.navigate('other')
   expect(p.key()).toBe('other')
+})
+
+// These calls use the actual component's private edit callback, not a
+// reconstructed full document. The reducer can apply it to a newer staged base.
+describe('forms compose only their owned fields on a staged view (#736 B)', () => {
+  it.each([undefined, ['a'], []] as const)('an owned Subjects value %j wins, while an unowned one follows the staged chips', async subjects => {
+    const p = await panel({ subjects: ['a'], relationships: 'between' })
+    if (subjects !== undefined) p.edit('subjects', subjects)
+    const base = { format: 'yarramate/projection/v1' as const, id: 'v', version: '1.0',
+      query: { subjects: ['a', 'b'], relationships: 'between' as const, exclude: ['c'] },
+      presentation: { title: 'Pending title', description: 'Pending description' } }
+    p.pending(base)
+    expect(p.fields().subjects).toEqual(subjects ?? ['a', 'b'])
+    p.edit('kindMatching', 'exact')
+    p.stageButton().props.onClick()
+    const [operation, amend] = p.onStage.mock.lastCall!
+    const amended = amend(base)
+    expect(amended.query).toEqual({
+      ...(subjects?.length === 0 ? {} : { subjects: subjects ?? ['a', 'b'] }),
+      relationships: 'between', exclude: ['c'], kindMatching: 'exact',
+    })
+    expect(amended.presentation).toMatchObject(base.presentation)
+    expect(operation.projection.query).toEqual(amended.query)
+  })
+
+  it('the pending value does not acknowledge an owned key when persisted data changes', async () => {
+    const p = await panel()
+    p.edit('kindMatching', 'exact')
+    p.pending({ format: 'yarramate/projection/v1', id: 'v', version: '1.0', query: { kindMatching: 'exact' } })
+    p.incoming({ subjects: ['b'], relationships: 'none' })
+    p.pending({ format: 'yarramate/projection/v1', id: 'v', version: '1.0', query: { kindMatching: 'descendants' } })
+    expect(p.fields().kindMatching).toBe('exact')
+  })
+
+  it('a refused Stage never reports Staged', async () => {
+    const p = await panel(); p.edit('kindMatching', 'exact')
+    p.onStage.mockReturnValue(false)
+    p.stageButton().props.onClick()
+    expect(p.stageButton().props.disabled).toBe(false)
+    expect(p.status()).toBe('')
+    expect(p.onStage).toHaveReturnedWith(false)
+  })
+
+  it.each([false, true])('Save over keeps staged metadata and uses the canvas query only if changed: %s', async changed => {
+    const h = await setup()
+    const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+    const view = savedView({ subjects: ['a', 'b'], relationships: 'between' })
+    const base = { format: 'yarramate/projection/v1' as const, id: view.id, version: '1.0',
+      query: { ...view.query, exclude: ['b'] }, presentation: { title: 'Pending rename', description: 'Pending description' } }
+    const onStage = vi.fn().mockReturnValue(false), onClose = vi.fn()
+    const render = () => {
+      const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id,
+        query: changed ? { ...view.query, kindMatching: 'exact' } : view.query,
+        layout: 'layered', direction: 'top-down', ...badges, open: true, folder: undefined, onStage, onClose })
+      return h.render(() => outer.props.children.type(outer.props.children.props))
+    }
+    const field = (key: string) => find(render(), e => e.props?.id === 'save-view-' + key)
+    expect(field('title').props.value).toBe('Original')
+    field('description').props.onChange({ currentTarget: { value: 'Only this edit' } })
+    find(render(), e => e.type === 'form').props.onSubmit({ preventDefault() {} })
+    const [, amend] = onStage.mock.lastCall!
+    const amended = amend(base, { ...base, query: view.query })
+    expect(amended.presentation).toMatchObject({ title: 'Pending rename', description: 'Only this edit' })
+    expect(amended.query).toEqual(changed ? { ...view.query, kindMatching: 'exact' } : base.query)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
+it('the session staging callback returns refusal without sending or cancelling a Delete', async () => {
+  await setup()
+  const { initialVisualAppState, visualAppReducer } = await import('../src/visual-app/state.js')
+  const state = visualAppReducer(initialVisualAppState, { type: 'changeset.viewStaged',
+    operation: { op: 'delete-view', path: '.yarramate/projections/v.yaml' } })
+  const dispatch = vi.fn(), send = vi.fn()
+  vi.doMock('react', async original => ({ ...await original<typeof import('react')>(),
+    useReducer: () => [state, dispatch], useRef: (value: unknown) => ({ current: value }),
+    useCallback: (callback: unknown) => callback, useEffect() {}, useState: () => [false, vi.fn()],
+  }))
+  const { useVisualSession } = await import('../src/visual-app/session-client.js')
+  const session = useVisualSession({ open: vi.fn(), send } as any)
+  const projection = { format: 'yarramate/projection/v1' as const, id: 'v', version: '1.0', query: {} }
+  expect(session.stageViewChange({ op: 'write-view', path: '.yarramate/projections/v.yaml', projection })).toBe(false)
+  const reduced = visualAppReducer(state, dispatch.mock.lastCall![0])
+  expect(reduced.pendingChangeset).toBe(state.pendingChangeset)
+  expect(reduced.stagingNotice).toBe('This view is staged for deletion. Discard that change to edit the view. Nothing was staged.')
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('an untouched panel badge follows the persisted declaration without applying or enabling Stage', async () => {
+  const p = await panel()
+  p.presentation({ showLifecycle: true })
+  p.presentation({ showLifecycle: false })
+  expect(p.toggles().showLifecycle).toBe(false)
+  expect(p.document().presentation.showLifecycle).toBe(false)
+  expect(p.stageButton().props.disabled).toBe(true)
+  p.fire()
+  expect(p.onApply).not.toHaveBeenCalled()
+  expect(p.onTogglePresentation).not.toHaveBeenCalled()
+})
+
+it('a panel badge owns only actual edits, including false, until its declaration acknowledges them', async () => {
+  const p = await panel()
+  p.presentation({ showLifecycle: true, showEvidence: true })
+  p.toggle('showLifecycle', false)
+  p.presentation({ showLifecycle: true, showEvidence: false })
+  expect(p.toggles().showLifecycle).toBe(false)
+  expect(p.toggles().showEvidence).toBe(false)
+  expect(p.document().presentation).toMatchObject({ showLifecycle: false, showEvidence: false })
+  expect(p.stageButton().props.disabled).toBe(false)
+  p.stageButton().props.onClick()
+  const [, amend] = p.onStage.mock.lastCall!
+  const base = p.document()
+  expect(amend({ ...base, presentation: { ...base.presentation, showLifecycle: true } }).presentation.showLifecycle).toBe(false)
+  p.presentation({ showLifecycle: false, showEvidence: false })
+  p.presentation({ showLifecycle: true, showEvidence: false })
+  expect(p.toggles().showLifecycle).toBe(true)
+  expect(p.stageButton().props.disabled).toBe(true)
+  expect(p.onTogglePresentation).toHaveBeenCalledExactlyOnceWith('showLifecycle', false)
+})
+
+it('an omitted badge does not acknowledge an explicit edit, and an unowned pending badge is retained', async () => {
+  const p = await panel()
+  p.toggle('showLifecycle', false)
+  p.presentation({ showEvidence: false })
+  p.pending({ format: 'yarramate/projection/v1', id: 'v', version: '1.0', query: {},
+    presentation: { title: 'Pending', description: 'Pending', showLifecycle: true, showEvidence: false } })
+  expect(p.toggles().showLifecycle).toBe(false)
+  expect(p.toggles().showEvidence).toBe(false)
+  expect(p.document().presentation).toMatchObject({ showLifecycle: false, showEvidence: false })
+})
+
+it('metadata-only Save still writes the canvas badges, even after a peer declaration changes (ADR 0147)', async () => {
+  const h = await setup()
+  const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+  const view = { ...savedView({}), presentation: { showLifecycle: false } }
+  const onStage = vi.fn()
+  const render = () => {
+    const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id, query: view.query,
+      layout: 'layered', direction: 'top-down', ...badges, open: true, folder: undefined, onStage, onClose() {} })
+    return h.render(() => outer.props.children.type(outer.props.children.props))
+  }
+  find(render(), e => e.props?.id === 'save-view-description').props.onChange({ currentTarget: { value: 'Metadata only' } })
+  find(render(), e => e.type === 'form').props.onSubmit({ preventDefault() {} })
+  const [operation, amend] = onStage.mock.lastCall!
+  const base = { ...operation.projection, presentation: { ...operation.projection.presentation, showLifecycle: false } }
+  expect(amend(base, base).presentation.showLifecycle).toBe(true)
+})
+
+it('Save As New keeps its live query and persisted metadata source when replacing a pending copy', async () => {
+  const h = await setup()
+  const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+  const { initialVisualAppState, visualAppReducer } = await import('../src/visual-app/state.js')
+  const view = savedView({ subjects: ['a', 'b'] })
+  const query: ProjectionQuery = { subjects: ['a', 'b'], kindMatching: 'exact' }
+  const onStage = vi.fn()
+  const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id, query,
+    layout: 'layered', direction: 'top-down', ...badges, open: true, folder: undefined, onStage, onClose() {} })
+  const form = h.render(() => outer.props.children.type(outer.props.children.props))
+  find(form, e => e.type === 'button' && e.props.children === 'Save As New').props.onClick()
+  const [operation, edit] = onStage.mock.lastCall!
+  const earlier = { ...operation, projection: { ...operation.projection, query: { subjects: ['b'] },
+    presentation: { ...operation.projection.presentation, title: 'Earlier copy', description: 'Earlier description' } } }
+  const state = { ...initialVisualAppState, views: [view],
+    pendingChangeset: { ...initialVisualAppState.pendingChangeset, viewOperations: [earlier] } }
+  const next = visualAppReducer(state, { type: 'changeset.viewStaged', operation, edit })
+  expect(next.pendingChangeset.viewOperations).toEqual([operation])
+  expect(operation.projection.query).toEqual(query)
+  expect(operation.projection.presentation).toMatchObject({ title: view.title, description: view.description })
+})
+
+it('a single Save preserves its previous serialization when equal query values have different key order', async () => {
+  const h = await setup()
+  const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+  const { initialVisualAppState, visualAppReducer } = await import('../src/visual-app/state.js')
+  const view = savedView({ relationships: 'between', subjects: ['a'] })
+  const query: ProjectionQuery = { subjects: ['a'], relationships: 'between' }
+  const onStage = vi.fn()
+  const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id, query,
+    layout: 'layered', direction: 'top-down', ...badges, open: true, folder: undefined, onStage, onClose() {} })
+  const form = h.render(() => outer.props.children.type(outer.props.children.props))
+  find(form, e => e.type === 'form').props.onSubmit({ preventDefault() {} })
+  const [operation, edit] = onStage.mock.lastCall!
+  const state = { ...initialVisualAppState, views: [view] }
+  const next = visualAppReducer(state, { type: 'changeset.viewStaged', operation, edit })
+  expect(JSON.stringify(next.pendingChangeset.viewOperations[0])).toBe(JSON.stringify(operation))
+})
+
+it('panel Stage applies only its owned query keys to the base present when the action reduces', async () => {
+  const p = await panel({ subjects: ['a'], relationships: 'between' })
+  p.edit('kindMatching', 'exact'); p.stageButton().props.onClick()
+  const [, amend] = p.onStage.mock.lastCall!
+  const newer = { format: 'yarramate/projection/v1', id: 'v', version: '1.0',
+    query: { subjects: ['a', 'b'], relationships: 'connected', exclude: ['c'], kindMatching: 'descendants' },
+    presentation: { title: 'Newer title', description: 'Newer description', showEvidence: false } }
+  expect(amend(newer)).toMatchObject({ query: {
+    subjects: ['a', 'b'], relationships: 'connected', exclude: ['c'], kindMatching: 'exact',
+  }, presentation: newer.presentation })
 })

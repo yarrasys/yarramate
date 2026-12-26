@@ -30,6 +30,7 @@ import {
 import type { YarramateOperation } from "../operations.js";
 import type { NestingKind } from "../nesting.js";
 import type {
+  ProjectionDefinition,
   ProjectionExclusion,
   ProjectionQuery,
 } from "../projection.js";
@@ -49,6 +50,20 @@ import type {
  * application may change what is on screen. Transcript records are plain text
  * and are rendered through React text nodes, never as markup.
  */
+
+/** Private document edit, composed atomically against the pending version.
+ * Without a pending write, base and saved are the same object. */
+export type ViewEdit = (base: ProjectionDefinition, saved: ProjectionDefinition) => ProjectionDefinition;
+
+export const VIEW_DELETE_NOTICE = "This view is staged for deletion. Discard that change to edit the view. Nothing was staged.";
+
+export const viewWriteRefused = (state: VisualAppState, path: string): boolean =>
+  state.pendingChangeset.viewOperations.some(operation => operation.path === path && operation.op === "delete-view");
+
+export const pendingViewOf = (operations: readonly VisualViewOperation[], path: string | undefined): ProjectionDefinition | undefined => {
+  const pending = operations.find(operation => operation.path === path);
+  return pending?.op === "write-view" ? pending.projection : undefined;
+};
 
 /**
  * Who asked for the filter that is standing.
@@ -215,6 +230,8 @@ export interface VisualAppState {
   readonly landedViews: readonly string[];
   /** Transient notice from layout.save success/failure, cleared on next save. */
   readonly layoutNotice: string | null;
+  /** A local staging refusal, never a commit result. */
+  readonly stagingNotice: string | null;
 }
 
 export type VisualAppAction =
@@ -295,6 +312,7 @@ export type VisualAppAction =
   | {
       readonly type: "changeset.viewStaged";
       readonly operation: VisualViewOperation;
+      readonly edit?: ViewEdit;
     }
   /**
    * One subject into or out of one view's own membership list.
@@ -405,6 +423,7 @@ export const initialVisualAppState: VisualAppState = {
   commitNotice: null,
   landedViews: [],
   layoutNotice: null,
+  stagingNotice: null,
 };
 
 export const visualAppSnapshotFrom = (
@@ -1050,6 +1069,7 @@ const transition = (
         commitDiagnostics: null,
         // A fresh edit makes the last commit's receipt stale, not wrong: drop it.
         commitNotice: null,
+        stagingNotice: null,
       };
     }
     case "changeset.listStaged": {
@@ -1080,25 +1100,37 @@ const transition = (
         redoStack: [],
         commitDiagnostics: null,
         commitNotice: null,
+        stagingNotice: null,
       };
     }
     case "changeset.viewStaged": {
-      // One row per document, the same rule the model's rows follow: saving
-      // over a view already staged replaces that row rather than queueing a
-      // second write of the same file. A delete replaces a pending write too -
-      // the last thing said about a document is what the reviewer meant.
+      // One row per document, built from the last staged version (#736).
+      // A confirmed delete can replace a write; an edit cannot cancel a delete.
+      if (action.operation.op === "write-view" && viewWriteRefused(state, action.operation.path))
+        return { ...state, stagingNotice: VIEW_DELETE_NOTICE };
+      let operation = action.operation;
+      if (operation.op === "write-view" && action.edit !== undefined) {
+        const view = state.views.find(view => view.path === operation.path);
+        const saved = view === undefined ? operation.projection : composeProjection({
+          id: view.id, title: view.title, description: view.description,
+          query: view.query, presentation: view.presentation,
+        });
+        const pending = state.pendingChangeset.viewOperations.find(row => row.path === operation.path);
+        operation = { ...operation, projection: action.edit(pending?.op === "write-view" ? pending.projection : saved, saved) };
+      }
       const filtered = state.pendingChangeset.viewOperations.filter(
         (operation) => operation.path !== action.operation.path,
       );
       return {
         ...state,
         pendingChangeset: restage(state.pendingChangeset, state.model, {
-          viewOperations: [...filtered, action.operation],
+          viewOperations: [...filtered, operation],
         }),
         undoStack: [...state.undoStack, state.pendingChangeset],
         redoStack: [],
         commitDiagnostics: null,
         commitNotice: null,
+        stagingNotice: null,
       };
     }
     case "changeset.viewMembership": {
@@ -1109,6 +1141,7 @@ const transition = (
       const pending = state.pendingChangeset.viewOperations.find(
         (operation) => operation.path === view.path,
       );
+      if (pending?.op === "delete-view") return { ...state, stagingNotice: VIEW_DELETE_NOTICE };
       const saved = composeProjection({
         id: view.id,
         title: view.title,
@@ -1142,6 +1175,7 @@ const transition = (
         redoStack: [],
         commitDiagnostics: null,
         commitNotice: null,
+        stagingNotice: null,
       };
     }
     case "changeset.discarded": {
@@ -1170,6 +1204,7 @@ const transition = (
       return {
         ...state,
         pendingChangeset: restage(state.pendingChangeset, state.model, next),
+        stagingNotice: null,
         undoStack: [...state.undoStack, state.pendingChangeset],
         redoStack: [],
         // Diagnostics point at rows by index, so a shorter list mis-attributes them.
@@ -1184,6 +1219,7 @@ const transition = (
       return {
         ...state,
         pendingChangeset: EMPTY_CHANGESET,
+        stagingNotice: null,
         undoStack: empty
           ? state.undoStack
           : [...state.undoStack, state.pendingChangeset],
@@ -1199,6 +1235,7 @@ const transition = (
       return {
         ...state,
         pendingChangeset: restored,
+        stagingNotice: null,
         undoStack: state.undoStack.slice(0, -1),
         redoStack: [...state.redoStack, state.pendingChangeset],
         commitDiagnostics: null,
@@ -1212,6 +1249,7 @@ const transition = (
       return {
         ...state,
         pendingChangeset: restored,
+        stagingNotice: null,
         redoStack: state.redoStack.slice(0, -1),
         undoStack: [...state.undoStack, state.pendingChangeset],
         commitDiagnostics: null,
@@ -1231,6 +1269,7 @@ const transition = (
         commitStatus: "idle",
         commitDiagnostics: null,
         commitNotice: action.documents,
+        stagingNotice: null,
         landedViews: action.documents,
       };
     case "apply.failed":
@@ -1268,7 +1307,8 @@ export function visualAppReducer(
   if (state.lifecycle === "closed") return state;
   const next = transition(state, action);
   if (next === state) return state;
-  return { ...next, composerEnabled: composerOpen(next) };
+  return { ...next, composerEnabled: composerOpen(next),
+    stagingNotice: next.activeView === state.activeView ? next.stagingNotice : null };
 }
 
 /** Everything the reviewer can ask the session to do. */

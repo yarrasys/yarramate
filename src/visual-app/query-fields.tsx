@@ -87,7 +87,7 @@ export function useEditedFields<T extends object>(persisted: T, source: object |
     edited.current = { ...edited.current, [key]: value }
     redraw(value => value + 1)
   }
-  return { fields: read(persisted), read, edit }
+  return { fields: read(persisted), owned: previous.current.owner === owner ? edited.current : {}, read, edit }
 }
 
 const LIFECYCLE_STATUSES: readonly LifecycleStatus[] = [

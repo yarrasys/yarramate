@@ -1,3 +1,4 @@
+import { pendingViewOf, type ViewEdit } from "./state.js";
 import {
   filteredSubjectCount,
   GraphCanvas,
@@ -512,7 +513,7 @@ const DiagramWorkspace = ({
   readonly onToggleBottomPanel: () => void;
   readonly onSelectBottomTab: (tab: BottomPanelTabId) => void;
   readonly onApplyFilter: (query: ProjectionQuery) => void;
-  readonly onStageView: (operation: VisualViewOperation) => void;
+  readonly onStageView: (operation: VisualViewOperation, edit?: ViewEdit) => boolean;
   /**
    * A viewer, not an author (#298, ADR 0117). The canvas still selects,
    * filters and navigates; everything that stages - the Add-subject opener,
@@ -836,9 +837,9 @@ const DiagramWorkspace = ({
             )}
           </div>
         )}
-        {state.layoutNotice === null ? null : (
+        {state.stagingNotice === null && state.layoutNotice === null ? null : (
           <div className="layout-notice-pill" role="status">
-            <span>{state.layoutNotice}</span>
+            <span>{state.stagingNotice ?? state.layoutNotice}</span>
           </div>
         )}
         {waiting === null ? null : <p className="waiting">{waiting}</p>}
@@ -852,6 +853,7 @@ const DiagramWorkspace = ({
         nodes={state.model?.graph.nodes ?? []}
         activeFilter={state.activeFilter}
         view={view}
+        pendingView={pendingViewOf(state.pendingChangeset.viewOperations, view?.path)}
         open={bottomPanel.open}
         tab={bottomPanel.tab}
         showLifecycle={showLifecycle}
@@ -3185,11 +3187,11 @@ export const App = ({
           confirmLabel="Rename"
           cancelLabel="Cancel"
           onConfirm={(title) => {
-            stageViewChange({
+            const accepted = stageViewChange({
               op: "write-view",
               ...renameView(pendingViewRename, title),
-            });
-            dispatchWorkspace({ type: "viewRename.dismissed" });
+            }, base => ({ ...base, presentation: { ...base.presentation, title } }));
+            if (accepted) dispatchWorkspace({ type: "viewRename.dismissed" });
           }}
           onCancel={() => dispatchWorkspace({ type: "viewRename.dismissed" })}
         />

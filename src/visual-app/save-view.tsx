@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { sameQuery } from "./query-panel.js";
+import type { ViewEdit } from "./state.js";
 import { useEditedFields } from "./query-fields.js";
 import type { LayoutDirection } from "../layout-direction.js";
 import type { LayoutMode } from "../layout-mode.js";
@@ -39,7 +41,7 @@ export interface SaveViewDialogProps {
   readonly folder: string | undefined;
   readonly onClose: () => void;
   /** Stages the write. Nothing is on disk until the changeset is committed. */
-  readonly onStage: (operation: VisualViewOperation) => void;
+  readonly onStage: (operation: VisualViewOperation, edit?: ViewEdit) => boolean | void;
 }
 
 export interface BuildPayloadParams {
@@ -159,6 +161,7 @@ interface SaveViewFormProps {
     id: string | undefined,
     title: string,
     description: string,
+    owned: Partial<{ title: string; description: string }>,
   ) => void;
   readonly onCancel: () => void;
 }
@@ -176,7 +179,7 @@ function SaveViewForm({
   onSubmit,
   onCancel,
 }: SaveViewFormProps) {
-  const { fields: { title, description }, edit } = useEditedFields(
+  const { fields: { title, description }, owned, edit } = useEditedFields(
     { title: activeView?.title ?? "", description: activeView?.description ?? "" },
     activeView,
   );
@@ -219,6 +222,7 @@ function SaveViewForm({
               overwriteDropsFolder ? undefined : activeView?.id,
               title,
               description,
+              owned,
             );
           }}
         >
@@ -264,7 +268,7 @@ function SaveViewForm({
               disabled={incomplete}
               onClick={() => {
                 if (incomplete) return;
-                onSubmit(undefined, title, description);
+                onSubmit(undefined, title, description, owned);
               }}
             >
               Save As New
@@ -317,8 +321,9 @@ export function SaveViewDialog({
     id: string | undefined,
     title: string,
     description: string,
+    owned: Partial<{ title: string; description: string }>,
   ) => {
-    onStage(
+    return onStage(
       buildPayload({
         id,
         taken: new Set(views.map((view) => view.id)),
@@ -343,7 +348,19 @@ export function SaveViewDialog({
         showOwnership,
         showKindLabels,
       }),
-    );
+      id === undefined ? undefined : (base, saved) => composeProjection({
+        id: base.id,
+        title: Object.hasOwn(owned, "title") ? owned.title! : base.presentation?.title ?? "",
+        description: Object.hasOwn(owned, "description") ? owned.description! : base.presentation?.description ?? "",
+        // A plain save keeps its existing query serialization. A pending query
+        // is retained only when the canvas has no different query intent.
+        query: base === saved || !sameQuery(query ?? {}, saved.query) ? query ?? {} : base.query,
+        presentation: {
+          ...base.presentation, layout, direction,
+          showLifecycle, showEvidence, showOwnership, showKindLabels,
+        },
+      }),
+    ) !== false;
   };
 
   if (!open) return null;
@@ -355,9 +372,8 @@ export function SaveViewDialog({
         key={activeViewId}
         activeView={activeView}
         presetFolder={folder}
-        onSubmit={(id, title, description) => {
-          submit(id, title, description);
-          onClose();
+        onSubmit={(id, title, description, owned) => {
+          if (submit(id, title, description, owned)) onClose();
         }}
         onCancel={onClose}
       />

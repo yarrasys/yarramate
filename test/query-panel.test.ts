@@ -697,7 +697,7 @@ describe('a debounced query belongs to its current panel and query (#735 B2/B3)'
           find(render(), e => e.type === 'button' && e.props?.children === 'Stage view change')!.props!.onClick!()
           expect(onStage).toHaveBeenCalledWith(expect.objectContaining({ projection: expect.objectContaining({
             query: { ...saved.query, kindMatching: 'exact' },
-          }) }))
+          }) }), expect.any(Function))
         } else {
           onApply = newerApply
           render()
