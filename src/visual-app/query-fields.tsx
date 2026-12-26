@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { LifecycleStatus, ProjectionQuery } from '../projection.js'
 
 /**
@@ -53,6 +53,41 @@ export const EMPTY_FIELDS: QueryFields = {
   kindMatching: '',
   relationships: '',
   isolatedConcepts: '',
+}
+
+/**
+ * Editor forms own only the controls the reviewer edited (#736). Key presence
+ * keeps an intentional empty value. A new persisted source acknowledges a key
+ * only when it says the same value; Apply and Stage are not acknowledgements.
+ * The live reader lets a queued Apply see keys retired since it was queued.
+ */
+export function useEditedFields<T extends object>(persisted: T, source: object | null, owner?: string) {
+  const edited = useRef<Partial<T>>({})
+  const previous = useRef({ source, owner })
+  const [, redraw] = useState(0)
+  useLayoutEffect(() => {
+    const before = previous.current
+    previous.current = { source, owner }
+    let remaining = edited.current
+    if (before.owner !== owner) remaining = {}
+    else if (before.source !== source) {
+      for (const key of Object.keys(edited.current) as (keyof T)[]) {
+        if (JSON.stringify(edited.current[key]) !== JSON.stringify(persisted[key])) continue
+        if (remaining === edited.current) remaining = { ...edited.current }
+        delete remaining[key]
+      }
+    }
+    if (remaining !== edited.current) {
+      edited.current = remaining
+      redraw(value => value + 1)
+    }
+  }, [source, owner])
+  const read = (base: T): T => ({ ...base, ...(previous.current.owner === owner ? edited.current : {}) })
+  const edit = <K extends keyof T>(key: K, value: T[K]): void => {
+    edited.current = { ...edited.current, [key]: value }
+    redraw(value => value + 1)
+  }
+  return { fields: read(persisted), read, edit }
 }
 
 const LIFECYCLE_STATUSES: readonly LifecycleStatus[] = [

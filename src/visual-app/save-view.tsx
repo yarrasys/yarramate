@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useEditedFields } from "./query-fields.js";
 import type { LayoutDirection } from "../layout-direction.js";
 import type { LayoutMode } from "../layout-mode.js";
 import type { ProjectionDefinition, ProjectionQuery } from "../projection.js";
@@ -165,11 +166,9 @@ interface SaveViewFormProps {
 /**
  * The fields, mounted only while the panel is open.
  *
- * Seeding lives in `useState` initialisers rather than in an effect keyed on
- * openness, because the seed is caused by the panel opening and not by a
- * render. Mounting it fresh each time is what makes "open it and press Save"
- * an overwrite of the active view with nothing retyped, and closing it
- * discard a half-typed name that was never workspace state.
+ * Untouched values follow the persisted view; focus holds only their display.
+ * Edited values stay local (#736). Mounting fresh when the form opens or changes view discards
+ * the previous owner's half-typed text without making it workspace state.
  */
 function SaveViewForm({
   activeView,
@@ -177,12 +176,28 @@ function SaveViewForm({
   onSubmit,
   onCancel,
 }: SaveViewFormProps) {
-  const [title, setTitle] = useState(activeView?.title ?? "");
-  const [description, setDescription] = useState(activeView?.description ?? "");
+  const { fields: { title, description }, edit } = useEditedFields(
+    { title: activeView?.title ?? "", description: activeView?.description ?? "" },
+    activeView,
+  );
+
+  // Focus holds only the displayed text. It is not edit ownership: an
+  // untouched focused field still submits the latest persisted value.
+  const [focused, setFocused] = useState<{ readonly key: "title" | "description"; readonly value: string } | null>(null);
+  const displayed = (key: "title" | "description") =>
+    focused?.key === key ? focused.value : key === "title" ? title : description;
+  const change = (key: "title" | "description", value: string) => {
+    edit(key, value);
+    setFocused(current => current?.key === key ? { key, value } : current);
+  };
+  const blur = (key: "title" | "description") =>
+    setFocused(current => current?.key === key ? null : current);
 
   // `title` and `description` are both required `nonEmptyText` in
   // `viewSavePayload`, so the form refuses exactly what the server would
   // reject rather than sending a save that can only come back as a fault.
+  // Validate these effective values here: native required validation would
+  // inspect the held display instead of the value this form will stage.
   const incomplete = title.trim() === "" || description.trim() === "";
   // A folder preset means the opener asked for a NEW view in that folder, and
   // an overwrite is the one action that would ignore it (see the prop).
@@ -193,6 +208,7 @@ function SaveViewForm({
       <div id="save-view-panel-body" className="save-view-panel-body">
         <form
           className="save-view-form"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             if (incomplete) return;
@@ -211,8 +227,10 @@ function SaveViewForm({
             <input
               id="save-view-title"
               type="text"
-              value={title}
-              onChange={(event) => setTitle(event.currentTarget.value)}
+              value={displayed("title")}
+              onFocus={event => setFocused({ key: "title", value: event.currentTarget.value })}
+              onBlur={() => blur("title")}
+              onChange={event => change("title", event.currentTarget.value)}
               required
             />
           </div>
@@ -220,8 +238,10 @@ function SaveViewForm({
             <label htmlFor="save-view-description">Description</label>
             <textarea
               id="save-view-description"
-              value={description}
-              onChange={(event) => setDescription(event.currentTarget.value)}
+              value={displayed("description")}
+              onFocus={event => setFocused({ key: "description", value: event.currentTarget.value })}
+              onBlur={() => blur("description")}
+              onChange={event => change("description", event.currentTarget.value)}
               required
             />
           </div>

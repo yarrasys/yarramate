@@ -35,6 +35,7 @@
     "test/visual-shell-box.test.ts",
     "test/visual-panes-persist.test.ts",
     "test/query-panel.test.ts",
+    "test/form-ownership.test.ts",
     "test/save-view.test.ts",
     "test/graph-canvas-layout.test.ts",
     "test/graph-canvas-record.test.ts",

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### View forms retain edited query fields and Save metadata (#736, part A)
+
+**fix:** the View query form, document preview, queued Apply and Stage take
+incoming persisted values for the 13 query fields the reviewer has not edited.
+Edited query fields keep their intent, including an empty list or cleared choice,
+until a persisted value acknowledges it. Apply and Stage do not acknowledge
+it. The Save form follows the same rule for Title and Description, so editing
+one cannot silently restore an older value of the other. Navigation discards
+the query form's local ownership; closing the Save form discards its own.
+A Save field with focus keeps the text on screen; typing edits that text. An
+untouched field adopts the latest value after focus stays elsewhere through
+the next render. A script that moves focus out and back in one call keeps the
+displayed text. Focus alone is not an edit: an untouched field submits the
+latest persisted value even while its older text is displayed.
+Presentation toggles still follow the local canvas, as before.
+
+Staged view rows still replace by path; this is not the staging fix for #736.
+A refresh or model commit still re-asks the saved query while an unsaved query
+edit remains in the form (#722).
+
 ### View switches wait for the incoming picture (#727)
 
 **fix:** a view switch keeps the old coherent picture until the first operation
