@@ -1939,7 +1939,7 @@ describe('a view switch withholds paint, not places (#727)', () => {
     } finally { cy.destroy(); vi.useRealTimers() }
   })
 
-  it('a switch bound reveals in the standing viewport; the current landing frames later', async () => {
+  it('a switch timeout reveals without reframing; controls and quick-filter changes can reframe before landing', async () => {
     vi.useFakeTimers()
     const e = engine(), cy = canvas(), w = world(cy)
     try {
@@ -1951,25 +1951,36 @@ describe('a view switch withholds paint, not places (#727)', () => {
       vi.advanceTimersByTime(REVEAL_AFTER_MS)
       expect(cy.elements('.picture-waiting').empty()).toBe(true)
       expect({ pan: cy.pan(), zoom: cy.zoom() }).toEqual(before)
+      expect(fitVisible(cy)).toBe(true)
+      const fitted = { pan: cy.pan(), zoom: cy.zoom() }
+      expect(fitted).not.toEqual(before)
+      w.state.quick = 'a'; w.filter()
+      expect(fitVisible(cy)).toBe(true)
+      expect({ pan: cy.pan(), zoom: cy.zoom() }).not.toEqual(fitted)
+      expect(e.asked).toHaveLength(1)
       e.asked[0]!.resolve(); await run
-      expect({ pan: cy.pan(), zoom: cy.zoom() }).not.toEqual(before)
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
     } finally { cy.destroy(); vi.useRealTimers() }
   })
 
-  it('an ordinary empty run neither owns a switch wait nor supersedes an outstanding placement', async () => {
+  it('an ordinary empty run ends its rebuild wait without superseding the outstanding placement', async () => {
+    vi.useFakeTimers()
     const e = engine(), cy = canvas(), w = world(cy)
     try {
       w.open(FLAT); await w.lay()
+      const base = vi.getTimerCount()
       const before = cy.getElementById('a').position().x
       e.hold.on = true; e.hold.shift = 500
-      const old = w.lay(), calls = e.hold.calls
+      const old = w.refresh(FLAT), calls = e.hold.calls
+      expect(vi.getTimerCount() - base).toBe(1)
       w.state.quick = 'zzzz'; w.filter()
       await w.lay()
       expect(e.hold.calls).toBe(calls)
       expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(0)
       e.asked[0]!.resolve(); await old
       expect(cy.getElementById('a').position().x).toBe(before + 500)
-    } finally { cy.destroy() }
+    } finally { cy.destroy(); vi.useRealTimers() }
   })
 
   it('keeps one bounded wait through replacement and reveals on failure or an empty target', async () => {

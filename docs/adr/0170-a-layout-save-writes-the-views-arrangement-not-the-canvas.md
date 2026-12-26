@@ -366,8 +366,8 @@ ownership until release, as before. This adds no input queue or save guard.
 
 The owner accepted a blank for the layout time. The existing 3000 ms bound and
 ordinary layout-error path still fail open, revealing what is there if the
-layout never finishes. After the bound, the viewport stays where it was until
-the landing frames it. This is not an indefinite blank or a new loading cue.
+layout never finishes. The timeout reveals the current picture without reframing it. Normal
+viewport controls and quick-filter changes can reframe it before the layout lands. This is not an indefinite blank or a new loading cue.
 No public API, protocol, schema or sidecar key changes.
 
 An empty layout collection ends an ordinary wait as before. It ends a switch
