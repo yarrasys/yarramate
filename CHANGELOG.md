@@ -10,9 +10,14 @@ latest layout has placed, pinned and framed it. Incoming nodes and edges take
 no pointer input, and Export PNG produces no image during that wait. A rail
 fold still updates the requested picture without anchoring to a stale place.
 The existing 3 s bound and layout-error behavior remain fail-open: they reveal
-what is there if placement does not finish. No save is sent by waiting.
+what is there if placement does not finish. After the bound, the viewport
+stays where it was until the landing frames it. No save is sent by waiting.
 First open, ordinary refreshes, folds, query edits, quick filters and drags
 retain their existing behavior outside a view switch.
+An empty intermediate run keeps the wait while the destination answer is out
+or a quick filter hides its structural members. An answered empty destination
+ends cleanly. Before any scene change, a missing filter answer keeps the old
+picture; this adds no structural-answer timeout.
 This also closes the window 1.52.0 documented, in which a container cut away
 by an exclusion could sit on its detached part until the layout landed.
 

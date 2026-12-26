@@ -1806,7 +1806,12 @@ async function runLayout(
   const cy: Core = 'elements' in eles ? eles : eles.cy()
   const collection = 'elements' in eles ? eles.elements() : eles
   if (collection.nodes().empty()) {
-    // Nothing is drawn, so no run follows to end what a rebuild left waiting (#726).
+    // An empty intermediate picture is not an empty destination (#727): its
+    // answer may still be out, or the quick filter may hide its members.
+    const waiting = cy.scratch(REBUILT) as Rebuilt | undefined
+    const members = viewNodeIds(cy)
+    if (waiting?.picture && (waiting.hold() || (members === null ? cy.nodes().nonempty() : members.size > 0))) return
+    // Outside a switch, or for a settled empty destination, no run follows (#726).
     endWait(cy)
     return
   }

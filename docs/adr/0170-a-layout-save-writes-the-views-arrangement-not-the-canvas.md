@@ -366,5 +366,18 @@ ownership until release, as before. This adds no input queue or save guard.
 
 The owner accepted a blank for the layout time. The existing 3000 ms bound and
 ordinary layout-error path still fail open, revealing what is there if the
-layout never finishes. This is not an indefinite blank or a new loading cue.
+layout never finishes. After the bound, the viewport stays where it was until
+the landing frames it. This is not an indefinite blank or a new loading cue.
 No public API, protocol, schema or sidecar key changes.
+
+An empty layout collection ends an ordinary wait as before. It ends a switch
+paint wait only after the destination has answered and its structural picture
+has no members. The existing view-members set is computed before quick-filter
+narrowing: a temporary zero-visible Direction run still belongs to the switch.
+No extra fact or generation advancement is needed. The next valid landing
+ends the wait; a real empty destination, the bound, an error or destruction
+also ends it. A newer scene replacement carries the mode into its existing
+replacement wait. No empty run supersedes an outstanding placement.
+
+Before the first scene change only an arm exists, so a missing structural
+answer keeps the old coherent picture. This introduces no host-answer timeout.

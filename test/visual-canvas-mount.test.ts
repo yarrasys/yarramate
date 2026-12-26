@@ -116,8 +116,16 @@ it('mounted switches wait before scene mutation, preserve physical marks, and sc
   let appHooks = new Hooks()
   const outer = new Hooks(), drawing = new Hooks()
   let presentation: any = {}
+  let changeDirection: (direction: 'top-down' | 'left-right') => void
   const render = async () => {
     const tree = appHooks.render(() => App({ host: { open: () => () => {}, send() {} }, decorations }))
+    const commands = (value: any): void => {
+      if (!value || typeof value !== 'object') return
+      if (Array.isArray(value)) { value.forEach(commands); return }
+      if (value.props?.onDirectionChange) changeDirection = value.props.onDirectionChange
+      commands(value.props?.children)
+    }
+    commands(tree)
     renderToStaticMarkup(tree)
     const element = outer.render(() => actualCanvas.GraphCanvas({ ...canvasProps, ...presentation })) as ReactElement<any>
     const drawn = drawing.render(() => (element.type as (props: any) => ReactElement)(element.props))
@@ -152,6 +160,56 @@ it('mounted switches wait before scene mutation, preserve physical marks, and sc
       expect(cy!.getElementById('part').hasClass('selected')).toBe(true)
     }
     marks()
+    // The new tree can exclude every old match before its own answer arrives.
+    holdLayout = true
+    state = { ...state, activeView: 'opposite' }
+    await render()
+    state = { ...state, activeFilter: { ...state.activeFilter!,
+      query: { subjects: ['sibling'], exclude: ['part', 'other'], relationships: 'between' } } }
+    await render()
+    expect(cy!.nodes(':visible').empty()).toBe(true)
+    expect(cy!.elements('.picture-waiting').nonempty()).toBe(true)
+    state = { ...state, activeFilter: { ...state.activeFilter!,
+      matchedIds: ['sibling'], picture: { viewId: 'opposite', own: true } } }
+    await render()
+    expect(cy!.getElementById('sibling').visible()).toBe(true)
+    expect(answers.length).toBeGreaterThan(0)
+    expect(cy!.getElementById('sibling').hasClass('picture-waiting')).toBe(true)
+    holdLayout = false
+    answers.splice(0).forEach(answer => answer())
+    await new Promise(resolve => setTimeout(resolve, 0))
+    state = { ...state, activeView: 'v', activeFilter: { ...state.activeFilter!,
+      query: { subjects: ['part', 'other'], relationships: 'between' },
+      matchedIds: ['part', 'other'], picture: { viewId: 'v', own: true } } }
+    await render()
+    // Direction while a quick filter hides everything is not an empty destination.
+    holdLayout = true
+    state = { ...state, activeView: 'pending', activeFilter: { ...state.activeFilter!,
+      matchedIds: ['part', 'other'], picture: { viewId: 'pending', own: true } } }
+    await render()
+    state = { ...state, quickFilterText: 'zzzz' }
+    await render()
+    const callsBeforeEmpty = layoutCalls
+    changeDirection!('left-right')
+    await render()
+    expect(canvasProps.direction).toBe('left-right')
+    expect(layoutCalls).toBe(callsBeforeEmpty)
+    expect(cy!.elements('.picture-waiting').nonempty()).toBe(true)
+    state = { ...state, quickFilterText: '' }
+    await render()
+    expect(answers.length).toBe(2)
+    expect(cy!.nodes(':visible').map(node => node.hasClass('picture-waiting')).every(Boolean)).toBe(true)
+    answers.shift()!()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(cy!.elements('.picture-waiting').nonempty()).toBe(true)
+    holdLayout = false
+    answers.splice(0).forEach(answer => answer())
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(cy!.elements('.picture-waiting').empty()).toBe(true)
+    changeDirection!('top-down')
+    state = { ...state, activeView: 'v', activeFilter: { ...state.activeFilter!,
+      matchedIds: ['part', 'other'], picture: { viewId: 'v', own: true } } }
+    await render()
     // Isolate each pre-answer presentation effect with the same props the
     // shell supplies: nesting replaces elements; folding uses its own effect.
     for (const [view, incoming] of [['structure', { nesting: ['assignment'] }], ['folds', { folded: new Set(['middle']) }]] as const) {
@@ -160,6 +218,9 @@ it('mounted switches wait before scene mutation, preserve physical marks, and sc
       presentation = incoming
       await render()
       expect(cy!.elements().map(ele => ele.hasClass('picture-waiting')).every(Boolean)).toBe(true)
+      answers.splice(0).forEach(answer => answer())
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(cy!.elements('.picture-waiting').nonempty()).toBe(true)
       state = { ...state, activeFilter: { ...state.activeFilter!, matchedIds: ['part', 'other'], picture: { viewId: view, own: true } } }
       await render()
       holdLayout = false
@@ -182,6 +243,22 @@ it('mounted switches wait before scene mutation, preserve physical marks, and sc
     answers.splice(0).forEach(answer => answer())
     await new Promise(resolve => setTimeout(resolve, 0))
     state = { ...state, activeView: 'v', activeFilter: { ...state.activeFilter!, matchedIds: ['part', 'other'], picture: { viewId: 'v', own: true } } }
+    await render()
+    // An unowned query returning to All subjects is a mounted destination switch.
+    const namedFilter = state.activeFilter!
+    state = { ...state, activeView: '', activeFilter: { ...state.activeFilter!,
+      matchedIds: ['part'], picture: { viewId: '', own: false } } }
+    await render()
+    holdLayout = true
+    state = { ...state, activeFilter: null }
+    await render()
+    expect(cy!.elements('.picture-waiting').nonempty()).toBe(true)
+    holdLayout = false
+    answers.splice(0).forEach(answer => answer())
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(cy!.elements('.picture-waiting').empty()).toBe(true)
+    state = { ...state, activeView: 'v', activeFilter: { ...namedFilter, query: { subjects: ['part', 'other'], relationships: 'between' },
+      matchedIds: ['part', 'other'], picture: { viewId: 'v', own: true } } }
     await render()
     // Changing the selected view alone keeps the coherent old picture. The
     // answer is the first mutation here; its nodes and edges take no input.

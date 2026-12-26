@@ -1758,6 +1758,11 @@ describe('a view switch withholds paint, not places (#727)', () => {
     expect(unplacedIds(cy)).toEqual([])
     expect(cy.elements().map(ele => ele.hasClass('picture-waiting')).every(Boolean)).toBe(true)
     expect(cy.nodes().every(node => node.style('events') === 'no')).toBe(true)
+    const edge = cy.getElementById('ab')
+    expect(edge.style('line-opacity')).toBe('0')
+    expect(edge.style('text-opacity')).toBe('0')
+    expect(edge.style('source-arrow-shape')).toBe('none')
+    expect(edge.style('target-arrow-shape')).toBe('none')
     expect(painted(cy).length).toBe(0)
     expect(drawnPicture(cy, () => 'wrong image')).toBeNull()
     const viewport = { pan: cy.pan(), zoom: cy.zoom() }
@@ -1820,6 +1825,151 @@ describe('a view switch withholds paint, not places (#727)', () => {
     expect(frames).toBe(1)
     expect(cy.elements('.picture-waiting').empty()).toBe(true)
     cy.destroy()
+  })
+
+  it('keeps a switch wait across an empty old intersection until the destination answers', async () => {
+    vi.useFakeTimers()
+    const e = engine(), cy = canvas(), w = world(cy), pending = { on: false }
+    try {
+      w.open(FLAT, () => pending.on); await w.lay()
+      const base = vi.getTimerCount(), calls = e.hold.calls
+      pending.on = true
+      startPictureWait(cy)
+      w.state.matched = []; w.filter()
+      await w.refresh(FLAT)
+      expect(e.hold.calls).toBe(calls)
+      expect(cy.elements('.picture-waiting').nonempty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(1)
+      pending.on = false; e.hold.on = true
+      const run = w.answer(['a'])
+      expect(painted(cy).length).toBe(0)
+      e.asked[0]!.resolve(); await run
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(0)
+    } finally { cy.destroy(); vi.useRealTimers() }
+  })
+
+  it.each([{ matched: null }, { matched: IDS }])('keeps switch ownership across a zero-visible Direction run, with members $matched', async ({ matched }) => {
+    vi.useFakeTimers()
+    const e = engine(), cy = canvas(), w = world(cy)
+    try {
+      w.open(FLAT); w.state.matched = matched; w.filter()
+      w.arrangements.hosted('A', { positions: { a: { x: 901, y: 703 } }, routes: undefined, folds: undefined }, () => false)
+      await w.lay()
+      const base = vi.getTimerCount()
+      e.hold.on = true; startPictureWait(cy)
+      const old = w.lay(), calls = e.hold.calls
+      w.state.quick = 'zzzz'; w.filter()
+      await relayoutVisible(cy, 'left-right', 'layered', true, arrangementTicket(cy, w.arrangements, A, w.state.quick))
+      expect(e.hold.calls).toBe(calls)
+      expect(cy.elements('.picture-waiting').nonempty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(1)
+      w.state.quick = ''; w.filter()
+      const current = w.lay()
+      expect(painted(cy).length).toBe(0)
+      expect(drawnPicture(cy, () => 'wrong image')).toBeNull()
+      e.asked[0]!.resolve(); await old
+      expect(painted(cy).length).toBe(0)
+      e.asked[1]!.resolve(); await current
+      expect(cy.getElementById('a').position()).toEqual({ x: 901, y: 703 })
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(0)
+    } finally { cy.destroy(); vi.useRealTimers() }
+  })
+
+  it.each(['landing', 'bound'] as const)('a switch left quick-filtered to nothing ends by its %s without another timer', async (exit) => {
+    vi.useFakeTimers()
+    const e = engine(), cy = canvas(), w = world(cy)
+    try {
+      w.open(FLAT); await w.lay()
+      const base = vi.getTimerCount()
+      e.hold.on = true; startPictureWait(cy)
+      const run = w.lay()
+      w.state.quick = 'zzzz'; w.filter()
+      await relayoutVisible(cy, 'left-right', 'layered', true)
+      expect(cy.elements('.picture-waiting').nonempty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(1)
+      if (exit === 'bound') vi.advanceTimersByTime(REVEAL_AFTER_MS)
+      else { e.asked[0]!.resolve(); await run }
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(0)
+      w.state.quick = ''; w.filter()
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect(painted(cy).length).toBe(IDS.length)
+      if (exit === 'bound') { e.asked[0]!.resolve(); await run }
+    } finally { cy.destroy(); vi.useRealTimers() }
+  })
+
+  it('an empty run after the switch landed cannot re-arm its paint wait', async () => {
+    vi.useFakeTimers()
+    const e = engine(), cy = canvas(), w = world(cy)
+    try {
+      w.open(FLAT); await w.lay()
+      const base = vi.getTimerCount()
+      startPictureWait(cy); await w.lay()
+      const before = at(cy)
+      w.state.quick = 'zzzz'; w.filter()
+      await relayoutVisible(cy, 'left-right', 'layered', true)
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(0)
+      w.state.quick = ''; w.filter()
+      expect(at(cy)).toEqual(before)
+      expect(painted(cy).length).toBe(IDS.length)
+    } finally { cy.destroy(); vi.useRealTimers() }
+  })
+
+  it('a structurally empty answer ends the switch despite a zero-visible Direction run', async () => {
+    vi.useFakeTimers()
+    engine()
+    const cy = canvas(), w = world(cy), pending = { on: false }
+    try {
+      w.open(FLAT, () => pending.on); await w.lay()
+      const base = vi.getTimerCount()
+      pending.on = true; startPictureWait(cy)
+      w.state.quick = 'zzzz'; w.filter()
+      await relayoutVisible(cy, 'left-right', 'layered', true)
+      expect(vi.getTimerCount() - base).toBe(1)
+      pending.on = false
+      await w.answer([])
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(0)
+      await relayoutVisible(cy, 'top-down', 'layered', true)
+      expect(vi.getTimerCount() - base).toBe(0)
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+    } finally { cy.destroy(); vi.useRealTimers() }
+  })
+
+  it('a switch bound reveals in the standing viewport; the current landing frames later', async () => {
+    vi.useFakeTimers()
+    const e = engine(), cy = canvas(), w = world(cy)
+    try {
+      w.open(FLAT); await w.lay()
+      cy.zoom(1.75); cy.pan({ x: 123, y: -45 })
+      const before = { pan: cy.pan(), zoom: cy.zoom() }
+      e.hold.on = true; startPictureWait(cy)
+      const run = w.lay()
+      vi.advanceTimersByTime(REVEAL_AFTER_MS)
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect({ pan: cy.pan(), zoom: cy.zoom() }).toEqual(before)
+      e.asked[0]!.resolve(); await run
+      expect({ pan: cy.pan(), zoom: cy.zoom() }).not.toEqual(before)
+    } finally { cy.destroy(); vi.useRealTimers() }
+  })
+
+  it('an ordinary empty run neither owns a switch wait nor supersedes an outstanding placement', async () => {
+    const e = engine(), cy = canvas(), w = world(cy)
+    try {
+      w.open(FLAT); await w.lay()
+      const before = cy.getElementById('a').position().x
+      e.hold.on = true; e.hold.shift = 500
+      const old = w.lay(), calls = e.hold.calls
+      w.state.quick = 'zzzz'; w.filter()
+      await w.lay()
+      expect(e.hold.calls).toBe(calls)
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      e.asked[0]!.resolve(); await old
+      expect(cy.getElementById('a').position().x).toBe(before + 500)
+    } finally { cy.destroy() }
   })
 
   it('keeps one bounded wait through replacement and reveals on failure or an empty target', async () => {

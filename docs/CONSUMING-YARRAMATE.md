@@ -122,7 +122,13 @@ including a newly standalone box whose carried centre overlaps its detached
 part. Incoming nodes and edges take no pointer input and Export PNG gives no
 image. A rail fold is applied without a stale screen anchor. The existing 3 s
 bound and ordinary layout error reveal what is there if placement does not
-finish. This sends no layout save and adds no condition to saveLayout(), which
+finish. After the bound, the viewport stays where it was until the landing
+frames it. An empty intermediate run does not reveal the incoming picture while its
+structural answer is pending or its quick filter temporarily hides all its
+members. A genuinely empty answered destination ends the wait. If no scene
+change has started, a missing structural answer keeps the old picture; there
+is no additional host-answer timeout.
+This sends no layout save and adds no condition to saveLayout(), which
 continues to save the arrangement record. First open and ordinary refresh,
 fold, query, quick-filter and drag behavior outside a switch are unchanged.
 
