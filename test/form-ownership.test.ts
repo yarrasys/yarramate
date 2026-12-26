@@ -287,14 +287,19 @@ const saveForm = async (description = 'Original description') => {
   const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
   let view = { ...savedView({ subjects: ['a'] }), description }
   const onStage = vi.fn()
+  let formKey: string | null = null
   const render = () => {
     const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id, query: view.query,
       layout: 'layered', direction: 'top-down', ...badges, open: true, folder: undefined, onStage, onClose() {} })
+    formKey = outer.props.children.key
     return h.render(() => outer.props.children.type(outer.props.children.props))
   }
   const input = (key: 'title' | 'description') => find(render(), e => e.props?.id === 'save-view-' + key)
   render()
   return { input, onStage,
+    key() { render(); return formKey },
+    navigate(id: string) { view = { ...view, id }; render() },
+    actions: () => ['Save', 'Save As New'].map(name => find(render(), e => e.type === 'button' && e.props.children === name).props.disabled),
     incoming(key: 'title' | 'description', value: string) { view = { ...view, [key]: value }; render() },
     focus(key: 'title' | 'description') { const field = input(key); field.props.onFocus({ currentTarget: { value: field.props.value } }) },
     blur(key: 'title' | 'description') { input(key).props.onBlur() },
@@ -362,6 +367,23 @@ it('validation uses effective metadata when the unowned focused Description stil
   p.focus('description'); p.incoming('description', 'Peer supplied the description')
   expect(p.input('description').props.value).toBe('')
   expect(p.form().props.noValidate).toBe(true)
+  expect(p.actions()).toEqual([false, false])
   p.submit()
   expect(p.onStage.mock.lastCall![0].projection.presentation.description).toBe('Peer supplied the description')
+})
+
+it('a held nonempty Description cannot enable saving an empty effective value', async () => {
+  const p = await saveForm()
+  p.focus('description'); p.incoming('description', '')
+  expect(p.input('description').props.value).toBe('Original description')
+  expect(p.actions()).toEqual([true, true])
+  p.submit(); p.copy()
+  expect(p.onStage).not.toHaveBeenCalled()
+})
+
+it('the Save form is keyed by the active view, so navigation remounts its local state', async () => {
+  const p = await saveForm()
+  expect(p.key()).toBe('v')
+  p.navigate('other')
+  expect(p.key()).toBe('other')
 })

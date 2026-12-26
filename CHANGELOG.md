@@ -11,8 +11,10 @@ until a persisted value acknowledges it. Apply and Stage do not acknowledge
 it. The Save form follows the same rule for Title and Description, so editing
 one cannot silently restore an older value of the other. Navigation discards
 the query form's local ownership; closing the Save form discards its own.
-A Save field with focus keeps the text on screen until it loses focus; typing
-edits that text. Focus alone is not an edit: an untouched field submits the
+A Save field with focus keeps the text on screen; typing edits that text. An
+untouched field adopts the latest value after focus stays elsewhere through
+the next render. A script that moves focus out and back in one call keeps the
+displayed text. Focus alone is not an edit: an untouched field submits the
 latest persisted value even while its older text is displayed.
 Presentation toggles still follow the local canvas, as before.
 
