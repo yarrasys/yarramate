@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 
 export interface PromptDialogProps {
+  readonly notice?: string | null;
   readonly title: string;
   readonly label: string;
   readonly initialValue: string;
@@ -25,6 +26,7 @@ export interface PromptDialogProps {
  * closing the dialog is what discards it.
  */
 export function PromptDialog({
+  notice,
   title,
   label,
   initialValue,
@@ -68,6 +70,7 @@ export function PromptDialog({
               if (event.key === "Escape") onCancel();
             }}
           />
+          {notice == null ? null : <p role="status" className="view-staging-notice">{notice}</p>}
           <div className="confirm-dialog-actions">
             <button type="button" onClick={onCancel}>
               {cancelLabel}

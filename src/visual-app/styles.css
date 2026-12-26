@@ -3414,3 +3414,17 @@ a.brand:focus-visible {
 .subject-form-field input[aria-invalid='true'] {
   border-color: var(--ochre);
 }
+
+/* Staging refusals stay beside their action, outside the canvas toolbar. */
+.view-staging-notice {
+  margin: 0;
+  padding: var(--step);
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid var(--rule-firm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.query-tab-actions { flex-wrap: wrap; }
+.query-stage-status { flex-basis: 100%; overflow-wrap: anywhere; }

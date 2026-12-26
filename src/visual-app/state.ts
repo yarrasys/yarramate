@@ -232,9 +232,11 @@ export interface VisualAppState {
   readonly layoutNotice: string | null;
   /** A local staging refusal, never a commit result. */
   readonly stagingNotice: string | null;
+  readonly stagingNoticeTarget: { readonly path: string; readonly membership: boolean } | null;
 }
 
 export type VisualAppAction =
+  | { readonly type: "changeset.noticeDismissed" }
   | { readonly type: "session.loaded"; readonly snapshot: VisualAppSnapshot }
   | {
       readonly type: "model.received";
@@ -424,6 +426,7 @@ export const initialVisualAppState: VisualAppState = {
   landedViews: [],
   layoutNotice: null,
   stagingNotice: null,
+  stagingNoticeTarget: null,
 };
 
 export const visualAppSnapshotFrom = (
@@ -1103,11 +1106,13 @@ const transition = (
         stagingNotice: null,
       };
     }
+    case "changeset.noticeDismissed":
+      return { ...state, stagingNotice: null };
     case "changeset.viewStaged": {
       // One row per document, built from the last staged version (#736).
       // A confirmed delete can replace a write; an edit cannot cancel a delete.
       if (action.operation.op === "write-view" && viewWriteRefused(state, action.operation.path))
-        return { ...state, stagingNotice: VIEW_DELETE_NOTICE };
+        return { ...state, stagingNotice: VIEW_DELETE_NOTICE, stagingNoticeTarget: { path: action.operation.path, membership: false } };
       let operation = action.operation;
       if (operation.op === "write-view" && action.edit !== undefined) {
         const view = state.views.find(view => view.path === operation.path);
@@ -1141,7 +1146,7 @@ const transition = (
       const pending = state.pendingChangeset.viewOperations.find(
         (operation) => operation.path === view.path,
       );
-      if (pending?.op === "delete-view") return { ...state, stagingNotice: VIEW_DELETE_NOTICE };
+      if (pending?.op === "delete-view") return { ...state, stagingNotice: VIEW_DELETE_NOTICE, stagingNoticeTarget: { path: view.path, membership: true } };
       const saved = composeProjection({
         id: view.id,
         title: view.title,
@@ -1308,7 +1313,8 @@ export function visualAppReducer(
   const next = transition(state, action);
   if (next === state) return state;
   return { ...next, composerEnabled: composerOpen(next),
-    stagingNotice: next.activeView === state.activeView ? next.stagingNotice : null };
+    stagingNotice: next.activeView === state.activeView ? next.stagingNotice : null,
+    stagingNoticeTarget: next.stagingNotice === null || next.activeView !== state.activeView ? null : next.stagingNoticeTarget };
 }
 
 /** Everything the reviewer can ask the session to do. */

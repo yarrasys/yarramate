@@ -1200,9 +1200,20 @@ over keeps the staged title because it does not own a Title edit. Save As New
 keeps its original metadata source, so that staged Rename does not leak into
 the copy. A Title or Description the reviewer edits is used by either action.
 
-Save over retains the pending query if the canvas query equals the saved view's
-query. A different canvas query is the query being saved and replaces the
-pending query, as before. Layout, direction and badge settings are saved as
+Save over starts from the view's pending query, otherwise its latest saved
+query, and overlays only the query controls this panel actually applied.
+Intentional empty values clear their keys. Values borrowed from the base of an
+earlier Apply do not become intent, and keystrokes still waiting for Apply do
+not enter Save. Applied ownership lives with the panel and ends on navigation
+or persisted acknowledgement, including acknowledgement of a prior applied
+value. Undo, Discard and a membership reversal leave Save using the current
+base. The panel's chips and document preview show pending membership, while Apply
+composes on the latest saved query plus owned controls. It never previews a
+staged Add or Remove on the canvas. Owned Subjects is the reviewer's applied
+whole-list intent and does draw on the canvas. Until commit, unowned chips can
+therefore differ from the drawing. Collapsing the panel hides its body without
+unmounting its ownership or applied reader. Save As New still takes the live
+canvas query; it does not use Save over's applied-control rule. Layout, direction and badge settings are saved as
 before. Save As New still takes the live query; Duplicate still takes the saved
 view. Neither copies another view's pending edits by changing its source.
 
@@ -1210,17 +1221,22 @@ A confirmed Delete replaces a pending write. A later write to that path is
 refused with "This view is staged for deletion. Discard that change to edit the
 view. Nothing was staged." Pending operations, revision pins and Undo/Redo are
 unchanged. Stage does not report success, and Save/Rename keep their dialogs
-and entered values. Discard the Delete to edit the view. No notice or request
-is sent to the host by this refusal.
+and entered values. The sentence wraps inside Save or Rename, in the panel's
+receipt position for Stage, or below the canvas for Add/Remove. It belongs to
+the attempted target and disappears when its dialog is dismissed. Discard the
+Delete to edit the view. No notice or request is sent to the host by this refusal.
 
 There is still one Changes row per view path. It now holds the combined edits;
 Discard removes the entire row, while Undo restores the preceding staged
 version, including its original revision pin. Undo of Discard restores the
-whole row. Local form ownership is separate and is not acknowledged by Undo,
+whole row. The panel's Staged receipt belongs to the write it reported and
+ends if that write is replaced, discarded or undone. Local form ownership is separate and is not acknowledged by Undo,
 Discard or staging. No new host input, response or document key is needed.
 
 Refresh query ownership is unchanged (#722): a model update re-asks the saved
-query while an unsaved editor query can remain in the form.
+query while an unsaved editor query can remain in the form. Refresh does not
+acknowledge an applied control that was not persisted. Save over therefore
+retains that applied intent even if the refreshed canvas shows the saved query.
 
 The viewer also accepts per-subject marks
 (ADR 0119): pass

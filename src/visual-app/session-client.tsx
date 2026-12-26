@@ -68,6 +68,7 @@ export interface VisualSession {
   /** What a host's `showView(null)` runs (#654): the whole model, whatever stands. */
   readonly showAllSubjects: () => void
   readonly setQuickFilterText: (text: string) => void
+  readonly dismissStagingNotice: () => void
   readonly stageViewChange: (operation: VisualViewOperation, edit?: ViewEdit) => boolean
   /** One subject into or out of a view's own membership list, composed on top
    * of whatever is already staged for that view. */
@@ -390,6 +391,8 @@ export const useVisualSession = (
     [],
   )
 
+  const dismissStagingNotice = useCallback(() => dispatch({ type: "changeset.noticeDismissed" }), [])
+
   const stageViewChange = useCallback((operation: VisualViewOperation, edit?: ViewEdit) => {
     const refused = operation.op === 'write-view' && viewWriteRefused(stateRef.current, operation.path)
     dispatch({ type: 'changeset.viewStaged', operation, edit })
@@ -464,6 +467,7 @@ export const useVisualSession = (
     showAllSubjects,
     setQuickFilterText,
     stageViewChange,
+    dismissStagingNotice,
     stageViewMembership,
     stageChange,
     stageList,

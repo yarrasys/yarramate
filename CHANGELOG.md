@@ -10,8 +10,14 @@ not own. Untouched query-panel controls show that staged version. Panel badge
 toggles also retain incoming declarations until the reviewer actually edits
 them; an idle panel no longer stages an older canvas flag over a peer change.
 An owned Subjects list replaces `subjects`, including an intentional clear, while the staged
-`exclude` is kept. Save over keeps the pending query when the canvas query
-matches the saved view; a differing canvas query replaces it as before. Save's
+`exclude` is kept. Save over starts from the current staged or saved query
+and overlays only this panel's owned controls that have actually been applied,
+including intentional clears. The panel's chips and document preview show
+staged membership, while Apply sends only saved query values plus owned edits
+to the canvas; staged Add/Remove are not previewed there until commit. Save As
+New still copies the live canvas query. Borrowed canvas values and edits still waiting
+for Apply cannot overwrite that base. Applied ownership ends on navigation or
+persisted acknowledgement. Save's
 layout, direction and badges, Save As New and Duplicate keep their existing
 rules. Save metadata stays based on persisted data: after a staged Rename,
 the form still shows the saved title, while an untouched Save over keeps the
@@ -20,7 +26,10 @@ staged one. Save As New keeps its original metadata source.
 A write after a staged Delete is refused: "This view is staged for deletion.
 Discard that change to edit the view. Nothing was staged." The deletion and
 its revision pin remain; no Undo step is added, Stage does not claim success,
-and Save and Rename stay open. A confirmed Delete still replaces a staged
+and Save and Rename stay open. The full refusal wraps inside the open dialog,
+in the panel's receipt position, or below the canvas for a membership action.
+It is scoped to the target and clears on dismissal. A Stage receipt ends when
+its write is replaced, discarded or undone. A confirmed Delete still replaces a staged
 write. One Changes row holds the combined edits: Undo unwinds each staging
 action and Discard removes the whole row. No wire operation or file format
 changes.

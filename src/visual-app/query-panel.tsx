@@ -17,6 +17,7 @@ import type { VisualNextQuestion } from "../adapters/visual/wire.js";
 import { verbFor, type QuestionVerb } from "./question-verbs.js";
 import type { ActiveFilter } from "./state.js";
 import {
+  EMPTY_FIELDS,
   PresentationToggles,
   QueryFacets,
   composeQuery,
@@ -302,6 +303,8 @@ export const documentChanged = (input: ViewDocumentInput): boolean => {
 };
 
 export interface QueryPanelProps {
+  readonly onAppliedFields?: (read: (() => Partial<QueryFields>) | null) => void;
+  readonly stagingNotice?: string | null;
   readonly pendingView?: ProjectionDefinition;
   /** Every concept the workspace declares, not the ones on screen: the
    * excluded list is the difference between the two. */
@@ -418,6 +421,8 @@ const NextQuestionTab = ({
 };
 
 export function QueryPanel({
+  onAppliedFields,
+  stagingNotice,
   pendingView,
   nodes,
   activeFilter,
@@ -462,7 +467,7 @@ export function QueryPanel({
       .map(key => [key, base!.presentation![key as keyof BadgeChoices]]));
   // Persisted data acknowledges ownership; the pending document only supplies
   // the unowned controls. Query fields and badge toggles share the one map.
-  const { owned, read: readFields, edit } = useEditedFields<QueryFields & Partial<BadgeChoices>>(
+  const { owned, read: readFields, edit, markApplied, readApplied } = useEditedFields<QueryFields & Partial<BadgeChoices>>(
     { ...queryToFields(query), ...declaredBadges(view) }, view, view?.id,
   );
   const baseView = view === null || pendingView === undefined ? view : {
@@ -475,6 +480,17 @@ export function QueryPanel({
   const editedBadges = Object.fromEntries(Object.entries(owned).filter(([key]) =>
     Object.hasOwn(badges, key))) as Partial<BadgeChoices>;
   const [staged, setStaged] = useState(false);
+  const stagedWrite = useRef<ProjectionDefinition | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!staged) return;
+    if (pendingView === undefined) setStaged(false);
+    else if (stagedWrite.current === undefined) stagedWrite.current = pendingView;
+    else if (stagedWrite.current !== pendingView) setStaged(false);
+  }, [staged, pendingView]);
+  useLayoutEffect(() => {
+    onAppliedFields?.(() => Object.fromEntries(Object.entries(readApplied()).filter(([key]) => Object.hasOwn(EMPTY_FIELDS, key))));
+    return () => onAppliedFields?.(null);
+  }, [onAppliedFields, readApplied]);
   // Captured once, when this view was opened: the panel is keyed on the active
   // view, so navigating remounts it and takes a fresh reading.
   const [opened] = useState<BadgeChoices>(() => ({
@@ -487,10 +503,11 @@ export function QueryPanel({
 
   // An edit belongs to this panel's view, but unedited controls and hidden
   // dimensions can change before the debounce fires (a commit or refresh).
-  // Read the latest committed render and callback, with current ownership.
-  const latestApply = useRef({ query: baseQuery, onApply, viewId: view?.id });
+  // Read the latest saved query and callback, with current ownership.
+  // Pending membership belongs to the form and Stage, never a canvas preview.
+  const latestApply = useRef({ query, onApply, viewId: view?.id });
   useLayoutEffect(() => {
-    latestApply.current = { query: baseQuery, onApply, viewId: view?.id };
+    latestApply.current = { query, onApply, viewId: view?.id };
   });
   // Synchronous cleanup also covers unmount before passive effects run and
   // StrictMode's setup/cleanup cycle. A preserved panel cancels on owner change.
@@ -509,6 +526,7 @@ export function QueryPanel({
       debounceHandle.current = null;
       const latest = latestApply.current;
       if (latest.viewId !== owner) return;
+      markApplied();
       latest.onApply(composeQuery(readFields({ ...queryToFields(latest.query), ...badges }), latest.query));
     }, APPLY_DEBOUNCE_MS);
     debounceHandle.current = handle;
@@ -727,15 +745,16 @@ export function QueryPanel({
                               description: base.presentation?.description ?? "" },
                             query: composeQuery({ ...queryToFields(base.query), ...owned }, base.query),
                           }));
+                          stagedWrite.current = undefined;
                           setStaged(accepted !== false);
                         }}
                       >
                         Stage view change
                       </button>
                       <span role="status" className="query-stage-status">
-                        {staged
+                        {stagingNotice ?? (staged
                           ? "Staged. It lands when the changeset is committed."
-                          : ""}
+                          : "")}
                       </span>
                     </div>
                   )}

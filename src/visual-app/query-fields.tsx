@@ -63,19 +63,25 @@ export const EMPTY_FIELDS: QueryFields = {
  */
 export function useEditedFields<T extends object>(persisted: T, source: object | null, owner?: string) {
   const edited = useRef<Partial<T>>({})
+  const applied = useRef<Partial<T>>({})
   const previous = useRef({ source, owner })
   const [, redraw] = useState(0)
   useLayoutEffect(() => {
     const before = previous.current
     previous.current = { source, owner }
     let remaining = edited.current
-    if (before.owner !== owner) remaining = {}
+    if (before.owner !== owner) { remaining = {}; applied.current = {} }
     else if (before.source !== source) {
       for (const key of Object.keys(edited.current) as (keyof T)[]) {
         if (JSON.stringify(edited.current[key]) !== JSON.stringify(persisted[key])) continue
         if (remaining === edited.current) remaining = { ...edited.current }
         delete remaining[key]
+        delete applied.current[key]
       }
+    }
+    if (before.source !== source) {
+      for (const key of Object.keys(applied.current) as (keyof T)[])
+        if (JSON.stringify(applied.current[key]) === JSON.stringify(persisted[key])) delete applied.current[key]
     }
     if (remaining !== edited.current) {
       edited.current = remaining
@@ -87,7 +93,9 @@ export function useEditedFields<T extends object>(persisted: T, source: object |
     edited.current = { ...edited.current, [key]: value }
     redraw(value => value + 1)
   }
-  return { fields: read(persisted), owned: previous.current.owner === owner ? edited.current : {}, read, edit }
+  const markApplied = () => { applied.current = { ...edited.current } }
+  const readApplied = (): Partial<T> => previous.current.owner === owner ? { ...applied.current } : {}
+  return { markApplied, readApplied, fields: read(persisted), owned: previous.current.owner === owner ? edited.current : {}, read, edit }
 }
 
 const LIFECYCLE_STATUSES: readonly LifecycleStatus[] = [

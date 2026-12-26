@@ -176,17 +176,31 @@ the base declaration, so an idle panel cannot stage a peer's changed badge
 back to the canvas value. This does not change Save's canvas badge policy in
 ADR 0147.
 
-Save over keeps the pending query when the canvas query equals the saved
-view's query. A different canvas query wins, as it did before this change.
+Save over composes only the panel's applied owned query controls on the
+current pending query, otherwise the latest saved query. A canvas query also
+contains borrowed values and cannot identify intent by comparison with a saved
+query. The private applied snapshot contains key/value intent, including
+clears, never the borrowed base. It lives in the panel, is pruned on persisted
+acknowledgement and navigation, and is exposed to Save by a reader whose
+registration ends on unmount. Unapplied edits do not enter Save. Apply composes only saved query values and owned controls for the canvas;
+it never borrows from a pending write. Form chips and document preview still
+show pending membership, so they can differ from the canvas until commit.
+An owned Subjects control is applied as the reviewer's whole-list edit.
+Save As New retains its literal live canvas source.
 Layout, direction and badges retain Save's existing rules. Save As New and
 Duplicate keep their current sources. None of this previews a staged view on
-the canvas automatically or changes refresh query ownership (#722).
+the canvas automatically or changes refresh query ownership (#722). A refresh
+can re-ask the saved query without acknowledging an applied control; Save over
+still retains that applied intent.
 
 A confirmed Delete still replaces a pending write. A write over a pending
 Delete is refused with the owner-approved notice: "This view is staged for
 deletion. Discard that change to edit the view. Nothing was staged." The
 pending set, revision pins and history are unchanged. The panel cannot report
-Staged, and Save/Rename do not close on refusal.
+Staged, and Save/Rename do not close on refusal. The sentence wraps beside
+the attempted action, inside open dialogs. Menu membership refusals use a row
+below the canvas. The notice is targeted and dismissal clears it. A successful
+Stage receipt is tied to its pending write and ends when that write leaves.
 
 One Changes row still represents one path and the wire still carries one
 whole write-view or delete-view operation. Each accepted staging action is

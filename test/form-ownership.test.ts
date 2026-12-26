@@ -69,17 +69,19 @@ const panel = async (query: ProjectionQuery = { subjects: ['a', 'b'], relationsh
   let view = savedView(query)
   let pendingView: import("../src/projection.js").ProjectionDefinition | undefined
   let canvasBadges = { ...badges }
+  let open = true
+  let readAppliedFields: (() => Partial<QueryFields>) | null = null
   const onApply = vi.fn(), onStage = vi.fn(), onTogglePresentation = vi.fn((flag: string, value: boolean) => {
     if (Object.hasOwn(canvasBadges, flag)) canvasBadges = { ...canvasBadges, [flag]: value }
   })
-  const render = () => hooks.render(() => QueryPanel({ nodes: [], view, pendingView, activeFilter: null, open: true, tab: 'view-query',
-    ...canvasBadges, showNudges: false, onTogglePresentation, onToggleOpen() {}, onSelectTab() {}, onApply, onStage }))
+  const render = () => hooks.render(() => QueryPanel({ nodes: [], view, pendingView, activeFilter: null, open, tab: 'view-query',
+    ...canvasBadges, showNudges: false, onAppliedFields: read => { readAppliedFields = read }, onTogglePresentation, onToggleOpen() {}, onSelectTab() {}, onApply, onStage }))
   const fields = () => find(render(), e => e.type === QueryFacets).props.fields as QueryFields
   const edit = <K extends keyof QueryFields>(key: K, value: QueryFields[K]) => find(render(), e => e.type === QueryFacets).props.onChange(key, value)
   const preview = () => parse(find(render(), e => e.type === 'pre' && e.props.className === 'query-document').props.children).query
   const stageButton = () => find(render(), e => e.type === 'button' && e.props.children === 'Stage view change')
   render()
-  return { hooks, onApply, onStage, fields, edit, preview, stageButton, onTogglePresentation,
+  return { hooks, close() { open = false; render() }, readAppliedFields: () => readAppliedFields?.() ?? {}, onApply, onStage, fields, edit, preview, stageButton, onTogglePresentation,
     presentation(next: import('../src/projection.js').ProjectionDefinition['presentation']) { view = { ...view, presentation: next }; render() },
     toggle(flag: import('../src/visual-app/query-fields.js').PresentationFlag, value: boolean) { find(render(), e => e.type === PresentationToggles).props.onTogglePresentation(flag, value) },
     toggles: () => find(render(), e => e.type === PresentationToggles).props,
@@ -439,7 +441,7 @@ describe('forms compose only their owned fields on a staged view (#736 B)', () =
     expect(p.onStage).toHaveReturnedWith(false)
   })
 
-  it.each([false, true])('Save over keeps staged metadata and uses the canvas query only if changed: %s', async changed => {
+  it.each([false, true])('Save over keeps staged metadata and overlays only applied controls: %s', async changed => {
     const h = await setup()
     const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
     const view = savedView({ subjects: ['a', 'b'], relationships: 'between' })
@@ -449,6 +451,7 @@ describe('forms compose only their owned fields on a staged view (#736 B)', () =
     const render = () => {
       const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id,
         query: changed ? { ...view.query, kindMatching: 'exact' } : view.query,
+        readAppliedFields: () => changed ? { kindMatching: 'exact' } : {},
         layout: 'layered', direction: 'top-down', ...badges, open: true, folder: undefined, onStage, onClose })
       return h.render(() => outer.props.children.type(outer.props.children.props))
     }
@@ -459,7 +462,7 @@ describe('forms compose only their owned fields on a staged view (#736 B)', () =
     const [, amend] = onStage.mock.lastCall!
     const amended = amend(base, { ...base, query: view.query })
     expect(amended.presentation).toMatchObject({ title: 'Pending rename', description: 'Only this edit' })
-    expect(amended.query).toEqual(changed ? { ...view.query, kindMatching: 'exact' } : base.query)
+    expect(amended.query).toEqual(changed ? { ...base.query, kindMatching: 'exact' } : base.query)
     expect(onClose).not.toHaveBeenCalled()
   })
 })
@@ -566,7 +569,7 @@ it('Save As New keeps its live query and persisted metadata source when replacin
   expect(operation.projection.presentation).toMatchObject({ title: view.title, description: view.description })
 })
 
-it('a single Save preserves its previous serialization when equal query values have different key order', async () => {
+it('a Save with no applied ownership keeps the base query and its property order', async () => {
   const h = await setup()
   const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
   const { initialVisualAppState, visualAppReducer } = await import('../src/visual-app/state.js')
@@ -580,7 +583,7 @@ it('a single Save preserves its previous serialization when equal query values h
   const [operation, edit] = onStage.mock.lastCall!
   const state = { ...initialVisualAppState, views: [view] }
   const next = visualAppReducer(state, { type: 'changeset.viewStaged', operation, edit })
-  expect(JSON.stringify(next.pendingChangeset.viewOperations[0])).toBe(JSON.stringify(operation))
+  expect(JSON.stringify((next.pendingChangeset.viewOperations[0] as typeof operation).projection.query)).toBe(JSON.stringify(view.query))
 })
 
 it('panel Stage applies only its owned query keys to the base present when the action reduces', async () => {
@@ -593,4 +596,246 @@ it('panel Stage applies only its owned query keys to the base present when the a
   expect(amend(newer)).toMatchObject({ query: {
     subjects: ['a', 'b'], relationships: 'connected', exclude: ['c'], kindMatching: 'exact',
   }, presentation: newer.presentation })
+})
+
+
+it.each(['discard', 'undo'] as const)('a Rename removed by %s cannot restore a peer-removed subject through metadata Save', async history => {
+  const query = {subjects:['a','b'], relationships:'between' as const}
+  const p = await panel(query)
+  const {initialVisualAppState,visualAppReducer,pendingViewOf} = await import('../src/visual-app/state.js')
+  const view=savedView(query)
+  let state={...initialVisualAppState,views:[view],activeView:view.id} as typeof initialVisualAppState
+  const dispatch=(action:Parameters<typeof visualAppReducer>[1])=>{
+    state=visualAppReducer(state,action)
+    p.pending(pendingViewOf(state.pendingChangeset.viewOperations,view.path)!)
+  }
+  const {renameView}=await import('../src/adapters/visual/view-identity.js')
+  dispatch({type:'changeset.viewStaged',operation:{op:'write-view',...renameView(view,'new title')}})
+  const peer={...view,query:{...query,subjects:['a']}}
+  state={...state,views:[peer]}
+  p.incoming(peer.query)
+  p.edit('kindMatching','exact')
+  p.fire()
+  const applied=p.onApply.mock.lastCall![0]
+  dispatch(history === 'discard' ? {type:'changeset.discarded',index:0} : {type:'changeset.undone'})
+  expect(p.preview()).toEqual({...peer.query,kindMatching:'exact'})
+  const h=await setup()
+  const {SaveViewDialog}=await import('../src/visual-app/save-view.js')
+  const render=()=>{
+    const outer:any=SaveViewDialog({views:[peer],activeViewId:view.id,query:applied,readAppliedFields:p.readAppliedFields,
+      layout:'layered',direction:'top-down',...badges,open:true,folder:undefined,
+      onStage(operation,edit){dispatch({type:'changeset.viewStaged',operation,edit})},onClose(){}})
+    return h.render(()=>outer.props.children.type(outer.props.children.props))
+  }
+  find(render(),e=>e.props?.id==='save-view-description').props.onChange({currentTarget:{value:'New description'}})
+  find(render(),e=>e.type==='form').props.onSubmit({preventDefault(){}})
+  expect(pendingViewOf(state.pendingChangeset.viewOperations,view.path)?.query).toEqual({...peer.query,kindMatching:'exact'})
+})
+
+
+it.each(['undo','clear','remove-after-apply'] as const)('metadata Save preserves the current intended membership and controls after %s', async mode => {
+  const p = await panel()
+  const { initialVisualAppState, visualAppReducer, pendingViewOf } = await import('../src/visual-app/state.js')
+  const query = { subjects:['a','b'], relationships:'between' as const }
+  const view = savedView(query)
+  let state = { ...initialVisualAppState, views:[view], activeView:view.id } as typeof initialVisualAppState
+  const dispatch = (action: Parameters<typeof visualAppReducer>[1]) => {
+    state = visualAppReducer(state,action)
+    p.pending(pendingViewOf(state.pendingChangeset.viewOperations,view.path)!)
+  }
+  const remove = () => dispatch({type:'changeset.viewMembership',viewId:view.id,subjectId:'b',membership:'remove'})
+  if (mode==='undo') remove()
+  p.edit('kindMatching','exact'); p.fire()
+  if(mode!=='undo') {
+    p.stageButton().props.onClick()
+    const [operation, edit] = p.onStage.mock.lastCall!
+    dispatch({type:'changeset.viewStaged',operation,edit})
+  }
+  if(mode==='remove-after-apply') remove()
+  else {p.edit('kindMatching',''); p.fire()}
+  const applied = p.onApply.mock.lastCall![0]
+  if(mode==='undo') dispatch({type:'changeset.undone'})
+  expect(p.preview()).toEqual(mode==='remove-after-apply'?{...query,kindMatching:'exact',exclude:['b']}:query)
+  const h = await setup()
+  const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+  const render = () => {
+    const outer:any = SaveViewDialog({views:[view],activeViewId:view.id,query:applied,readAppliedFields:p.readAppliedFields,
+      layout:'layered',direction:'top-down',...badges,open:true,folder:undefined,
+      onStage(operation,edit) {dispatch({type:'changeset.viewStaged',operation,edit})},onClose(){}})
+    return h.render(()=>outer.props.children.type(outer.props.children.props))
+  }
+  find(render(),e=>e.props?.id==='save-view-description').props.onChange({currentTarget:{value:'New description'}})
+  find(render(),e=>e.type==='form').props.onSubmit({preventDefault(){}})
+  expect(pendingViewOf(state.pendingChangeset.viewOperations,view.path)?.query).toEqual(
+    mode==='remove-after-apply'?{...query,kindMatching:'exact',exclude:['b']}:query)
+})
+it('no stale Stage receipt when a confirmed Delete replaces the staged write', async () => {
+  const p = await panel()
+  p.edit('kindMatching','exact');p.stageButton().props.onClick()
+  p.pending(p.onStage.mock.lastCall![0].projection)
+  expect(p.status()).toContain('Staged')
+  p.pending(undefined!)
+  expect(p.status()).toBe('')
+})
+
+
+it('a queued Apply uses the saved view and owned edits, never previews pending membership', async () => {
+  const p = await panel()
+  p.edit('kindMatching','exact')
+  p.pending({format:'yarramate/projection/v1', id:'v',version:'1.0',query:{subjects:['a','b'], relationships:'between',exclude:['b']}})
+  p.fire()
+  expect(p.onApply).toHaveBeenCalledExactlyOnceWith({subjects:['a','b'], relationships:'between',kindMatching:'exact'})
+  expect(p.onStage).not.toHaveBeenCalled()
+})
+it('title-only Save takes the staged description and keeps the query across key order changes', async () => {
+  const h = await setup()
+  const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+  const view=savedView({subjects:['a','b'],relationships:'between'})
+  const base={format:'yarramate/projection/v1', id:'v',version:'1.0',query:{...view.query,exclude:['b']},presentation:{title:'Staged',description:'Pending description'}}
+  const onStage=vi.fn()
+  const render=()=>{
+    const outer:any=SaveViewDialog({views:[view],activeViewId:view.id, query:{relationships:'between',subjects:['a','b']},
+      layout:'layered',direction:'top-down',...badges,open:true,folder:undefined,onStage,onClose(){}})
+    return h.render(()=>outer.props.children.type(outer.props.children.props))
+  }
+  find(render(),e=>e.props?.id==='save-view-title').props.onChange({currentTarget:{value:'Changed'}})
+  find(render(),e=>e.type==='form').props.onSubmit({preventDefault(){}})
+  const [,amend]=onStage.mock.lastCall!
+  expect(amend(base,{...base, query:view.query})).toMatchObject({query:base.query,presentation:{title:'Changed',description:'Pending description'}})
+})
+it('pending lookup and refusal cleanup concern the targeted view', async () => {
+ const {pendingViewOf,visualAppReducer,initialVisualAppState}=await import('../src/visual-app/state.js')
+ const op=(id:string)=>({op:'write-view' as const,path:id,projection:{format:'yarramate/projection/v1' as const,id,version:'1.0',query:{}}})
+ const a=op('a'),b=op('b')
+ expect(pendingViewOf([a,b],'b')).toEqual(b.projection)
+ const del=visualAppReducer(initialVisualAppState,{type:'changeset.viewStaged',operation:{op:'delete-view',path:'a'}})
+ const refused=visualAppReducer(del,{type:'changeset.viewStaged',operation:a})
+ expect(refused.stagingNotice).not.toBeNull()
+ expect(visualAppReducer(refused,{type:'changeset.undone'}).stagingNotice).toBeNull()
+})
+
+
+it('only Apply publishes owned values to Save, including clears, until acknowledgement or navigation', async () => {
+  const p = await panel({ subjects: ['a', 'b'], kindMatching: 'exact' })
+  p.edit('kindMatching', '')
+  expect(p.readAppliedFields()).toEqual({})
+  p.fire()
+  expect(p.readAppliedFields()).toEqual({ kindMatching: '' })
+  p.edit('subjects', [])
+  expect(p.readAppliedFields()).toEqual({ kindMatching: '' })
+  p.fire()
+  expect(p.readAppliedFields()).toEqual({ kindMatching: '', subjects: [] })
+  p.incoming({ subjects: ['a', 'b'] })
+  expect(p.readAppliedFields()).toEqual({ subjects: [] })
+  p.incoming({ subjects: ['peer'] })
+  expect(p.readAppliedFields()).toEqual({ subjects: [] })
+  p.navigate({ subjects: ['other'] })
+  expect(p.readAppliedFields()).toEqual({})
+  p.hooks.dispose()
+  expect(p.readAppliedFields()).toEqual({})
+})
+
+it('a persisted acknowledgement of an older applied value retires it without publishing a waiting edit', async () => {
+  const p = await panel()
+  p.edit('kindMatching', 'exact'); p.fire()
+  p.edit('kindMatching', '')
+  p.incoming({ subjects: ['a', 'b'], relationships: 'between', kindMatching: 'exact' })
+  expect(p.fields().kindMatching).toBe('')
+  expect(p.readAppliedFields()).toEqual({})
+  p.fire()
+  expect(p.readAppliedFields()).toEqual({ kindMatching: '' })
+})
+
+it.each(['discard', 'undo', 'replacement'] as const)('a Stage receipt leaves with its reported write on %s and does not return with Undo', async reason => {
+  const p = await panel(); p.edit('kindMatching', 'exact'); p.stageButton().props.onClick()
+  const first = p.onStage.mock.lastCall![0].projection
+  p.pending(first); expect(p.status()).toContain('Staged.')
+  p.pending(reason === 'replacement' ? { ...first, presentation: { title: 'Renamed' } } : undefined!)
+  expect(p.status()).toBe('')
+  p.pending(first); expect(p.status()).toBe('')
+})
+
+// The Save leg is the real form's callback, including its applied-query rule.
+const producerNames = ['panel', 'rename', 'save', 'membership', 'delete'] as const
+it.each(producerNames.flatMap(a => producerNames.filter(b => b !== a).map(b => [a, b] as const)))('real producers: %s then %s compose or refuse without borrowing query fields', async (first, second) => {
+  const p = await panel()
+  const { initialVisualAppState, visualAppReducer, pendingViewOf } = await import('../src/visual-app/state.js')
+  const view = savedView({ subjects: ['a', 'b'], relationships: 'between' })
+  let state: typeof initialVisualAppState = { ...initialVisualAppState, views: [view], activeView: view.id }
+  const dispatch = (action: Parameters<typeof visualAppReducer>[1]) => {
+    state = visualAppReducer(state, action)
+    p.pending(pendingViewOf(state.pendingChangeset.viewOperations, view.path)!)
+  }
+  p.onStage.mockImplementation((operation, edit) => {
+    const refused = state.pendingChangeset.viewOperations.some(row => row.path === view.path && row.op === 'delete-view')
+    dispatch({ type: 'changeset.viewStaged', operation, edit }); return !refused
+  })
+  const perform = async (name: typeof producerNames[number]) => {
+    if (name === 'panel') { p.edit('kindMatching', 'exact'); p.fire(); p.stageButton().props.onClick() }
+    else if (name === 'membership') dispatch({ type: 'changeset.viewMembership', viewId: view.id, subjectId: 'b', membership: 'remove' })
+    else if (name === 'delete') dispatch({ type: 'changeset.viewStaged', operation: { op: 'delete-view', path: view.path } })
+    else if (name === 'rename') {
+      const { renameView } = await import('../src/adapters/visual/view-identity.js')
+      dispatch({ type: 'changeset.viewStaged', operation: { op: 'write-view', ...renameView(view, 'Renamed') },
+        edit: base => ({ ...base, presentation: { ...base.presentation, title: 'Renamed' } }) })
+    } else {
+      const h = await setup(), { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+      const render = () => {
+        const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id, query: p.onApply.mock.lastCall?.[0] ?? view.query,
+          readAppliedFields: p.readAppliedFields, layout: 'layered', direction: 'top-down', ...badges, open: true, folder: undefined,
+          onClose() {}, onStage: (operation, edit) => { dispatch({ type: 'changeset.viewStaged', operation, edit }) } })
+        return h.render(() => outer.props.children.type(outer.props.children.props))
+      }
+      find(render(), e => e.props?.id === 'save-view-description').props.onChange({ currentTarget: { value: 'Saved description' } })
+      find(render(), e => e.type === 'form').props.onSubmit({ preventDefault() {} })
+    }
+  }
+  await perform(first)
+  const before = state
+  await perform(second)
+  expect(state.pendingChangeset.viewOperations).toHaveLength(1)
+  if (first === 'delete') {
+    expect(state.pendingChangeset).toBe(before.pendingChangeset)
+    expect(state.undoStack).toBe(before.undoStack)
+    expect(state.stagingNotice).toContain('Nothing was staged.')
+  } else if (second === 'delete') expect(state.pendingChangeset.viewOperations[0]!.op).toBe('delete-view')
+  else {
+    const document = pendingViewOf(state.pendingChangeset.viewOperations, view.path)!
+    if ([first, second].includes('panel')) expect(document.query.kindMatching).toBe('exact')
+    if ([first, second].includes('membership')) expect(document.query.exclude).toEqual(['b'])
+    if ([first, second].includes('rename')) expect(document.presentation?.title).toBe('Renamed')
+    if ([first, second].includes('save')) expect(document.presentation?.description).toBe('Saved description')
+    expect(visualAppReducer(state, { type: 'changeset.undone' }).pendingChangeset).toEqual(before.pendingChangeset)
+  }
+})
+
+it('collapsing the query panel keeps the registered applied reader; actual unmount removes it', async () => {
+  const p = await panel()
+  p.edit('kindMatching', 'exact'); p.fire(); p.close()
+  expect(p.readAppliedFields()).toEqual({ kindMatching: 'exact' })
+  p.hooks.dispose()
+  expect(p.readAppliedFields()).toEqual({})
+})
+
+it('a target-scoped refusal is dismissed without altering a Delete on an inactive view', async () => {
+  const { initialVisualAppState, visualAppReducer } = await import('../src/visual-app/state.js')
+  const path = '.yarramate/projections/inactive.yaml'
+  const deleted = visualAppReducer({ ...initialVisualAppState, activeView: 'other' }, { type: 'changeset.viewStaged', operation: { op: 'delete-view', path } })
+  const refused = visualAppReducer(deleted, { type: 'changeset.viewStaged', operation: { op: 'write-view', path,
+    projection: { format: 'yarramate/projection/v1', version: '1.0', id: 'inactive', query: {} } } })
+  expect(refused.stagingNoticeTarget).toEqual({ path, membership: false })
+  const dismissed = visualAppReducer(refused, { type: 'changeset.noticeDismissed' })
+  expect(dismissed.stagingNotice).toBeNull()
+  expect(dismissed.stagingNoticeTarget).toBeNull()
+  expect(dismissed.pendingChangeset).toBe(refused.pendingChangeset)
+  expect(dismissed.undoStack).toBe(refused.undoStack)
+})
+
+it('acknowledging the current owned control also retires a different older applied value', async () => {
+  const p = await panel()
+  p.edit('kindMatching', 'exact'); p.fire()
+  p.edit('kindMatching', '')
+  p.incoming({ subjects: ['a', 'b'], relationships: 'between' })
+  expect(p.fields().kindMatching).toBe('')
+  expect(p.readAppliedFields()).toEqual({})
 })

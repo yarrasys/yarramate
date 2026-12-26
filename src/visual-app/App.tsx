@@ -1,3 +1,4 @@
+import type { QueryFields } from "./query-fields.js";
 import { pendingViewOf, type ViewEdit } from "./state.js";
 import {
   filteredSubjectCount,
@@ -408,6 +409,7 @@ const DiagramWorkspace = ({
   onToggleBottomPanel,
   onSelectBottomTab,
   onApplyFilter,
+  onAppliedFields,
   onStageView,
   readOnly,
   paletteReachable,
@@ -513,6 +515,7 @@ const DiagramWorkspace = ({
   readonly onToggleBottomPanel: () => void;
   readonly onSelectBottomTab: (tab: BottomPanelTabId) => void;
   readonly onApplyFilter: (query: ProjectionQuery) => void;
+  readonly onAppliedFields: (read: (() => Partial<QueryFields>) | null) => void;
   readonly onStageView: (operation: VisualViewOperation, edit?: ViewEdit) => boolean;
   /**
    * A viewer, not an author (#298, ADR 0117). The canvas still selects,
@@ -837,14 +840,19 @@ const DiagramWorkspace = ({
             )}
           </div>
         )}
-        {state.stagingNotice === null && state.layoutNotice === null ? null : (
+        {state.layoutNotice === null ? null : (
           <div className="layout-notice-pill" role="status">
-            <span>{state.stagingNotice ?? state.layoutNotice}</span>
+            <span>{state.layoutNotice}</span>
           </div>
         )}
         {waiting === null ? null : <p className="waiting">{waiting}</p>}
       </div>
+      {state.stagingNoticeTarget?.membership && state.stagingNoticeTarget.path === view?.path ? (
+        <p role="status" className="view-staging-notice">{state.stagingNotice}</p>
+      ) : null}
       <QueryPanel
+        stagingNotice={!state.stagingNoticeTarget?.membership && state.stagingNoticeTarget?.path === view?.path ? state.stagingNotice : null}
+        onAppliedFields={onAppliedFields}
         // Re-seeded when the reviewer moves to another view, and not when they
         // edit the one they are on: an `editor` filter leaves `activeView`
         // standing, so the fields survive every keystroke and are replaced
@@ -1590,6 +1598,7 @@ export const App = ({
   // One arrangement record per editor (ADR 0170). Held here, above the canvas,
   // so it outlives a canvas that is remounted and is the one thing a save reads.
   const [arrangements] = useState(createArrangements);
+  const appliedFields = useRef<{ view: string | null; read: () => Partial<QueryFields> } | null>(null);
   const {
     state,
     connected,
@@ -1603,6 +1612,7 @@ export const App = ({
     setQuickFilterText,
     stageViewChange,
     stageViewMembership,
+    dismissStagingNotice,
     saveLayout,
     discardChange,
     stageChange,
@@ -2876,6 +2886,7 @@ export const App = ({
           onApplyFilter={(query) =>
             filter(query, "editor", workspace.nesting, workspace.showResponsibility)
           }
+          onAppliedFields={read => { appliedFields.current = read === null ? null : { view: state.activeView, read }; }}
           onStageView={stageViewChange}
           readOnly={readOnly}
           paletteReachable={offeredSections.includes("palette")}
@@ -3143,6 +3154,8 @@ export const App = ({
         />
       )}
       <SaveViewDialog
+        readAppliedFields={() => appliedFields.current?.view === state.activeView ? appliedFields.current.read() : {}}
+        notice={state.stagingNoticeTarget?.path === state.views.find(view => view.id === state.activeView)?.path ? state.stagingNotice : null}
         views={state.views}
         activeViewId={state.activeView}
         // Seeded from what the canvas is drawing: saving a view is keeping the
@@ -3156,7 +3169,7 @@ export const App = ({
         showKindLabels={workspace.showKindLabels}
         open={saveViewOpen}
         folder={saveViewFolder}
-        onClose={() => setSaveViewOpen(false)}
+        onClose={() => { setSaveViewOpen(false); dismissStagingNotice(); }}
         onStage={stageViewChange}
       />
       {!namingFolder ? null : (
@@ -3181,6 +3194,7 @@ export const App = ({
       )}
       {pendingViewRename === null ? null : (
         <PromptDialog
+          notice={state.stagingNoticeTarget?.path === pendingViewRename.path ? state.stagingNotice : null}
           title="Rename view"
           label="Title"
           initialValue={pendingViewRename.title}
@@ -3193,7 +3207,7 @@ export const App = ({
             }, base => ({ ...base, presentation: { ...base.presentation, title } }));
             if (accepted) dispatchWorkspace({ type: "viewRename.dismissed" });
           }}
-          onCancel={() => dispatchWorkspace({ type: "viewRename.dismissed" })}
+          onCancel={() => { dispatchWorkspace({ type: "viewRename.dismissed" }); dismissStagingNotice(); }}
         />
       )}
       {pendingViewDelete === null ? null : (

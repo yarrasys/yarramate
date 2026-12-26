@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { sameQuery } from "./query-panel.js";
+import { composeQuery, queryToFields, type QueryFields } from "./query-fields.js";
 import type { ViewEdit } from "./state.js";
 import { useEditedFields } from "./query-fields.js";
 import type { LayoutDirection } from "../layout-direction.js";
@@ -16,6 +16,8 @@ import {
 } from "../adapters/visual/view-identity.js";
 
 export interface SaveViewDialogProps {
+  readonly readAppliedFields?: () => Partial<QueryFields>;
+  readonly notice?: string | null;
   readonly views: readonly VisualViewSummary[];
   readonly activeViewId: string;
   readonly query: ProjectionQuery | null;
@@ -146,6 +148,7 @@ export const buildPayload = ({
 };
 
 interface SaveViewFormProps {
+  readonly notice?: string | null;
   readonly activeView: VisualViewSummary | null;
   /**
    * The folder the OPENER named — "New folder…" or "New view in this
@@ -174,6 +177,7 @@ interface SaveViewFormProps {
  * the previous owner's half-typed text without making it workspace state.
  */
 function SaveViewForm({
+  notice,
   activeView,
   presetFolder,
   onSubmit,
@@ -249,6 +253,7 @@ function SaveViewForm({
               required
             />
           </div>
+          {notice == null ? null : <p role="status" className="view-staging-notice">{notice}</p>}
           <div className="save-view-actions">
             <button
               type="submit"
@@ -301,6 +306,8 @@ function SaveViewForm({
  * reviewer just named.
  */
 export function SaveViewDialog({
+  readAppliedFields,
+  notice,
   views,
   activeViewId,
   query,
@@ -323,6 +330,7 @@ export function SaveViewDialog({
     description: string,
     owned: Partial<{ title: string; description: string }>,
   ) => {
+    const applied = readAppliedFields?.() ?? {};
     return onStage(
       buildPayload({
         id,
@@ -348,13 +356,13 @@ export function SaveViewDialog({
         showOwnership,
         showKindLabels,
       }),
-      id === undefined ? undefined : (base, saved) => composeProjection({
+      id === undefined ? undefined : base => composeProjection({
         id: base.id,
         title: Object.hasOwn(owned, "title") ? owned.title! : base.presentation?.title ?? "",
         description: Object.hasOwn(owned, "description") ? owned.description! : base.presentation?.description ?? "",
-        // A plain save keeps its existing query serialization. A pending query
-        // is retained only when the canvas has no different query intent.
-        query: base === saved || !sameQuery(query ?? {}, saved.query) ? query ?? {} : base.query,
+        // Only controls actually carried by Apply are query intent. The
+        // canvas also holds borrowed values whose base may since have gone.
+        query: Object.keys(applied).length === 0 ? base.query : composeQuery({ ...queryToFields(base.query), ...applied }, base.query),
         presentation: {
           ...base.presentation, layout, direction,
           showLifecycle, showEvidence, showOwnership, showKindLabels,
@@ -367,6 +375,7 @@ export function SaveViewDialog({
   return (
     <div className="save-view-control">
       <SaveViewForm
+        notice={notice}
         // Remount when the reviewer switches view with the form open, so the
         // fields describe the view the Save button would overwrite.
         key={activeViewId}

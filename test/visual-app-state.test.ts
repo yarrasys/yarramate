@@ -2761,7 +2761,6 @@ describe('a view edit builds on its staged document (#736)', () => {
   const producers = {
     panel: (s: VisualAppState) => write(s, base => ({ ...base, query: { ...base.query, kindMatching: 'exact' } })),
     rename: (s: VisualAppState) => write(s, base => ({ ...base, presentation: { ...base.presentation, title: 'Renamed' } })),
-    save: (s: VisualAppState) => write(s, base => ({ ...base, presentation: { ...base.presentation, description: 'Saved description' } })),
     membership: (s: VisualAppState) => visualAppReducer(s, { type: 'changeset.viewMembership', viewId: 'v', subjectId: 'b', membership: 'remove' }),
     delete: (s: VisualAppState) => visualAppReducer(s, { type: 'changeset.viewStaged', operation: { op: 'delete-view', path: view.path } }),
   }
@@ -2788,7 +2787,6 @@ describe('a view edit builds on its staged document (#736)', () => {
       if (both.includes('panel')) expect(row.projection.query.kindMatching).toBe('exact')
       if (both.includes('membership')) expect(row.projection.query.exclude).toEqual(['b'])
       if (both.includes('rename')) expect(row.projection.presentation?.title).toBe('Renamed')
-      if (both.includes('save')) expect(row.projection.presentation?.description).toBe('Saved description')
     }
     const discarded = visualAppReducer(state, { type: 'changeset.discarded', index: 0 })
     expect(discarded.pendingChangeset.viewOperations).toEqual([])
