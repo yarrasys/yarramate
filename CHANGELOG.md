@@ -13,6 +13,10 @@ The existing 3 s bound and layout-error behavior remain fail-open: they reveal
 what is there if placement does not finish. No save is sent by waiting.
 First open, ordinary refreshes, folds, query edits, quick filters and drags
 retain their existing behavior outside a view switch.
+This also closes the window 1.52.0 documented, in which a container cut away
+by an exclusion could sit on its detached part until the layout landed.
+
+## 1.52.0
 
 ### Removing a subject from a listed view records an exclusion (#734, part A)
 
@@ -95,8 +99,13 @@ A whole landing over the view's own query records that new place; a subsequent
 ordinary save writes it. A deliberately overlapping drop is moved clear too,
 because the file cannot distinguish it from a derived parent centre. Ordinary
 leaves, folded boxes and non-overlapping pins keep their existing behavior.
-The view-switch wait described above also covers a newly standalone box
-whose carried centre overlaps its detached part before placement.
+During a view switch, a newly standalone box can still show its carried derived centre over
+a detached part before the replacement layout lands; this landing rule does
+not suppress that intermediate picture (#727).
+
+Cost: switching into or out of a view with an explicit exclusion requests two
+layouts where it requested one, and one lands; on the session server a Remove
+and commit requests three where it requested two.
 
 Reading the view writes no layout sidecar and keeps stored fold preferences.
 A position for a box that disappears is inert. The next whole layout landing
