@@ -44,7 +44,7 @@ let active: Hooks | null = null
 const mounted: Hooks[] = []
 const find = (tree: any, predicate: (element: any) => boolean): any => {
   if (Array.isArray(tree)) { for (const child of tree) { const found = find(child, predicate); if (found) return found } }
-  else if (tree && typeof tree === 'object') return predicate(tree) ? tree : find(tree.props?.children, predicate)
+  else if (tree && typeof tree === 'object') return predicate(tree) ? tree : find(typeof tree.props?.children === 'function' ? tree.props.children(() => {}) : tree.props?.children, predicate)
 }
 const setup = async () => {
   vi.resetModules(); vi.useFakeTimers(); vi.stubGlobal('window', globalThis)
@@ -250,4 +250,110 @@ it.each(['refresh-draft', 'agent-draft'] as const)('%s stays a pinned #722 limit
   expect(state.activeFilter?.query).toEqual(query)
   expect(p.preview()).toEqual(edited)
   expect(p.onApply).toHaveBeenCalledTimes(1)
+})
+
+
+it('retires just the matching key, preserving the other local edit through the timer', async () => {
+  const p = await panel()
+  p.edit('kindMatching','exact')
+  p.edit('subjects',['b'])
+  p.incoming({subjects:['a'],kindMatching:'exact'})
+  p.incoming({subjects:['a'],kindMatching:'descendants'})
+  const q = {subjects:['b'],kindMatching:'descendants'}
+  expect(p.preview()).toEqual(q)
+  p.fire(); expect(p.onApply).toHaveBeenCalledExactlyOnceWith(q)
+  p.stageButton().props.onClick()
+  expect(p.onStage.mock.lastCall![0].projection.query).toEqual(q)
+})
+it('retires intentional clears on absence, so a later value returns', async () => {
+  const p = await panel({subjects:['a'],kindMatching:'exact'})
+  p.edit('subjects',[]); p.edit('kindMatching','')
+  p.incoming({})
+  p.incoming({subjects:['b'],kindMatching:'descendants'})
+  expect(p.stageButton().props.disabled).toBe(true)
+  p.fire(); expect(p.onApply).toHaveBeenCalledExactlyOnceWith({subjects:['b'],kindMatching:'descendants'})
+})
+it('treats order as authored and omission as distinct from explicit between', async () => {
+  const p = await panel({subjects:['a','b','c'],relationships:'between'})
+  p.edit('subjects',['a','b']);p.edit('relationships','')
+  p.incoming({subjects:['b','a'],relationships:'between'})
+  p.incoming({subjects:['c'],relationships:'none'})
+  expect(p.preview()).toEqual({subjects:['a','b']})
+})
+
+// Use likec4's existing browser/build dependencies, with no DOM shim. The
+// browser download is optional outside browser-enabled development machines.
+it('the mounted Save form preserves real DOM selection through the next keystroke and staged text', async context => {
+  const { createRequire } = await import('node:module')
+  const { existsSync } = await import('node:fs')
+  const require = createRequire(import.meta.url)
+  const tools = createRequire(require.resolve('likec4'))
+  const { chromium } = tools('playwright')
+  if (!existsSync(chromium.executablePath())) { context.skip(); return }
+  const built = await tools('esbuild').build({ bundle: true, write: false, format: 'iife', jsx: 'automatic',
+    stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+      import { createElement } from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { flushSync } from 'react-dom'
+      import { SaveViewDialog } from './src/visual-app/save-view.tsx'
+      const root = createRoot(document.querySelector('#root'))
+      window.renderView = (id, title, description) => flushSync(() => root.render(createElement(SaveViewDialog, {
+        views: [{ id, title, description, query: {}, presentation: {}, path: '.yarramate/projections/'+id+'.yaml', subjectCount: 0 }],
+        activeViewId: id, query: {}, layout: 'layered', direction: 'top-down',
+        showLifecycle: true, showEvidence: true, showOwnership: false, showKindLabels: true,
+        open: true, folder: undefined, onClose() {}, onStage(operation) { window.staged = operation }
+      })))
+    ` } })
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(5000)
+    await page.setContent('<button id="other">Other</button><div id="root"></div>')
+    await page.addScriptTag({ content: built.outputFiles[0].text })
+    let n = 0
+    for (const key of ['title', 'description']) {
+      for (const scenario of [
+        { old: 'Original text', next: 'Incoming title', range: [0, 13], expected: [0, 14] },
+        { old: 'Original text', next: 'Incoming title', range: [2, 2], expected: [2, 2] },
+        { old: 'Original text', next: 'Incoming title', range: [2, 6], expected: [2, 6] },
+        { old: 'Original text', next: 'Hi', range: [4, 9], expected: [2, 2] },
+        { old: '', next: 'Incoming title', range: [0, 0], expected: [0, 0] },
+        { old: 'Already edited', next: 'Peer replacement', range: [6, 6], expected: [6, 6], owned: true },
+      ]) {
+        const id = 'v' + n++
+        await page.evaluate(({ id, key, value }: any) => (window as any).renderView(id,
+          key === 'title' ? value : 'Other title', key === 'description' ? value : 'Other description'),
+          { id, key, value: scenario.owned ? 'Saved original' : scenario.old })
+        const input = page.locator('#save-view-' + key)
+        if (scenario.owned) await input.fill(scenario.old)
+        await input.focus()
+        await input.evaluate((control: HTMLInputElement | HTMLTextAreaElement, range: number[]) =>
+          control.setSelectionRange(range[0]!, range[1]!, 'backward'), scenario.range)
+        await page.evaluate(({ id, key, value }: any) => (window as any).renderView(id,
+          key === 'title' ? value : 'Other title', key === 'description' ? value : 'Other description'),
+          { id, key, value: scenario.next })
+        const effective = scenario.owned ? scenario.old : scenario.next
+        expect(await input.inputValue()).toBe(effective)
+        const selection = await input.evaluate((control: HTMLInputElement | HTMLTextAreaElement) => ({
+          range: [control.selectionStart, control.selectionEnd], focused: document.activeElement === control,
+          direction: control.selectionDirection,
+        }))
+        expect(selection.range).toEqual(scenario.expected)
+        expect(selection.focused).toBe(true)
+        if (scenario.expected[0] !== scenario.expected[1]) expect(selection.direction).toBe('backward')
+        await page.keyboard.type('Z')
+        const expected = effective.slice(0, scenario.expected[0]) + 'Z' + effective.slice(scenario.expected[1])
+        expect(await input.inputValue()).toBe(expected)
+        await page.getByRole('button', { name: 'Save', exact: true }).click()
+        expect(await page.evaluate((key: string) => (window as any).staged.projection.presentation[key], key)).toBe(expected)
+      }
+      const id = 'v' + n++
+      await page.evaluate((id: string) => (window as any).renderView(id, 'Original', 'Original'), id)
+      const input = page.locator('#save-view-' + key)
+      await input.focus(); await input.evaluate((control: HTMLInputElement | HTMLTextAreaElement) => control.select())
+      await page.locator('#other').focus()
+      await page.evaluate((id: string) => (window as any).renderView(id, 'Incoming', 'Incoming'), id)
+      expect(await page.locator('#other').evaluate((other: Element) => document.activeElement === other)).toBe(true)
+    }
+  } finally { await browser.close() }
 })

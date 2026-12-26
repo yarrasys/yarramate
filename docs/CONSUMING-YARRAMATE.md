@@ -1167,13 +1167,18 @@ editor.view() // { viewId: 'current-state', title: 'Current state' }, or null be
   page has none) and the editor carries on. Calling `showView` from inside the
   callback is fine: it is told for the view it opened, once.
 
-The View query form owns only controls the reviewer has edited. Incoming
-persisted queries supply untouched controls and uneditable dimensions to the
+The View query form owns only the 13 query fields the reviewer has edited.
+Incoming persisted queries supply untouched query fields and uneditable
+dimensions to the
 form, document preview, queued Apply and Stage. An intentional empty list or
 cleared choice remains an edit. Apply and Stage do not mark it persisted: a
 matching persisted value acknowledges that control, after which later incoming
 values are taken again. Navigation resets the local edits. The Save form does
 the same for Title and Description; closing it discards its local edits.
+Incoming Save text keeps the focused selection: a full selection covers the
+replacement value, while a partial range or caret is clamped to its bounds.
+Focus alone does not own the field. Presentation toggles still follow the
+local canvas, as before.
 
 This does not change view staging: a later whole-document row at the same path
 still replaces the earlier one. It also does not change refresh query ownership

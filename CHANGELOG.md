@@ -2,15 +2,18 @@
 
 ## Unreleased
 
-### View forms retain only the controls the reviewer edited (#736, part A)
+### View forms retain edited query fields and Save metadata (#736, part A)
 
 **fix:** the View query form, document preview, queued Apply and Stage take
-incoming persisted values for every control the reviewer has not edited.
-Edited controls keep their intent, including an empty list or cleared choice,
+incoming persisted values for the 13 query fields the reviewer has not edited.
+Edited query fields keep their intent, including an empty list or cleared choice,
 until a persisted value acknowledges it. Apply and Stage do not acknowledge
 it. The Save form follows the same rule for Title and Description, so editing
 one cannot silently restore an older value of the other. Navigation discards
 the query form's local ownership; closing the Save form discards its own.
+Incoming Save text preserves a focused full selection or clamps its partial
+range to the new value, so replacement typing does not become an append.
+Presentation toggles still follow the local canvas, as before.
 
 Staged view rows still replace by path; this is not the staging fix for #736.
 A refresh or model commit still re-asks the saved query while an unsaved query

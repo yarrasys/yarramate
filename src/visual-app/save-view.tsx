@@ -1,3 +1,4 @@
+import { Component, type ReactNode } from "react";
 import { useEditedFields } from "./query-fields.js";
 import type { LayoutDirection } from "../layout-direction.js";
 import type { LayoutMode } from "../layout-mode.js";
@@ -142,6 +143,43 @@ export const buildPayload = ({
   };
 };
 
+type TextControl = HTMLInputElement | HTMLTextAreaElement;
+interface TextSelection {
+  readonly start: number;
+  readonly end: number;
+  readonly direction: "forward" | "backward" | "none";
+  readonly all: boolean;
+}
+
+/** Capture before React changes the DOM value, not after its selection collapsed.
+ * Focus is not edit ownership. No wrapper element or focus change is needed. */
+class PreserveTextSelection extends Component<{
+  readonly value: string;
+  readonly children: (ref: (control: TextControl | null) => void) => ReactNode;
+}> {
+  control: TextControl | null = null;
+
+  getSnapshotBeforeUpdate(): TextSelection | null {
+    const control = this.control;
+    if (control === null || control.ownerDocument.activeElement !== control || control.value === this.props.value) return null;
+    const start = control.selectionStart ?? 0;
+    const end = control.selectionEnd ?? start;
+    return { start, end, direction: control.selectionDirection ?? "none",
+      all: start === 0 && end === control.value.length && start !== end };
+  }
+
+  componentDidUpdate(_previous: unknown, _state: unknown, selection: TextSelection | null): void {
+    const control = this.control;
+    if (selection === null || control === null || control.ownerDocument.activeElement !== control) return;
+    const length = control.value.length;
+    control.setSelectionRange(Math.min(selection.start, length), selection.all ? length : Math.min(selection.end, length), selection.direction);
+  }
+
+  render() {
+    return this.props.children(control => { this.control = control; });
+  }
+}
+
 interface SaveViewFormProps {
   readonly activeView: VisualViewSummary | null;
   /**
@@ -178,7 +216,6 @@ function SaveViewForm({
   const { fields: { title, description }, edit } = useEditedFields(
     { title: activeView?.title ?? "", description: activeView?.description ?? "" },
     activeView,
-    activeView?.id,
   );
 
   // `title` and `description` are both required `nonEmptyText` in
@@ -209,22 +246,32 @@ function SaveViewForm({
         >
           <div>
             <label htmlFor="save-view-title">Title</label>
+            <PreserveTextSelection value={title}>
+              {(ref) => (
             <input
+              ref={ref}
               id="save-view-title"
               type="text"
               value={title}
               onChange={(event) => edit("title", event.currentTarget.value)}
               required
             />
+              )}
+            </PreserveTextSelection>
           </div>
           <div>
             <label htmlFor="save-view-description">Description</label>
+            <PreserveTextSelection value={description}>
+              {(ref) => (
             <textarea
+              ref={ref}
               id="save-view-description"
               value={description}
               onChange={(event) => edit("description", event.currentTarget.value)}
               required
             />
+              )}
+            </PreserveTextSelection>
           </div>
           <div className="save-view-actions">
             <button

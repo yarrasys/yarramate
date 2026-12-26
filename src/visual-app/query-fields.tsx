@@ -61,7 +61,7 @@ export const EMPTY_FIELDS: QueryFields = {
  * only when it says the same value; Apply and Stage are not acknowledgements.
  * The live reader lets a queued Apply see keys retired since it was queued.
  */
-export function useEditedFields<T extends object>(persisted: T, source: object | null, owner: string | undefined) {
+export function useEditedFields<T extends object>(persisted: T, source: object | null, owner?: string) {
   const edited = useRef<Partial<T>>({})
   const previous = useRef({ source, owner })
   const [, redraw] = useState(0)
