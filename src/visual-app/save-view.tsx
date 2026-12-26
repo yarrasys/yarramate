@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEditedFields } from "./query-fields.js";
 import type { LayoutDirection } from "../layout-direction.js";
 import type { LayoutMode } from "../layout-mode.js";
 import type { ProjectionDefinition, ProjectionQuery } from "../projection.js";
@@ -165,11 +165,9 @@ interface SaveViewFormProps {
 /**
  * The fields, mounted only while the panel is open.
  *
- * Seeding lives in `useState` initialisers rather than in an effect keyed on
- * openness, because the seed is caused by the panel opening and not by a
- * render. Mounting it fresh each time is what makes "open it and press Save"
- * an overwrite of the active view with nothing retyped, and closing it
- * discard a half-typed name that was never workspace state.
+ * Untouched text follows the persisted view; only an edited control stays
+ * local (#736). Mounting fresh when the form opens or changes view discards
+ * the previous owner's half-typed text without making it workspace state.
  */
 function SaveViewForm({
   activeView,
@@ -177,8 +175,11 @@ function SaveViewForm({
   onSubmit,
   onCancel,
 }: SaveViewFormProps) {
-  const [title, setTitle] = useState(activeView?.title ?? "");
-  const [description, setDescription] = useState(activeView?.description ?? "");
+  const { fields: { title, description }, edit } = useEditedFields(
+    { title: activeView?.title ?? "", description: activeView?.description ?? "" },
+    activeView,
+    activeView?.id,
+  );
 
   // `title` and `description` are both required `nonEmptyText` in
   // `viewSavePayload`, so the form refuses exactly what the server would
@@ -212,7 +213,7 @@ function SaveViewForm({
               id="save-view-title"
               type="text"
               value={title}
-              onChange={(event) => setTitle(event.currentTarget.value)}
+              onChange={(event) => edit("title", event.currentTarget.value)}
               required
             />
           </div>
@@ -221,7 +222,7 @@ function SaveViewForm({
             <textarea
               id="save-view-description"
               value={description}
-              onChange={(event) => setDescription(event.currentTarget.value)}
+              onChange={(event) => edit("description", event.currentTarget.value)}
               required
             />
           </div>

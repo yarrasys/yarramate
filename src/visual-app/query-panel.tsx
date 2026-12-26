@@ -20,6 +20,7 @@ import {
   QueryFacets,
   composeQuery,
   queryToFields,
+  useEditedFields,
   type PresentationFlag,
   type QueryFields,
 } from "./query-fields.js";
@@ -449,8 +450,8 @@ export function QueryPanel({
   // it empty: the fields say nothing, the document says `query: {}`, and
   // staging that would overwrite the view's query with nothing.
   const query = view?.query ?? activeFilter?.query ?? null;
-  const [fields, setFields] = useState<QueryFields>(() =>
-    queryToFields(query),
+  const { fields, read: readFields, edit } = useEditedFields(
+    queryToFields(query), view?.query ?? null, view?.id,
   );
   const [staged, setStaged] = useState(false);
   // Captured once, when this view was opened: the panel is keyed on the active
@@ -463,9 +464,9 @@ export function QueryPanel({
     showKindLabels,
   }));
 
-  // An edit belongs to this panel's view, but its hidden dimensions can
-  // change before the debounce fires (a commit or refresh). Read the latest
-  // committed render and callback rather than the render that queued it.
+  // An edit belongs to this panel's view, but unedited controls and hidden
+  // dimensions can change before the debounce fires (a commit or refresh).
+  // Read the latest committed render and callback, with current ownership.
   const latestApply = useRef({ query, onApply, viewId: view?.id });
   useLayoutEffect(() => {
     latestApply.current = { query, onApply, viewId: view?.id };
@@ -478,7 +479,7 @@ export function QueryPanel({
     debounceHandle.current = null;
   }, [view?.id]);
 
-  const scheduleApply = (next: QueryFields) => {
+  const scheduleApply = () => {
     if (debounceHandle.current !== null)
       window.clearTimeout(debounceHandle.current);
     const owner = view?.id;
@@ -487,7 +488,7 @@ export function QueryPanel({
       debounceHandle.current = null;
       const latest = latestApply.current;
       if (latest.viewId !== owner) return;
-      latest.onApply(composeQuery(next, latest.query));
+      latest.onApply(composeQuery(readFields(queryToFields(latest.query)), latest.query));
     }, APPLY_DEBOUNCE_MS);
     debounceHandle.current = handle;
   };
@@ -497,11 +498,8 @@ export function QueryPanel({
     value: QueryFields[K],
   ) => {
     setStaged(false);
-    setFields((previous) => {
-      const next = { ...previous, [key]: value };
-      scheduleApply(next);
-      return next;
-    });
+    edit(key, value);
+    scheduleApply();
   };
 
   const composed = composeQuery(fields, query);

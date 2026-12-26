@@ -1167,6 +1167,19 @@ editor.view() // { viewId: 'current-state', title: 'Current state' }, or null be
   page has none) and the editor carries on. Calling `showView` from inside the
   callback is fine: it is told for the view it opened, once.
 
+The View query form owns only controls the reviewer has edited. Incoming
+persisted queries supply untouched controls and uneditable dimensions to the
+form, document preview, queued Apply and Stage. An intentional empty list or
+cleared choice remains an edit. Apply and Stage do not mark it persisted: a
+matching persisted value acknowledges that control, after which later incoming
+values are taken again. Navigation resets the local edits. The Save form does
+the same for Title and Description; closing it discards its local edits.
+
+This does not change view staging: a later whole-document row at the same path
+still replaces the earlier one. It also does not change refresh query ownership
+(#722): a model update re-asks the saved query while an unsaved editor query can
+remain in the form. No new host input or response is needed for form ownership.
+
 The viewer also accepts per-subject marks
 (ADR 0119): pass
 `decorations: { [subjectId]: 'added' | 'removed' | 'changed' }` — concepts and
