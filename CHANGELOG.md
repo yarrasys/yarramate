@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### View switches wait for the incoming picture (#727)
+
+**fix:** a view switch keeps the old coherent picture until the first operation
+that would alter it, then leaves the canvas blank until the incoming view's
+latest layout has placed, pinned and framed it. Incoming nodes and edges take
+no pointer input, and Export PNG produces no image during that wait. A rail
+fold still updates the requested picture without anchoring to a stale place.
+The existing 3 s bound and layout-error behavior remain fail-open: they reveal
+what is there if placement does not finish. No save is sent by waiting.
+First open, ordinary refreshes, folds, query edits, quick filters and drags
+retain their existing behavior outside a view switch.
+
 ### Removing a subject from a listed view records an exclusion (#734, part A)
 
 **fix:** Remove from view now appends the subject to `query.exclude` in every
@@ -83,9 +95,8 @@ A whole landing over the view's own query records that new place; a subsequent
 ordinary save writes it. A deliberately overlapping drop is moved clear too,
 because the file cannot distinguish it from a derived parent centre. Ordinary
 leaves, folded boxes and non-overlapping pins keep their existing behavior.
-During a view switch, a newly standalone box can still show its carried derived centre over
-a detached part before the replacement layout lands; this landing rule does
-not suppress that intermediate picture (#727).
+The view-switch wait described above also covers a newly standalone box
+whose carried centre overlaps its detached part before placement.
 
 Reading the view writes no layout sidecar and keeps stored fold preferences.
 A position for a box that disappears is inert. The next whole layout landing

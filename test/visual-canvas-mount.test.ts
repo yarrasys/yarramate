@@ -42,7 +42,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.doUnmock('react'); vi.doUnmock('cyto
   vi.doUnmock('../src/visual-app/session-client.js'); vi.doUnmock('../src/visual-app/graph-canvas.js');
   vi.doUnmock('../src/visual-app/workspace-state.js'); vi.doUnmock('../src/visual-app/context-menu.js'); vi.doUnmock('../src/visual-app/view-tree.js'); vi.resetModules() })
 
-it('mounted veto switches preserve physical marks, equal vetoes keep elements, and local unfolding respects the cut', async () => {
+it('mounted switches wait before scene mutation, preserve physical marks, and scope local unfolding', async () => {
   vi.resetModules()
   vi.doMock('react', async original => {
     const actual = await original<typeof import('react')>()
@@ -92,8 +92,12 @@ it('mounted veto switches preserve physical marks, equal vetoes keep elements, a
   const { App } = await import('../src/visual-app/App.js')
   const { renderToStaticMarkup } = await import('react-dom/server')
   const { installLayoutEngine } = await import('../src/visual-app/elk-layout.js')
-  let layoutCalls = 0
-  installLayoutEngine({ layout: async graph => { layoutCalls += 1; return graph } })
+  let layoutCalls = 0, holdLayout = true
+  const answers: (() => void)[] = []
+  installLayoutEngine({ layout: graph => {
+    layoutCalls += 1
+    return holdLayout ? new Promise(resolve => answers.push(() => resolve(graph))) : Promise.resolve(graph)
+  } })
   vi.stubGlobal('window', { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false }) })
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('cancelAnimationFrame', () => {})
@@ -111,10 +115,11 @@ it('mounted veto switches preserve physical marks, equal vetoes keep elements, a
   const decorations = { part: 'changed', other: 'added' } as const
   let appHooks = new Hooks()
   const outer = new Hooks(), drawing = new Hooks()
+  let presentation: any = {}
   const render = async () => {
     const tree = appHooks.render(() => App({ host: { open: () => () => {}, send() {} }, decorations }))
     renderToStaticMarkup(tree)
-    const element = outer.render(() => actualCanvas.GraphCanvas(canvasProps)) as ReactElement<any>
+    const element = outer.render(() => actualCanvas.GraphCanvas({ ...canvasProps, ...presentation })) as ReactElement<any>
     const drawn = drawing.render(() => (element.type as (props: any) => ReactElement)(element.props))
     const attach = (value: any) => {
       if (!value || typeof value !== 'object') return
@@ -127,6 +132,19 @@ it('mounted veto switches preserve physical marks, equal vetoes keep elements, a
   }
   try {
     await render()
+    expect(cy!.elements('.picture-waiting').empty()).toBe(true)
+    // A view answer during the initial #726 wait does not install a new paint
+    // wait or replace that first-open policy.
+    state = { ...state, activeView: 'first', activeFilter: { ...state.activeFilter!,
+      matchedIds: ['part', 'other'], picture: { viewId: 'first', own: true } } }
+    await render()
+    expect(cy!.elements('.picture-waiting').empty()).toBe(true)
+    holdLayout = false
+    answers.splice(0).forEach(answer => answer())
+    await new Promise(resolve => setTimeout(resolve, 0))
+    state = { ...state, activeView: 'v', activeFilter: { ...state.activeFilter!,
+      matchedIds: ['part', 'other'], picture: { viewId: 'v', own: true } } }
+    await render()
     const marks = () => {
       expect(cy!.getElementById('part').hasClass('deco-changed')).toBe(true)
       expect(cy!.getElementById('other').hasClass('deco-added')).toBe(true)
@@ -134,6 +152,66 @@ it('mounted veto switches preserve physical marks, equal vetoes keep elements, a
       expect(cy!.getElementById('part').hasClass('selected')).toBe(true)
     }
     marks()
+    // Isolate each pre-answer presentation effect with the same props the
+    // shell supplies: nesting replaces elements; folding uses its own effect.
+    for (const [view, incoming] of [['structure', { nesting: ['assignment'] }], ['folds', { folded: new Set(['middle']) }]] as const) {
+      holdLayout = true
+      state = { ...state, activeView: view }
+      presentation = incoming
+      await render()
+      expect(cy!.elements().map(ele => ele.hasClass('picture-waiting')).every(Boolean)).toBe(true)
+      state = { ...state, activeFilter: { ...state.activeFilter!, matchedIds: ['part', 'other'], picture: { viewId: view, own: true } } }
+      await render()
+      holdLayout = false
+      answers.splice(0).forEach(answer => answer())
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(cy!.elements('.picture-waiting').empty()).toBe(true)
+      presentation = {}
+      state = { ...state, activeView: 'v', activeFilter: { ...state.activeFilter!, matchedIds: ['part', 'other'], picture: { viewId: 'v', own: true } } }
+      await render()
+    }
+    // A request abandoned before it changes the old drawing must not turn a
+    // later unowned query into a view switch.
+    state = { ...state, activeView: 'abandoned' }
+    await render()
+    holdLayout = true
+    state = { ...state, activeView: '', activeFilter: { ...state.activeFilter!, matchedIds: ['part', 'other'], picture: { viewId: '', own: false } } }
+    await render()
+    expect(cy!.elements('.picture-waiting').empty()).toBe(true)
+    holdLayout = false
+    answers.splice(0).forEach(answer => answer())
+    await new Promise(resolve => setTimeout(resolve, 0))
+    state = { ...state, activeView: 'v', activeFilter: { ...state.activeFilter!, matchedIds: ['part', 'other'], picture: { viewId: 'v', own: true } } }
+    await render()
+    // Changing the selected view alone keeps the coherent old picture. The
+    // answer is the first mutation here; its nodes and edges take no input.
+    state = { ...state, activeView: 'next' }
+    await render()
+    expect(cy!.elements('.picture-waiting').empty()).toBe(true)
+    holdLayout = true
+    state = { ...state, activeFilter: { ...state.activeFilter!, matchedIds: ['part', 'other'],
+      picture: { viewId: 'next', own: true } } }
+    await render()
+    expect(cy!.elements().map(ele => ele.hasClass('picture-waiting')).every(Boolean)).toBe(true)
+    expect(cy!.getElementById('part').style('events')).toBe('no')
+    marks()
+    // An exclusion replacement while the incoming view waits retains paint
+    // suppression without dropping the other marks.
+    state = { ...state, activeFilter: { ...state.activeFilter!, query: { ...state.activeFilter!.query, exclude: ['middle'] } } }
+    await render()
+    expect(cy!.getElementById('middle').empty()).toBe(true)
+    expect(cy!.elements().map(ele => ele.hasClass('picture-waiting')).every(Boolean)).toBe(true)
+    marks()
+    holdLayout = false
+    const older = answers.shift()!; older()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(cy!.elements('.picture-waiting').nonempty()).toBe(true)
+    answers.splice(0).forEach(answer => answer())
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(cy!.elements('.picture-waiting').empty()).toBe(true)
+    state = { ...state, activeView: 'v', activeFilter: { ...state.activeFilter!,
+      query: { subjects: ['part', 'other'], relationships: 'between' }, matchedIds: ['part', 'other'], picture: { viewId: 'v', own: true } } }
+    await render()
     const original = cy!.getElementById('part')[0]
     state = { ...state, activeFilter: { ...state.activeFilter!, query: { ...state.activeFilter!.query, exclude: ['middle', 'sibling'] } } }
     await render()

@@ -11,6 +11,9 @@ import {
   endWait,
   setViewPending,
   startFirstOpenWait,
+  startPictureWait,
+  viewIdentity,
+  isViewSwitch,
   viewPending,
   markUnplaced,
   markWaiting,
@@ -1402,16 +1405,16 @@ describe('the effects and the layout run are wired as the plan says (#726)', () 
     expect(relayout).toContain("cy.elements(':visible')")
     expect(relayout).not.toContain('UNPLACED')
     const fit = bodyOf('export function fitVisible(')
-    expect(fit).toContain('.not(`.${UNPLACED}`)')
+    expect(fit).toContain('.not(`.${UNPLACED}, .${PICTURE_WAITING}`)')
   })
 
   it('the unplaced rule paints nothing and takes no events', () => {
-    const rule = buildStylesheet(true, true, false, true).find((block) => block.selector === `.${UNPLACED}`)
+    const rule = buildStylesheet(true, true, false, true).find((block) => block.selector.split(', ').includes(`.${UNPLACED}`))
     expect(rule !== undefined && 'style' in rule ? rule.style : undefined).toEqual({
       opacity: UNPLACED_OPACITY,
       events: 'no',
     })
-    const edge = buildStylesheet(true, true, false, true).find((block) => block.selector === `edge.${UNPLACED}`)
+    const edge = buildStylesheet(true, true, false, true).find((block) => block.selector.split(', ').includes(`edge.${UNPLACED}`))
     expect(edge !== undefined && 'style' in edge ? edge.style : undefined).toMatchObject({
       'line-opacity': 0,
       'target-arrow-shape': 'none',
@@ -1725,5 +1728,128 @@ describe('the wait for a layout is bounded, and ended on every path (#726)', () 
       expect(unplacedIds(cy)).toEqual([])
       expect(vi.getTimerCount() - base).toBe(0)
     })
+  })
+})
+
+
+describe('a view switch withholds paint, not places (#727)', () => {
+  it('distinguishes named views, All subjects, unowned queries and Focus return after the first open', () => {
+    const a = viewIdentity('A', true), b = viewIdentity('B', true)
+    const all = viewIdentity('', false), query = viewIdentity('', true)
+    expect(viewIdentity('all', true)).not.toBe(all)
+    expect(query).toBeNull()
+    for (const [before, after] of [[a, b], [a, all], [query, a], [query, all], [all, a]]) {
+      expect(isViewSwitch(before!, after!, true)).toBe(true)
+      expect(isViewSwitch(before!, after!, false)).toBe(false)
+    }
+    for (const [before, after] of [[a, a], [all, all], [a, query], [query, query]]) {
+      expect(isViewSwitch(before!, after!, true)).toBe(false)
+    }
+  })
+
+  it('withholds all nodes and edges, including hidden ones, without losing carried places or allowing a photograph or fit', async () => {
+    const e = engine(), cy = canvas(), w = world(cy)
+    w.open(FLAT); await w.lay()
+    const positions = at(cy), places = placesOnScreen(cy), calls = e.hold.calls
+    startPictureWait(cy)
+    expect(e.hold.calls).toBe(calls)
+    expect(at(cy)).toEqual(positions)
+    expect(placesOnScreen(cy)).toEqual(places)
+    expect(unplacedIds(cy)).toEqual([])
+    expect(cy.elements().map(ele => ele.hasClass('picture-waiting')).every(Boolean)).toBe(true)
+    expect(cy.nodes().every(node => node.style('events') === 'no')).toBe(true)
+    expect(painted(cy).length).toBe(0)
+    expect(drawnPicture(cy, () => 'wrong image')).toBeNull()
+    const viewport = { pan: cy.pan(), zoom: cy.zoom() }
+    expect(fitVisible(cy)).toBe(false)
+    expect({ pan: cy.pan(), zoom: cy.zoom() }).toEqual(viewport)
+    w.state.matched = ['a']; w.filter()
+    w.state.matched = null; w.filter()
+    expect(painted(cy).length).toBe(0)
+    expect(cy.elements().map(ele => ele.hasClass('picture-waiting')).every(Boolean)).toBe(true)
+    await w.lay()
+    expect(cy.elements('.picture-waiting').empty()).toBe(true)
+    expect(painted(cy).length).toBe(IDS.length)
+    cy.destroy()
+  })
+
+  it('the current landing reveals; a superseded answer cannot', async () => {
+    const e = engine(), cy = canvas(), w = world(cy)
+    w.open(FLAT); await w.lay(); e.hold.on = true
+    startPictureWait(cy)
+    const old = w.answer(['a', 'b'])
+    const current = w.answer(['b', 'c'])
+    e.asked[0]!.resolve(); await old
+    expect(painted(cy).length).toBe(0)
+    expect(cy.elements('.picture-waiting').nonempty()).toBe(true)
+    e.asked[1]!.resolve(); await current
+    expect(cy.elements('.picture-waiting').empty()).toBe(true)
+    expect(painted(cy).map(n => n.id()).sort()).toEqual(['b', 'c'])
+    cy.destroy()
+  })
+
+  it('a replacement carries placed boxes and saved pins while keeping the whole incoming picture withheld', async () => {
+    const e = engine(), cy = canvas(), w = world(cy)
+    w.open(FLAT)
+    w.arrangements.hosted('A', { positions: { a: { x: 901, y: 703 } }, routes: undefined, folds: undefined }, () => false)
+    await w.lay()
+    const before = at(cy)
+    startPictureWait(cy); e.hold.on = true
+    const run = w.refresh(FLAT)
+    expect(at(cy)).toEqual(before)
+    expect(unplacedIds(cy)).toEqual([])
+    expect(cy.elements().map(ele => ele.hasClass('picture-waiting')).every(Boolean)).toBe(true)
+    expect(painted(cy).length).toBe(0)
+    expect(placesOnScreen(cy).size).toBe(IDS.length)
+    e.asked[0]!.resolve(); await run
+    expect(cy.getElementById('a').position()).toEqual({ x: 901, y: 703 })
+    expect(cy.elements('.picture-waiting').empty()).toBe(true)
+    cy.destroy()
+  })
+
+  it('a rail fold during the wait uses the unanchored framing policy', async () => {
+    const e = engine(), cy = canvas(), w = world(cy)
+    w.open(FLAT); await w.lay(); e.hold.on = true
+    startPictureWait(cy)
+    const before = { ...cy.getElementById('a').renderedPosition() }
+    rebuildElements(cy, definitions(FLAT), w.pins(), w.filter)
+    let frames = 0
+    const run = relayoutAfterFold(cy, 'top-down', 'layered', true, 'a',
+      arrangementTicket(cy, w.arrangements, A, ''), before, () => { frames += 1; return 'frame' })
+    e.asked[0]!.resolve(); await run
+    expect(frames).toBe(1)
+    expect(cy.elements('.picture-waiting').empty()).toBe(true)
+    cy.destroy()
+  })
+
+  it('keeps one bounded wait through replacement and reveals on failure or an empty target', async () => {
+    vi.useFakeTimers()
+    const e = engine(), cy = canvas(), w = world(cy)
+    const base = vi.getTimerCount()
+    try {
+      w.open(FLAT); await w.lay()
+      startPictureWait(cy); expect(vi.getTimerCount() - base).toBe(1)
+      e.hold.on = true
+      const run = w.refresh(FLAT)
+      expect(vi.getTimerCount() - base).toBe(1)
+      vi.advanceTimersByTime(REVEAL_AFTER_MS - 1)
+      expect(painted(cy).length).toBe(0)
+      vi.advanceTimersByTime(1)
+      expect(painted(cy).length).toBe(IDS.length)
+      expect(vi.getTimerCount() - base).toBe(0)
+      e.asked[0]!.resolve(); await run
+      startPictureWait(cy)
+      await w.answer([])
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(0)
+      w.state.matched = null; w.filter(); startPictureWait(cy)
+      const failed = w.lay().catch(error => error)
+      e.asked[1]!.reject(new Error('layout refused'))
+      expect(await failed).toBeInstanceOf(Error)
+      expect(cy.elements('.picture-waiting').empty()).toBe(true)
+      expect(vi.getTimerCount() - base).toBe(0)
+      startPictureWait(cy); cy.destroy()
+      expect(vi.getTimerCount() - base).toBe(0)
+    } finally { if (!cy.destroyed()) cy.destroy(); vi.useRealTimers() }
   })
 })

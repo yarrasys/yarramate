@@ -65,6 +65,9 @@ import {
   registerRouteInvalidation,
 } from './edge-routes.js'
 
+// Paint withheld for an incoming view, not a box whose place is unknown (#727).
+const PICTURE_WAITING = 'picture-waiting'
+
 // Re-exported so `badges.test.ts` (and any other existing consumer of this
 // module's `LAYER_COLORS`) keeps working - the palette itself now lives in
 // `src/notation/archimate.ts`, the single source of truth shared with any
@@ -681,13 +684,13 @@ export function buildStylesheet(
       // and deaf to the pointer so a click where it is parked reaches what is
       // underneath. The run that places it removes the class in the task that
       // places it.
-      selector: `.${UNPLACED}`,
+      selector: `.${UNPLACED}, .${PICTURE_WAITING}`,
       style: { opacity: UNPLACED_OPACITY, events: 'no' },
     },
     {
       // The same for a box: at that opacity a browser still leaves a few
       // faint pixels of fill, border, label and icon, so each is switched off.
-      selector: `node.${UNPLACED}`,
+      selector: `node.${UNPLACED}, node.${PICTURE_WAITING}`,
       style: {
         'background-opacity': 0,
         'border-opacity': 0,
@@ -702,7 +705,7 @@ export function buildStylesheet(
       // An edge at that opacity still left a pixel of its line behind in a
       // browser, so its line, arrowheads and label are switched off outright:
       // the edge stays visible to cytoscape, and so in the layout's input.
-      selector: `edge.${UNPLACED}`,
+      selector: `edge.${UNPLACED}, edge.${PICTURE_WAITING}`,
       style: {
         'line-opacity': 0,
         'source-arrow-shape': 'none',
@@ -1523,6 +1526,8 @@ export const decideLanding = (
  * them.
  */
 interface Rebuilt {
+  /** The incoming picture is withheld; its boxes still have their carried places. */
+  readonly picture?: true
   readonly places: Places
   readonly unplaced: ReadonlySet<string>
   readonly held: Set<string>
@@ -1541,6 +1546,15 @@ interface Rebuilt {
 // The scratch key the canvas keeps its one answer to "has the view the host
 // asked for answered yet?" under (#726), set once when the canvas is made.
 const VIEW_PENDING = '_viewPending'
+const FIRST_OPEN_ENDED = '_firstOpenEnded'
+
+/** Named views and unfiltered All subjects are destinations; an unowned query is not. */
+export const viewIdentity = (viewId: string, filtered: boolean): string | null =>
+  viewId !== '' ? `view:${viewId}` : filtered ? null : 'all'
+
+/** A same-view answer or query edit is not a switch, nor is the first open. */
+export const isViewSwitch = (before: string | null, after: string | null, firstOpenEnded: boolean): boolean =>
+  firstOpenEnded && after !== null && before !== after
 
 /**
  * Whether the view the host asked for has yet to answer (#726): a view is
@@ -1579,14 +1593,30 @@ export const REVEAL_AFTER_MS = 3000
  * run has ended the wait, and a layout that answers later lands as usual.
  */
 function startWait(cy: Core, rebuilt: Omit<Rebuilt, 'timer' | 'onDestroy' | 'hold'>): void {
+  const firstOpenEnded = cy.scratch(FIRST_OPEN_ENDED) === true
+  const picture = rebuilt.picture ?? (cy.scratch(REBUILT) as Rebuilt | undefined)?.picture
   endWait(cy)
+  // Replacing a wait has not revealed its picture, including on the first open.
+  cy.scratch(FIRST_OPEN_ENDED, firstOpenEnded)
   const timer = setTimeout(() => stripUnplaced(cy), REVEAL_AFTER_MS)
   // A canvas that is destroyed takes its wait with it: nothing outside has to
   // remember to end it.
   const onDestroy = () => clearTimeout(timer)
   cy.one('destroy', onDestroy)
   const hold = (cy.scratch(VIEW_PENDING) as (() => boolean) | undefined) ?? (() => false)
-  cy.scratch(REBUILT, { ...rebuilt, hold, timer, onDestroy } satisfies Rebuilt)
+  cy.scratch(REBUILT, { ...rebuilt, ...(picture ? { picture } : {}), hold, timer, onDestroy } satisfies Rebuilt)
+  if (picture) cy.elements().addClass(PICTURE_WAITING)
+}
+
+/** Withholds paint only, sharing the current rebuild's places and the one wait. */
+export function startPictureWait(cy: Core): void {
+  const waiting = cy.scratch(REBUILT) as Rebuilt | undefined
+  startWait(cy, {
+    places: waiting?.places ?? new Map(),
+    unplaced: waiting?.unplaced ?? new Set(),
+    held: waiting?.held ?? new Set(),
+    picture: true,
+  })
 }
 
 /**
@@ -1601,13 +1631,15 @@ export function startFirstOpenWait(cy: Core): void {
   markUnplaced(cy, everyone)
 }
 
-/** Ends the wait without drawing anything: the timer and what the rebuild kept. */
+/** Ends the timer and any paint-only withhold; stripUnplaced reveals unplaced boxes. */
 export function endWait(cy: Core): void {
   const waiting = cy.scratch(REBUILT) as Rebuilt | undefined
   if (waiting !== undefined) {
     clearTimeout(waiting.timer)
     cy.off('destroy', waiting.onDestroy)
+    if (waiting.picture) cy.elements().removeClass(PICTURE_WAITING)
   }
+  cy.scratch(FIRST_OPEN_ENDED, true)
   cy.removeScratch(REBUILT)
 }
 
@@ -1683,7 +1715,7 @@ export function markWaiting(cy: Core): void {
  * gives them back too); a box the filter hides keeps the display it has.
  */
 export function withoutUnplaced<T>(cy: Core, read: () => T): T {
-  const parked = cy.elements(`.${UNPLACED}`).filter((ele) => ele.visible())
+  const parked = cy.elements(`.${UNPLACED}, .${PICTURE_WAITING}`).filter((ele) => ele.visible())
   if (parked.empty()) return read()
   parked.style('display', 'none')
   try {
@@ -1978,8 +2010,8 @@ export async function relayoutAfterFold(
   mayFitUnanchored?: MayFit,
 ): Promise<boolean> {
   const found = anchorId === null ? null : cy.getElementById(anchorId)
-  // A box that only has a parked place has no place to keep under the eye (#726).
-  const anchor = found !== null && found.hasClass(UNPLACED) ? null : found
+  // A parked box, or a withheld incoming picture, has no screen place to anchor.
+  const anchor = found !== null && (found.hasClass(UNPLACED) || found.hasClass(PICTURE_WAITING)) ? null : found
   const before =
     anchorScreen !== undefined
       ? anchorScreen
@@ -2090,7 +2122,8 @@ export function rescueIfOffScreen(cy: Core): boolean {
 export function fitVisible(cy: Core): boolean {
   // A box with no place yet (#726) is not there to frame; at a first open
   // nothing is, and a Fit then does nothing rather than frame the origin.
-  const visible = cy.elements(':visible').not(`.${UNPLACED}`)
+  // A withheld incoming picture likewise has no drawing to fit (#727).
+  const visible = cy.elements(':visible').not(`.${UNPLACED}, .${PICTURE_WAITING}`)
   if (visible.empty()) return false
   fitReserved(cy, visible, FIT_PADDING)
   return true
@@ -2874,6 +2907,8 @@ function GraphCanvasDrawing({
   const directionRef = useRef(direction)
   const layoutRef = useRef(layout)
   const pendingViewFitRef = useRef(false)
+  const previousViewIdentityRef = useRef(viewIdentity(activeViewId, matchedIds !== null))
+  const pendingViewSwitchRef = useRef(false)
   // The view the viewport was last framed for (#636), stamped by `decideLanding`.
   const landingMemoryRef = useRef<LandingMemory>(NO_LANDING_MEMORY)
   const matchedQueryKeyRef = useRef(matchedQueryKey)
@@ -3250,6 +3285,23 @@ function GraphCanvasDrawing({
     if (selectedId) cy.getElementById(selectedId).addClass('selected')
   }
 
+  // Before any scene effect: presentation can replace the old picture before
+  // its structural answer arrives. An unowned query clears the selection too,
+  // but does not ask for another view (#727).
+  useEffect(() => {
+    const next = viewIdentity(activeViewId, matchedIds !== null)
+    if (cyRef.current && previousViewIdentityRef.current !== next) {
+      pendingViewSwitchRef.current = isViewSwitch(previousViewIdentityRef.current, next, cyRef.current.scratch(FIRST_OPEN_ENDED) === true)
+    }
+    previousViewIdentityRef.current = next
+  }, [activeViewId, matchedIds === null])
+
+  const beginViewSwitch = (cy: Core): void => {
+    if (!pendingViewSwitchRef.current) return
+    pendingViewSwitchRef.current = false
+    startPictureWait(cy)
+  }
+
   // Update elements whenever the graph or its scene structure changes.
   // Explicit exclusions cut containment before folding (#734). A full
   // remove/re-add plus an unscoped layout over every
@@ -3267,6 +3319,7 @@ function GraphCanvasDrawing({
     // nobody sees. The refs hold what the filter effect last applied.
     const filterNow = () =>
       applyFilter(cyRef.current!, matchedIdsRef.current, quickFilterTextRef.current)
+    beginViewSwitch(cyRef.current)
     if (isInitialSyncRef.current) {
       isInitialSyncRef.current = false
       filterNow()
@@ -3363,6 +3416,7 @@ function GraphCanvasDrawing({
     // The node the reader touched, where exactly one changed. On a fold-all
     // there is no single anchor and the layout is free to place everything.
     // Read BEFORE the rebuild: a rebuilt element has not been placed.
+    beginViewSwitch(cy)
     const anchorId = changed.length === 1 ? changed[0]! : null
     const touched = anchorId === null ? null : cy.getElementById(anchorId)
     const anchorScreen =
@@ -3462,6 +3516,7 @@ function GraphCanvasDrawing({
   // needed here.
   useEffect(() => {
     if (!cyRef.current) return
+    beginViewSwitch(cyRef.current)
     applyFilter(cyRef.current, matchedIds, quickFilterText)
     // A structural filter result lands in a later commit than the view id that
     // asked for it. The arming effect above fires only on a view change, so on

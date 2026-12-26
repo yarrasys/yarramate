@@ -114,9 +114,17 @@ A whole landing over the view's own query records that new place; a subsequent
 ordinary save writes it. A deliberately overlapping drop is moved clear too,
 because the file cannot distinguish it from a derived parent centre. Ordinary
 leaves, folded boxes and non-overlapping pins keep their existing behavior.
-During a view switch, a newly standalone box can still show its carried derived centre over
-a detached part before the replacement layout lands; this landing rule does
-not suppress that intermediate picture (#727).
+
+During a view switch the editor withholds the incoming picture until its
+latest layout has placed, pinned and framed it. The old coherent picture
+remains until the first scene change for that switch; the canvas is then blank,
+including a newly standalone box whose carried centre overlaps its detached
+part. Incoming nodes and edges take no pointer input and Export PNG gives no
+image. A rail fold is applied without a stale screen anchor. The existing 3 s
+bound and ordinary layout error reveal what is there if placement does not
+finish. This sends no layout save and adds no condition to saveLayout(), which
+continues to save the arrangement record. First open and ordinary refresh,
+fold, query, quick-filter and drag behavior outside a switch are unchanged.
 
 Add restores membership, not layout history. A vanished box's place may already
 have left the live arrangement record after a whole-view landing. A fresh
