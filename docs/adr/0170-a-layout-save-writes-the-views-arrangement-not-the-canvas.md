@@ -246,9 +246,8 @@ layout's place if unpinned. Ordinary leaves, folded boxes, ancestors that
 still contain drawn children, and saved places with no overlap keep the
 existing rule.
 
-This is a landing rule. During a view switch a newly standalone box may still
-paint its carried derived centre over a detached part until the replacement
-layout lands. Suppressing that intermediate picture remains with #727.
+This is a landing rule. The view-switch paint wait in the 2026-12-26 note
+below covers the intermediate carried centre before this rule is applied.
 
 Overlap means positive area between shape bounding boxes, excluding labels
 and overlays. A detached descendant may itself be a drawn container. The
@@ -339,3 +338,46 @@ reviewer's recommendations, not separate decisions of the owner.
   was already so before this decision. Keeping the reader's zoom is a separate
   question from keeping the box's place, and it is left for its own slice.
   (Settled by #636: an anchored fold keeps the scale the reader has.)
+
+
+## 2026-12-26: withhold an incoming view's paint until placement (#727)
+
+A requested-view switch retains the coherent old drawing until the first
+operation would alter it. The incoming picture is then unpainted until the
+latest valid layout has applied placement, pins, framing and routes. This
+also covers a presentation rebuild before the filter answer and an explicit
+cut that turns a carried parent centre into a standalone box.
+
+The wait is paint-only. A placed box still has its carried place, so refresh
+and fold rebuilds keep reading the same places as before. It is not marked as
+having no place. The canvas uses the existing single bounded wait and its
+current-generation completion, including replacement and destroy cleanup.
+No layout is added, no record is changed by waiting, and no save is caused.
+First open keeps its existing reveal policy. A same-view answer, query edit,
+ordinary fold, refresh or quick filter does not start this wait. An unowned
+Focus or panel query is not itself a requested view; returning to a named view
+or unfiltered All subjects is.
+
+Incoming nodes and edges cannot take pointer input. Export returns no image,
+and Fit has no incoming picture to fit. A rail fold still updates the picture
+but has no stale screen anchor, and its ordinary run becomes the current one.
+A pointer already held before the switch keeps the old picture and drop
+ownership until release, as before. This adds no input queue or save guard.
+
+The owner accepted a blank for the layout time. The existing 3000 ms bound and
+ordinary layout-error path still fail open, revealing what is there if the
+layout never finishes. The timeout reveals the current picture without reframing it. Normal
+viewport controls and quick-filter changes can reframe it before the layout lands. This is not an indefinite blank or a new loading cue.
+No public API, protocol, schema or sidecar key changes.
+
+An empty layout collection ends an ordinary wait as before. It ends a switch
+paint wait only after the destination has answered and its structural picture
+has no members. The existing view-members set is computed before quick-filter
+narrowing: a temporary zero-visible Direction run still belongs to the switch.
+No extra fact or generation advancement is needed. The next valid landing
+ends the wait; a real empty destination, the bound, an error or destruction
+also ends it. A newer scene replacement carries the mode into its existing
+replacement wait. No empty run supersedes an outstanding placement.
+
+Before the first scene change only an arm exists, so a missing structural
+answer keeps the old coherent picture. This introduces no host-answer timeout.

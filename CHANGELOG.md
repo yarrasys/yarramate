@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### View switches wait for the incoming picture (#727)
+
+**fix:** a view switch keeps the old coherent picture until the first operation
+that would alter it, then leaves the canvas blank until the incoming view's
+latest layout has placed, pinned and framed it. Incoming nodes and edges take
+no pointer input, and Export PNG produces no image during that wait. A rail
+fold still updates the requested picture without anchoring to a stale place.
+The existing 3 s bound and layout-error behavior remain fail-open: they reveal
+what is there if placement does not finish. The timeout reveals the current picture without reframing it. Normal
+viewport controls and quick-filter changes can reframe it before the layout lands. No save is sent by waiting.
+First open, ordinary refreshes, folds, query edits, quick filters and drags
+retain their existing behavior outside a view switch.
+An empty intermediate run keeps the wait while the destination answer is out
+or a quick filter hides its structural members. An answered empty destination
+ends cleanly. Before any scene change, a missing filter answer keeps the old
+picture; this adds no structural-answer timeout.
+This also closes the window 1.52.0 documented, in which a container cut away
+by an exclusion could sit on its detached part until the layout landed.
+
 ## 1.52.0
 
 ### Removing a subject from a listed view records an exclusion (#734, part A)
