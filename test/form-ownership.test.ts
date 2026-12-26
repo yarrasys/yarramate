@@ -44,7 +44,7 @@ let active: Hooks | null = null
 const mounted: Hooks[] = []
 const find = (tree: any, predicate: (element: any) => boolean): any => {
   if (Array.isArray(tree)) { for (const child of tree) { const found = find(child, predicate); if (found) return found } }
-  else if (tree && typeof tree === 'object') return predicate(tree) ? tree : find(typeof tree.props?.children === 'function' ? tree.props.children(() => {}) : tree.props?.children, predicate)
+  else if (tree && typeof tree === 'object') return predicate(tree) ? tree : find(tree.props?.children, predicate)
 }
 const setup = async () => {
   vi.resetModules(); vi.useFakeTimers(); vi.stubGlobal('window', globalThis)
@@ -281,79 +281,87 @@ it('treats order as authored and omission as distinct from explicit between', as
   expect(p.preview()).toEqual({subjects:['a','b']})
 })
 
-// Use likec4's existing browser/build dependencies, with no DOM shim. The
-// browser download is optional outside browser-enabled development machines.
-it('the mounted Save form preserves real DOM selection through the next keystroke and staged text', async context => {
-  const { createRequire } = await import('node:module')
-  const { existsSync } = await import('node:fs')
-  const require = createRequire(import.meta.url)
-  const tools = createRequire(require.resolve('likec4'))
-  const { chromium } = tools('playwright')
-  if (!existsSync(chromium.executablePath())) { context.skip(); return }
-  const built = await tools('esbuild').build({ bundle: true, write: false, format: 'iife', jsx: 'automatic',
-    stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
-      import { createElement } from 'react'
-      import { createRoot } from 'react-dom/client'
-      import { flushSync } from 'react-dom'
-      import { SaveViewDialog } from './src/visual-app/save-view.tsx'
-      const root = createRoot(document.querySelector('#root'))
-      window.renderView = (id, title, description) => flushSync(() => root.render(createElement(SaveViewDialog, {
-        views: [{ id, title, description, query: {}, presentation: {}, path: '.yarramate/projections/'+id+'.yaml', subjectCount: 0 }],
-        activeViewId: id, query: {}, layout: 'layered', direction: 'top-down',
-        showLifecycle: true, showEvidence: true, showOwnership: false, showKindLabels: true,
-        open: true, folder: undefined, onClose() {}, onStage(operation) { window.staged = operation }
-      })))
-    ` } })
-  const browser = await chromium.launch({ headless: true })
-  try {
-    const page = await browser.newPage()
-    page.setDefaultTimeout(5000)
-    await page.setContent('<button id="other">Other</button><div id="root"></div>')
-    await page.addScriptTag({ content: built.outputFiles[0].text })
-    let n = 0
-    for (const key of ['title', 'description']) {
-      for (const scenario of [
-        { old: 'Original text', next: 'Incoming title', range: [0, 13], expected: [0, 14] },
-        { old: 'Original text', next: 'Incoming title', range: [2, 2], expected: [2, 2] },
-        { old: 'Original text', next: 'Incoming title', range: [2, 6], expected: [2, 6] },
-        { old: 'Original text', next: 'Hi', range: [4, 9], expected: [2, 2] },
-        { old: '', next: 'Incoming title', range: [0, 0], expected: [0, 0] },
-        { old: 'Already edited', next: 'Peer replacement', range: [6, 6], expected: [6, 6], owned: true },
-      ]) {
-        const id = 'v' + n++
-        await page.evaluate(({ id, key, value }: any) => (window as any).renderView(id,
-          key === 'title' ? value : 'Other title', key === 'description' ? value : 'Other description'),
-          { id, key, value: scenario.owned ? 'Saved original' : scenario.old })
-        const input = page.locator('#save-view-' + key)
-        if (scenario.owned) await input.fill(scenario.old)
-        await input.focus()
-        await input.evaluate((control: HTMLInputElement | HTMLTextAreaElement, range: number[]) =>
-          control.setSelectionRange(range[0]!, range[1]!, 'backward'), scenario.range)
-        await page.evaluate(({ id, key, value }: any) => (window as any).renderView(id,
-          key === 'title' ? value : 'Other title', key === 'description' ? value : 'Other description'),
-          { id, key, value: scenario.next })
-        const effective = scenario.owned ? scenario.old : scenario.next
-        expect(await input.inputValue()).toBe(effective)
-        const selection = await input.evaluate((control: HTMLInputElement | HTMLTextAreaElement) => ({
-          range: [control.selectionStart, control.selectionEnd], focused: document.activeElement === control,
-          direction: control.selectionDirection,
-        }))
-        expect(selection.range).toEqual(scenario.expected)
-        expect(selection.focused).toBe(true)
-        if (scenario.expected[0] !== scenario.expected[1]) expect(selection.direction).toBe('backward')
-        await page.keyboard.type('Z')
-        const expected = effective.slice(0, scenario.expected[0]) + 'Z' + effective.slice(scenario.expected[1])
-        expect(await input.inputValue()).toBe(expected)
-        await page.getByRole('button', { name: 'Save', exact: true }).click()
-        expect(await page.evaluate((key: string) => (window as any).staged.projection.presentation[key], key)).toBe(expected)
-      }
-      const id = 'v' + n++
-      await page.evaluate((id: string) => (window as any).renderView(id, 'Original', 'Original'), id)
-      const input = page.locator('#save-view-' + key)
-      await input.focus(); await input.evaluate((control: HTMLInputElement | HTMLTextAreaElement) => control.select())
-      await page.locator('#other').focus()
-      await page.evaluate((id: string) => (window as any).renderView(id, 'Incoming', 'Incoming'), id)
-      expect(await page.locator('#other').evaluate((other: Element) => document.activeElement === other)).toBe(true)
-    }
-  } finally { await browser.close() }
+
+const saveForm = async (description = 'Original description') => {
+  const h = await setup()
+  const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+  let view = { ...savedView({ subjects: ['a'] }), description }
+  const onStage = vi.fn()
+  const render = () => {
+    const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id, query: view.query,
+      layout: 'layered', direction: 'top-down', ...badges, open: true, folder: undefined, onStage, onClose() {} })
+    return h.render(() => outer.props.children.type(outer.props.children.props))
+  }
+  const input = (key: 'title' | 'description') => find(render(), e => e.props?.id === 'save-view-' + key)
+  render()
+  return { input, onStage,
+    incoming(key: 'title' | 'description', value: string) { view = { ...view, [key]: value }; render() },
+    focus(key: 'title' | 'description') { const field = input(key); field.props.onFocus({ currentTarget: { value: field.props.value } }) },
+    blur(key: 'title' | 'description') { input(key).props.onBlur() },
+    type(key: 'title' | 'description', value: string) { input(key).props.onChange({ currentTarget: { value } }) },
+    form: () => find(render(), e => e.type === 'form'),
+    submit() { find(render(), e => e.type === 'form').props.onSubmit({ preventDefault() {} }) },
+    copy() { find(render(), e => e.type === 'button' && e.props.children === 'Save As New').props.onClick() },
+  }
+}
+
+it.each(['title', 'description'] as const)('focus holds %s without owning it; submit uses the latest value and blur adopts it', async key => {
+  const p = await saveForm(), original = p.input(key).props.value
+  p.focus(key)
+  p.incoming(key, 'Incoming peer text')
+  expect(p.input(key).props.value).toBe(original)
+  p.blur(key)
+  expect(p.input(key).props.value).toBe('Incoming peer text')
+  p.incoming(key, 'Later incoming text')
+  expect(p.input(key).props.value).toBe('Later incoming text')
+  p.focus(key); p.incoming(key, 'Latest persisted text')
+  expect(p.input(key).props.value).toBe('Later incoming text')
+  p.submit()
+  expect(p.onStage.mock.lastCall![0].projection.presentation[key]).toBe('Latest persisted text')
+})
+
+it.each(['title', 'description'] as const)('typing into focused %s owns the text on screen and keeps it on blur', async key => {
+  const p = await saveForm(), original = p.input(key).props.value
+  p.focus(key)
+  p.incoming(key, 'Peer text never displayed')
+  p.type(key, original + 'Z')
+  expect(p.input(key).props.value).toBe(original + 'Z')
+  p.incoming(key, 'Another peer text')
+  expect(p.input(key).props.value).toBe(original + 'Z')
+  p.blur(key)
+  expect(p.input(key).props.value).toBe(original + 'Z')
+  p.submit()
+  expect(p.onStage.mock.lastCall![0].projection.presentation[key]).toBe(original + 'Z')
+})
+
+it.each(['title', 'description'] as const)('Save As New uses effective %s while the unedited display is held', async key => {
+  const p = await saveForm(), original = p.input(key).props.value
+  p.focus(key); p.incoming(key, 'New persisted text')
+  expect(p.input(key).props.value).toBe(original)
+  p.copy()
+  expect(p.onStage.mock.lastCall![0].projection.presentation[key]).toBe('New persisted text')
+})
+
+it.each(['title', 'description'] as const)('an acknowledged focused %s stays displayed but submits the later persisted value', async key => {
+  const p = await saveForm()
+  p.focus(key); p.type(key, 'Locally edited')
+  p.incoming(key, 'Locally edited')
+  p.incoming(key, 'Later peer text')
+  expect(p.input(key).props.value).toBe('Locally edited')
+  p.submit()
+  expect(p.onStage.mock.lastCall![0].projection.presentation[key]).toBe('Later peer text')
+  const q = await saveForm()
+  q.focus(key); q.type(key, 'Locally edited')
+  q.incoming(key, 'Locally edited'); q.incoming(key, 'Later peer text')
+  q.type(key, 'Locally editedZ'); q.submit()
+  expect(q.onStage.mock.lastCall![0].projection.presentation[key]).toBe('Locally editedZ')
+})
+
+it('validation uses effective metadata when the unowned focused Description still displays an empty string', async () => {
+  const p = await saveForm('')
+  p.focus('description'); p.incoming('description', 'Peer supplied the description')
+  expect(p.input('description').props.value).toBe('')
+  expect(p.form().props.noValidate).toBe(true)
+  p.submit()
+  expect(p.onStage.mock.lastCall![0].projection.presentation.description).toBe('Peer supplied the description')
 })

@@ -1175,9 +1175,10 @@ cleared choice remains an edit. Apply and Stage do not mark it persisted: a
 matching persisted value acknowledges that control, after which later incoming
 values are taken again. Navigation resets the local edits. The Save form does
 the same for Title and Description; closing it discards its local edits.
-Incoming Save text keeps the focused selection: a full selection covers the
-replacement value, while a partial range or caret is clamped to its bounds.
-Focus alone does not own the field. Presentation toggles still follow the
+A Save field with focus keeps the text on screen until it loses focus; typing
+edits that text. Focus alone does not own the field. An untouched focused
+field adopts incoming text on blur, and submitting while it is still focused
+writes the latest persisted value, not its held display. Presentation toggles still follow the
 local canvas, as before.
 
 This does not change view staging: a later whole-document row at the same path
