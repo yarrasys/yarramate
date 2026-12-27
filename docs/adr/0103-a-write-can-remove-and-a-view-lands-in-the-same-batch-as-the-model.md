@@ -156,3 +156,66 @@ times, which is the thing #246 asked not to have.
 folders work with no refusal. Rejected on ADR 0043's reasoning: the workspace
 manifest is the author's statement of what the workspace is, and a tool that
 edits it to make its own write valid has removed the author from the decision.
+
+
+## 2026-12-27: one staged view is the base of its next edit (#736)
+
+The owner chose composition on the staged document rather than refusing every
+second writer. The browser resolves the pending write at a view's exact path
+and applies only the producer's intent: Rename changes Title; the query panel
+changes its owned controls; Save over changes its edited Title/Description;
+membership applies its existing Add/Remove command. Unowned query-panel controls
+show that pending base. Save metadata remains based on persisted data: its
+form still shows the saved title after a staged Rename, while untouched Save
+over retains the pending title. Save As New retains its original metadata
+source. A locally owned Subjects list is a whole-list
+assignment and wins for `subjects`, while `exclude` is retained. An intentional
+empty list clears the key, not the ownership. The same private map tracks
+actual panel badge edits. Unowned toggles, preview and changed detection use
+the base declaration, so an idle panel cannot stage a peer's changed badge
+back to the canvas value. This does not change Save's canvas badge policy in
+ADR 0147.
+
+Save over composes only the panel's applied owned query controls on the
+current pending query, otherwise the latest saved query. A canvas query also
+contains borrowed values and cannot identify intent by comparison with a saved
+query. The private applied snapshot contains key/value intent, including
+clears, never the borrowed base. It lives in the panel, is pruned on persisted
+acknowledgement and navigation, and is exposed to Save by a reader whose
+registration ends on unmount. Unapplied edits do not enter Save. A superseded
+applied value, whose current owned value differs, is omitted at Save; the
+current base supplies that key until the next Apply. Unrelated applied keys
+and explicit clears remain. Apply composes only saved query values and owned
+controls for the canvas;
+it never borrows from a pending write. Form chips and document preview still
+show pending membership, so they can differ from the canvas until commit.
+While Subjects is untouched, staged membership is not previewed on the canvas.
+An owned Subjects control is applied as the reviewer's whole-list edit,
+including any staged Add present when it was edited. Undo or Discard of that
+Add does not remove it from the owned list.
+Save As New retains its literal live canvas source.
+Layout, direction and badges retain Save's existing rules. Save As New and
+Duplicate keep their current sources. None of this previews a staged view on
+the canvas automatically or changes refresh query ownership (#722). A refresh
+can re-ask the saved query without acknowledging an applied control; Save over
+still retains that applied intent.
+
+A confirmed Delete still replaces a pending write. A write over a pending
+Delete is refused with the owner-approved notice: "This view is staged for
+deletion. Discard that change to edit the view. Nothing was staged." The
+pending set, revision pins and history are unchanged. The panel cannot report
+Staged, and Save/Rename do not close on refusal. The sentence wraps beside
+the attempted action, inside open dialogs. Menu membership refusals overlay
+the canvas's lower edge without taking drawing height or covering zoom controls.
+The notice is scoped to its target and initiating surface; dismissal or opening
+another form clears it. The overlay
+has a Dismiss button that clears only the notice. Panel refusal scrolls the complete status into view. A successful
+Stage receipt is tied to its pending write and ends when that write leaves.
+
+One Changes row still represents one path and the wire still carries one
+whole write-view or delete-view operation. Each accepted staging action is
+one Undo step. Undo restores the previous staged version; Discard removes the
+combined row, and Undo of Discard restores it. Composition retains the first
+revision pin, so a peer commit still refuses with YMVS312 rather than silently
+rebasing the pin. The browser's private edit callback is not serialized, sent
+to the host, or kept in the changeset. No schema, protocol or server change.

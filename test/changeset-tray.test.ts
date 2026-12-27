@@ -332,6 +332,7 @@ const baseState: VisualAppState = {
   commitNotice: null,
   landedViews: [],
   layoutNotice: null,
+  stagingNotice: null, stagingNoticeTarget: null,
 }
 
 const render = (overrides: Partial<VisualAppState> = {}): string =>

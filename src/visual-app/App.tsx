@@ -1,3 +1,5 @@
+import type { QueryFields } from "./query-fields.js";
+import { pendingViewOf, type ViewEdit } from "./state.js";
 import {
   filteredSubjectCount,
   GraphCanvas,
@@ -407,7 +409,9 @@ const DiagramWorkspace = ({
   onToggleBottomPanel,
   onSelectBottomTab,
   onApplyFilter,
+  onAppliedFields,
   onStageView,
+  onDismissStagingNotice,
   readOnly,
   paletteReachable,
 }: {
@@ -512,7 +516,9 @@ const DiagramWorkspace = ({
   readonly onToggleBottomPanel: () => void;
   readonly onSelectBottomTab: (tab: BottomPanelTabId) => void;
   readonly onApplyFilter: (query: ProjectionQuery) => void;
-  readonly onStageView: (operation: VisualViewOperation) => void;
+  readonly onAppliedFields: (read: (() => Partial<QueryFields>) | null) => void;
+  readonly onStageView: (operation: VisualViewOperation, edit?: ViewEdit) => boolean;
+  readonly onDismissStagingNotice: () => void;
   /**
    * A viewer, not an author (#298, ADR 0117). The canvas still selects,
    * filters and navigates; everything that stages - the Add-subject opener,
@@ -841,9 +847,17 @@ const DiagramWorkspace = ({
             <span>{state.layoutNotice}</span>
           </div>
         )}
+        {state.stagingNoticeTarget?.surface === "menu" && state.stagingNoticeTarget.path === view?.path ? (
+          <div role="status" className="view-staging-notice">
+            <span>{state.stagingNotice}</span>
+            <button type="button" onClick={onDismissStagingNotice}>Dismiss</button>
+          </div>
+        ) : null}
         {waiting === null ? null : <p className="waiting">{waiting}</p>}
       </div>
       <QueryPanel
+        stagingNotice={state.stagingNoticeTarget?.surface === "panel" && state.stagingNoticeTarget.path === view?.path ? state.stagingNoticeTarget : null}
+        onAppliedFields={onAppliedFields}
         // Re-seeded when the reviewer moves to another view, and not when they
         // edit the one they are on: an `editor` filter leaves `activeView`
         // standing, so the fields survive every keystroke and are replaced
@@ -852,6 +866,7 @@ const DiagramWorkspace = ({
         nodes={state.model?.graph.nodes ?? []}
         activeFilter={state.activeFilter}
         view={view}
+        pendingView={pendingViewOf(state.pendingChangeset.viewOperations, view?.path)}
         open={bottomPanel.open}
         tab={bottomPanel.tab}
         showLifecycle={showLifecycle}
@@ -1588,6 +1603,7 @@ export const App = ({
   // One arrangement record per editor (ADR 0170). Held here, above the canvas,
   // so it outlives a canvas that is remounted and is the one thing a save reads.
   const [arrangements] = useState(createArrangements);
+  const appliedFields = useRef<{ view: string | null; read: () => Partial<QueryFields> } | null>(null);
   const {
     state,
     connected,
@@ -1601,6 +1617,7 @@ export const App = ({
     setQuickFilterText,
     stageViewChange,
     stageViewMembership,
+    dismissStagingNotice,
     saveLayout,
     discardChange,
     stageChange,
@@ -1674,6 +1691,7 @@ export const App = ({
   // three context-menu items - and none of them is the form, so the shell owns
   // whether it is open.
   const [saveViewOpen, setSaveViewOpen] = useState(false);
+  const openSaveView = () => { dismissStagingNotice(); setSaveViewOpen(true); };
   // Which folder a new view is saved into. Set by "New view in this folder…"
   // and cleared by every other opener, so the default directory is what a
   // plain "New view…" gets.
@@ -2505,19 +2523,22 @@ export const App = ({
         // same way: from the query on the canvas, because that is what a
         // reviewer reaching for "new view" is usually keeping (#249).
         setSaveViewFolder(undefined);
-        setSaveViewOpen(true);
+        openSaveView();
         dispatchWorkspace({ type: "menu.dismissed" });
         return;
       case "view.delete":
+        dismissStagingNotice();
         // Asked, not done: removing a projection is the one view operation
         // that destroys authored text, so it goes through the same
         // confirm-then-stage shape a subject deletion does.
         dispatchWorkspace({ type: "viewDeletion.asked", id: intent.id });
         return;
       case "view.rename":
+        dismissStagingNotice();
         dispatchWorkspace({ type: "viewRename.asked", id: intent.id });
         return;
       case "view.new-folder":
+        dismissStagingNotice();
         // A folder is a label on a document, so an empty one cannot persist:
         // naming a folder and putting the first view in it are one motion.
         setNamingFolder(true);
@@ -2541,7 +2562,7 @@ export const App = ({
         // the filesystem is involved: both documents sit beside every other
         // projection and say which folder they belong to (ADR 0104).
         setSaveViewFolder(declaredFolder(view));
-        setSaveViewOpen(true);
+        openSaveView();
         dispatchWorkspace({ type: "menu.dismissed" });
         return;
       }
@@ -2669,7 +2690,7 @@ export const App = ({
             // away the thing being saved. It reverses the call #245 made when
             // this item was the only way to reach the form.
             setSaveViewFolder(undefined);
-            setSaveViewOpen(true);
+            openSaveView();
           }}
           onSelectSubject={(id) => {
             const node = state.model?.graph.nodes.find(
@@ -2874,7 +2895,9 @@ export const App = ({
           onApplyFilter={(query) =>
             filter(query, "editor", workspace.nesting, workspace.showResponsibility)
           }
+          onAppliedFields={read => { appliedFields.current = read === null ? null : { view: state.activeView, read }; }}
           onStageView={stageViewChange}
+          onDismissStagingNotice={dismissStagingNotice}
           readOnly={readOnly}
           paletteReachable={offeredSections.includes("palette")}
         />
@@ -3141,6 +3164,8 @@ export const App = ({
         />
       )}
       <SaveViewDialog
+        readAppliedFields={() => appliedFields.current?.view === state.activeView ? appliedFields.current.read() : {}}
+        notice={state.stagingNoticeTarget?.surface === "save" && state.stagingNoticeTarget.path === state.views.find(view => view.id === state.activeView)?.path ? state.stagingNotice : null}
         views={state.views}
         activeViewId={state.activeView}
         // Seeded from what the canvas is drawing: saving a view is keeping the
@@ -3154,8 +3179,8 @@ export const App = ({
         showKindLabels={workspace.showKindLabels}
         open={saveViewOpen}
         folder={saveViewFolder}
-        onClose={() => setSaveViewOpen(false)}
-        onStage={stageViewChange}
+        onClose={() => { setSaveViewOpen(false); dismissStagingNotice(); }}
+        onStage={(operation, edit) => stageViewChange(operation, edit, "save")}
       />
       {!namingFolder ? null : (
         <PromptDialog
@@ -3172,26 +3197,27 @@ export const App = ({
             // with no view in it is a folder no document declares, and so not
             // a folder at all.
             setSaveViewFolder(named);
-            setSaveViewOpen(true);
+            openSaveView();
           }}
           onCancel={() => setNamingFolder(false)}
         />
       )}
       {pendingViewRename === null ? null : (
         <PromptDialog
+          notice={state.stagingNoticeTarget?.surface === "rename" && state.stagingNoticeTarget.path === pendingViewRename.path ? state.stagingNotice : null}
           title="Rename view"
           label="Title"
           initialValue={pendingViewRename.title}
           confirmLabel="Rename"
           cancelLabel="Cancel"
           onConfirm={(title) => {
-            stageViewChange({
+            const accepted = stageViewChange({
               op: "write-view",
               ...renameView(pendingViewRename, title),
-            });
-            dispatchWorkspace({ type: "viewRename.dismissed" });
+            }, base => ({ ...base, presentation: { ...base.presentation, title } }), "rename");
+            if (accepted) dispatchWorkspace({ type: "viewRename.dismissed" });
           }}
-          onCancel={() => dispatchWorkspace({ type: "viewRename.dismissed" })}
+          onCancel={() => { dispatchWorkspace({ type: "viewRename.dismissed" }); dismissStagingNotice(); }}
         />
       )}
       {pendingViewDelete === null ? null : (

@@ -12,6 +12,9 @@ import type { EditorHost } from './editor-host.js'
 import type { VisualServerFrame } from '../adapters/visual/wire.js'
 import {
   commitDecision,
+  viewWriteRefused,
+  type ViewEdit,
+  type ViewStagingSurface,
   initialVisualAppState,
   filterToReresolve,
   settleAsk,
@@ -66,7 +69,8 @@ export interface VisualSession {
   /** What a host's `showView(null)` runs (#654): the whole model, whatever stands. */
   readonly showAllSubjects: () => void
   readonly setQuickFilterText: (text: string) => void
-  readonly stageViewChange: (operation: VisualViewOperation) => void
+  readonly dismissStagingNotice: () => void
+  readonly stageViewChange: (operation: VisualViewOperation, edit?: ViewEdit, surface?: ViewStagingSurface) => boolean
   /** One subject into or out of a view's own membership list, composed on top
    * of whatever is already staged for that view. */
   readonly stageViewMembership: (
@@ -388,8 +392,12 @@ export const useVisualSession = (
     [],
   )
 
-  const stageViewChange = useCallback((operation: VisualViewOperation) => {
-    dispatch({ type: 'changeset.viewStaged', operation })
+  const dismissStagingNotice = useCallback(() => dispatch({ type: "changeset.noticeDismissed" }), [])
+
+  const stageViewChange = useCallback((operation: VisualViewOperation, edit?: ViewEdit, surface?: ViewStagingSurface) => {
+    const refused = operation.op === 'write-view' && viewWriteRefused(stateRef.current, operation.path)
+    dispatch({ type: 'changeset.viewStaged', operation, edit, surface })
+    return !refused
   }, [])
 
   const stageViewMembership = useCallback(
@@ -460,6 +468,7 @@ export const useVisualSession = (
     showAllSubjects,
     setQuickFilterText,
     stageViewChange,
+    dismissStagingNotice,
     stageViewMembership,
     stageChange,
     stageList,

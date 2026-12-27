@@ -1167,10 +1167,9 @@ editor.view() // { viewId: 'current-state', title: 'Current state' }, or null be
   page has none) and the editor carries on. Calling `showView` from inside the
   callback is fine: it is told for the view it opened, once.
 
-The View query form owns only the 13 query fields the reviewer has edited.
+Each of the 13 query fields is owned only after the reviewer edits it.
 Incoming persisted queries supply untouched query fields and uneditable
-dimensions to the
-form, document preview, queued Apply and Stage. An intentional empty list or
+dimensions to the form, document preview, queued Apply and Stage. An intentional empty list or
 cleared choice remains an edit. Apply and Stage do not mark it persisted: a
 matching persisted value acknowledges that control, after which later incoming
 values are taken again. Navigation resets the local edits. The Save form does
@@ -1179,13 +1178,73 @@ A Save field with focus keeps the text on screen; typing edits that text.
 Focus alone does not own the field. An untouched field adopts incoming text
 after focus stays elsewhere through the next render. A script moving focus
 out and straight back in one call keeps the displayed text. Submitting an
-untouched focused field writes the latest persisted value, not its held display. Presentation toggles still follow the
-local canvas, as before.
+untouched focused field writes the latest persisted value, not its held display.
 
-This does not change view staging: a later whole-document row at the same path
-still replaces the earlier one. It also does not change refresh query ownership
-(#722): a model update re-asks the saved query while an unsaved editor query can
-remain in the form. No new host input or response is needed for form ownership.
+The panel also owns only badge toggles the reviewer actually edited: untouched toggles, preview and changed detection
+follow the staged or persisted declaration, without changing the canvas. A
+matching explicit persisted badge declaration acknowledges the edit; an
+undeclared default does not. Save's presentation settings still follow the
+canvas, as described below.
+
+Edits to the same view build on its staged document (#736). Query-panel Stage
+lays over only its owned controls; Rename owns Title; Save over owns its edited
+Title and Description; Add/Remove keeps its per-id membership rule. Unowned
+query-panel controls show the pending write, including Subjects chips from a
+staged Add. An owned Subjects control is a whole-list assignment, including an
+intentional clear; the panel leaves `exclude` untouched. Listing an excluded
+subject does not lift the exclusion: menu Add does. Once Subjects is edited,
+it owns the whole list, including a staged Add present in it. Undo or Discard
+of that Add does not remove it from the owned list; edit Subjects to remove it.
+
+Save's Title and Description remain based on persisted data, as before. After
+staging a Rename, the Save form still shows the saved title. An untouched Save
+over keeps the staged title because it does not own a Title edit. Save As New
+keeps its original metadata source, so that staged Rename does not leak into
+the copy. A Title or Description the reviewer edits is used by either action.
+
+Save over starts from the view's pending query, otherwise its latest saved
+query, and overlays only the query controls this panel actually applied.
+Intentional empty values clear their keys. Values borrowed from the base of an
+earlier Apply do not become intent, and keystrokes still waiting for Apply do
+not enter Save. An applied key whose current owned value has since changed is
+also omitted: until the next Apply, the pending or saved base supplies that
+key, preserving a newer Stage. Unrelated applied keys and explicit clears
+remain. Applied ownership lives with the panel and ends on navigation
+or persisted acknowledgement, including acknowledgement of a prior applied
+value. Undo, Discard and a membership reversal leave Save using the current
+base. The panel's chips and document preview show pending membership, while Apply
+composes on the latest saved query plus owned controls. While Subjects is
+untouched, it never previews a staged Add or Remove on the canvas. Owned Subjects is the reviewer's applied
+whole-list intent and does draw on the canvas. Until commit, unowned chips can
+therefore differ from the drawing. Collapsing the panel hides its body without
+unmounting its ownership or applied reader. Save As New still takes the live
+canvas query; it does not use Save over's applied-control rule. Layout, direction and badge settings are saved as
+before. Save As New still takes the live query; Duplicate still takes the saved
+view. Neither copies another view's pending edits by changing its source.
+
+A confirmed Delete replaces a pending write. A later write to that path is
+refused with "This view is staged for deletion. Discard that change to edit the
+view. Nothing was staged." Pending operations, revision pins and Undo/Redo are
+unchanged. Stage does not report success, and Save/Rename keep their dialogs
+and entered values. The sentence wraps inside Save or Rename, in the panel's
+receipt position for Stage, or over the canvas's lower edge for Add/Remove,
+without taking drawing height or covering zoom controls. It belongs to the
+target and initiating surface, and clears on dismissal or opening another form. The overlay
+has a Dismiss button that clears only the notice.
+Panel refusal scrolls its full status into view. Escape closes Rename from its
+input; Save has no Escape dismissal. Discard the Delete to edit the view. No notice or request is sent to the host by this refusal.
+
+There is still one Changes row per view path. It now holds the combined edits;
+Discard removes the entire row, while Undo restores the preceding staged
+version, including its original revision pin. Undo of Discard restores the
+whole row. The panel's Staged receipt belongs to the write it reported and
+ends if that write is replaced, discarded or undone. Local form ownership is separate and is not acknowledged by Undo,
+Discard or staging. No new host input, response or document key is needed.
+
+Refresh query ownership is unchanged (#722): a model update re-asks the saved
+query while an unsaved editor query can remain in the form. Refresh does not
+acknowledge an applied control that was not persisted. Save over therefore
+retains that applied intent even if the refreshed canvas shows the saved query.
 
 The viewer also accepts per-subject marks
 (ADR 0119): pass

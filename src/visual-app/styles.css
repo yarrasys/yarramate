@@ -3414,3 +3414,31 @@ a.brand:focus-visible {
 .subject-form-field input[aria-invalid='true'] {
   border-color: var(--ochre);
 }
+
+/* Staging refusals stay beside their action, outside the canvas toolbar. */
+.view-staging-notice {
+  margin: 0;
+  padding: var(--step);
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid var(--rule-firm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.query-tab-actions { flex-wrap: wrap; }
+.query-stage-status { flex-basis: 100%; overflow-wrap: anywhere; }
+
+/* A menu refusal overlays the drawing without changing its measured size.
+   Leave the lower-right zoom controls and the panel below it reachable. */
+.canvas > .view-staging-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--step);
+  width: fit-content;
+  position: absolute;
+  inset: auto var(--step) calc(var(--step) * 2 + 2rem) var(--step);
+  z-index: 5;
+}
+
+.canvas > .view-staging-notice button { flex-shrink: 0; }

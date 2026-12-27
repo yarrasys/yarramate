@@ -2747,3 +2747,82 @@ describe("whether a filter answer is for a view already left (#670)", () => {
     expect(actions[0]).toMatchObject({ type: "filter.applied", askedFor: "apps" });
   });
 });
+
+describe('a view edit builds on its staged document (#736)', () => {
+  const view: VisualViewSummary = { id: 'v', path: '.yarramate/projections/v.yaml', title: 'Original',
+    description: 'Original description', query: { subjects: ['a', 'b'], relationships: 'between' }, presentation: {}, subjectCount: 2 }
+  const saved = { format: 'yarramate/projection/v1' as const, id: 'v', version: '1.0', query: view.query,
+    presentation: { title: view.title, description: view.description } }
+  const start = (): VisualAppState => ({ ...initialVisualAppState, views: [view],
+    model: model('v', {}, { [view.path]: digest('a') }) })
+  const write = (state: VisualAppState, edit: import('../src/visual-app/state.js').ViewEdit) => visualAppReducer(state, {
+    type: 'changeset.viewStaged', operation: { op: 'write-view', path: view.path, projection: saved }, edit,
+  })
+  const producers = {
+    panel: (s: VisualAppState) => write(s, base => ({ ...base, query: { ...base.query, kindMatching: 'exact' } })),
+    rename: (s: VisualAppState) => write(s, base => ({ ...base, presentation: { ...base.presentation, title: 'Renamed' } })),
+    membership: (s: VisualAppState) => visualAppReducer(s, { type: 'changeset.viewMembership', viewId: 'v', subjectId: 'b', membership: 'remove' }),
+    delete: (s: VisualAppState) => visualAppReducer(s, { type: 'changeset.viewStaged', operation: { op: 'delete-view', path: view.path } }),
+  }
+  const names = Object.keys(producers) as (keyof typeof producers)[]
+  const pairs = names.flatMap(first => names.filter(second => second !== first).map(second => [first, second] as const))
+  it.each(pairs)('%s then %s preserves each action or refuses an edit after Delete', (first, second) => {
+    const before = producers[first](start()), state = producers[second](before)
+    expect(state.pendingChangeset.viewOperations).toHaveLength(1)
+    expect(state.pendingChangeset.sourceDigests).toEqual({ [view.path]: digest('a') })
+    if (first === 'delete') {
+      expect(state.pendingChangeset).toBe(before.pendingChangeset)
+      expect(state.undoStack).toBe(before.undoStack)
+      expect(state.redoStack).toBe(before.redoStack)
+      expect(state.stagingNotice).toBe('This view is staged for deletion. Discard that change to edit the view. Nothing was staged.')
+      return
+    }
+    expect(state.undoStack).toHaveLength(2)
+    expect(visualAppReducer(state, { type: 'changeset.undone' }).pendingChangeset).toEqual(before.pendingChangeset)
+    if (second === 'delete') expect(state.pendingChangeset.viewOperations[0]!.op).toBe('delete-view')
+    else {
+      const row = state.pendingChangeset.viewOperations[0]!
+      if (row.op !== 'write-view') throw new Error('expected write')
+      const both = [first, second]
+      if (both.includes('panel')) expect(row.projection.query.kindMatching).toBe('exact')
+      if (both.includes('membership')) expect(row.projection.query.exclude).toEqual(['b'])
+      if (both.includes('rename')) expect(row.projection.presentation?.title).toBe('Renamed')
+    }
+    const discarded = visualAppReducer(state, { type: 'changeset.discarded', index: 0 })
+    expect(discarded.pendingChangeset.viewOperations).toEqual([])
+    expect(discarded.pendingChangeset.sourceDigests).toEqual({})
+    expect(visualAppReducer(discarded, { type: 'changeset.undone' }).pendingChangeset).toEqual(state.pendingChangeset)
+  })
+
+  it('composition retains the first pin after another writer changes the saved view', () => {
+    const first = producers.membership(start())
+    const newer = { ...first, views: [{ ...view, query: { subjects: ['a'] } }], model: model('v', {}, { [view.path]: digest('b') }) }
+    const state = producers.rename(newer)
+    expect(state.pendingChangeset.sourceDigests[view.path]).toBe(digest('a'))
+    expect(state.pendingChangeset.viewOperations[0]).toMatchObject({ projection: { query: { subjects: ['a', 'b'], exclude: ['b'] } } })
+  })
+
+  it('a refused write preserves an existing redo branch and never invokes its composer', () => {
+    const deleted = producers.delete(start())
+    const state = { ...deleted, redoStack: [start().pendingChangeset] }
+    const after = write(state, () => { throw new Error('refused edit must not compose') })
+    expect(after.pendingChangeset).toBe(state.pendingChangeset)
+    expect(after.undoStack).toBe(state.undoStack)
+    expect(after.redoStack).toBe(state.redoStack)
+    expect(visualAppReducer(after, { type: 'changeset.discarded', index: 0 }).stagingNotice).toBeNull()
+  })
+  it.each<VisualAppAction>([
+    { type: "view.navigated", viewId: "other" },
+    { type: "filter.cleared", toAll: true },
+    { type: "model.received", model: model(""), views: [] },
+  ])("a view-context change clears the local refusal without changing the staged Delete: %j", action => {
+    const deleted = producers.delete({ ...start(), activeView: "v" });
+    const refused = producers.rename(deleted);
+    expect(refused.stagingNotice).not.toBeNull();
+    const next = visualAppReducer(refused, action);
+    expect(next.stagingNotice).toBeNull();
+    expect(next.pendingChangeset).toEqual(refused.pendingChangeset);
+    expect(next.undoStack).toBe(refused.undoStack);
+  });
+
+})

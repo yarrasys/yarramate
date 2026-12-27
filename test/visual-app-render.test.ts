@@ -51,8 +51,9 @@ const session = vi.hoisted(() => {
     commitNotice: null,
   landedViews: [],
     layoutNotice: null,
+  stagingNotice: null, stagingNoticeTarget: null,
   }
-  return { baseState, state: baseState }
+  return { baseState, state: baseState, dismissStagingNotice: vi.fn() }
 })
 
 vi.mock('../src/visual-app/session-client.js', () => ({
@@ -67,6 +68,7 @@ vi.mock('../src/visual-app/session-client.js', () => ({
     setQuickFilterText: vi.fn(),
     saveView: vi.fn(),
     dismissSavedNotice: vi.fn(),
+    dismissStagingNotice: session.dismissStagingNotice,
     end: vi.fn(),
   }),
 }))
@@ -126,6 +128,23 @@ vi.mock('../src/visual-app/graph-canvas.js', async (importOriginal) => {
   }
 })
 
+// Capture the real shell-to-form seam independently of opener cleanup.
+const noticeForms = vi.hoisted(() => ({ save: [] as any[], tree: [] as any[], forceSaveOpen: false }))
+vi.mock('../src/visual-app/save-view.js', async original => {
+  const actual = await original<typeof import('../src/visual-app/save-view.js')>()
+  return { ...actual, SaveViewDialog: (props: Parameters<typeof actual.SaveViewDialog>[0]) => {
+    noticeForms.save.push(props)
+    return actual.SaveViewDialog({ ...props, open: props.open || noticeForms.forceSaveOpen })
+  } }
+})
+vi.mock('../src/visual-app/view-tree.js', async original => {
+  const actual = await original<typeof import('../src/visual-app/view-tree.js')>()
+  return { ...actual, ViewTree: (props: Parameters<typeof actual.ViewTree>[0]) => {
+    noticeForms.tree.push(props)
+    return actual.ViewTree(props)
+  } }
+})
+
 import { App } from '../src/visual-app/App.js'
 import { KIND_MIME } from '../src/visual-app/kind-palette.js'
 import { panesOf, shellOpening } from '../src/visual-app/workspace-state.js'
@@ -160,6 +179,8 @@ const idleHost: EditorHost = {
 }
 
 beforeEach(() => {
+  noticeForms.save = []; noticeForms.tree = []; noticeForms.forceSaveOpen = false
+  session.dismissStagingNotice.mockClear()
   workspace.hidden = false
   workspace.unread = 0
   workspace.selectedSubject = null
@@ -1577,3 +1598,23 @@ describe('the app tells the canvas which query an answer is for (#636)', () => {
   })
 })
 
+
+describe('view refusal wiring at the actual shell/form seam', () => {
+  const path = '.yarramate/projections/v.yaml'
+  const view = { id: 'v', path, title: 'V', description: 'A view', query: { subjects: ['a'] }, presentation: {}, subjectCount: 1 }
+  const message = 'This view is staged for deletion. Discard that change to edit the view. Nothing was staged.'
+  it.each(['save', 'menu', 'rename', 'panel'] as const)('the rendered Save form receives only its own %s refusal', surface => {
+    // Bypass the opener only here: its dismissal would mask a broken surface guard.
+    noticeForms.forceSaveOpen = true
+    const markup = renderSession({ activeView: view.id, views: [view], stagingNotice: message, stagingNoticeTarget: { path, surface } })
+    expect(noticeForms.save.at(-1).notice).toBe(surface === 'save' ? message : null)
+    const form = markup.split('class="save-view-form"')[1]!.split('</form>')[0]!
+    expect(form.includes(message)).toBe(surface === 'save')
+  })
+  it('the real New view opener dismisses a previous menu notice', () => {
+    renderSession({ activeView: view.id, views: [view], stagingNotice: message, stagingNoticeTarget: { path, surface: 'menu' } })
+    expect(session.dismissStagingNotice).not.toHaveBeenCalled()
+    noticeForms.tree.at(-1).onNewView()
+    expect(session.dismissStagingNotice).toHaveBeenCalledOnce()
+  })
+})

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { composeQuery, queryToFields, type QueryFields } from "./query-fields.js";
+import type { ViewEdit } from "./state.js";
 import { useEditedFields } from "./query-fields.js";
 import type { LayoutDirection } from "../layout-direction.js";
 import type { LayoutMode } from "../layout-mode.js";
@@ -14,6 +16,8 @@ import {
 } from "../adapters/visual/view-identity.js";
 
 export interface SaveViewDialogProps {
+  readonly readAppliedFields?: () => Partial<QueryFields>;
+  readonly notice?: string | null;
   readonly views: readonly VisualViewSummary[];
   readonly activeViewId: string;
   readonly query: ProjectionQuery | null;
@@ -39,7 +43,7 @@ export interface SaveViewDialogProps {
   readonly folder: string | undefined;
   readonly onClose: () => void;
   /** Stages the write. Nothing is on disk until the changeset is committed. */
-  readonly onStage: (operation: VisualViewOperation) => void;
+  readonly onStage: (operation: VisualViewOperation, edit?: ViewEdit) => boolean | void;
 }
 
 export interface BuildPayloadParams {
@@ -144,6 +148,7 @@ export const buildPayload = ({
 };
 
 interface SaveViewFormProps {
+  readonly notice?: string | null;
   readonly activeView: VisualViewSummary | null;
   /**
    * The folder the OPENER named — "New folder…" or "New view in this
@@ -159,6 +164,7 @@ interface SaveViewFormProps {
     id: string | undefined,
     title: string,
     description: string,
+    owned: Partial<{ title: string; description: string }>,
   ) => void;
   readonly onCancel: () => void;
 }
@@ -171,12 +177,13 @@ interface SaveViewFormProps {
  * the previous owner's half-typed text without making it workspace state.
  */
 function SaveViewForm({
+  notice,
   activeView,
   presetFolder,
   onSubmit,
   onCancel,
 }: SaveViewFormProps) {
-  const { fields: { title, description }, edit } = useEditedFields(
+  const { fields: { title, description }, owned, edit } = useEditedFields(
     { title: activeView?.title ?? "", description: activeView?.description ?? "" },
     activeView,
   );
@@ -219,6 +226,7 @@ function SaveViewForm({
               overwriteDropsFolder ? undefined : activeView?.id,
               title,
               description,
+              owned,
             );
           }}
         >
@@ -245,6 +253,7 @@ function SaveViewForm({
               required
             />
           </div>
+          {notice == null ? null : <p role="status" className="view-staging-notice">{notice}</p>}
           <div className="save-view-actions">
             <button
               type="submit"
@@ -264,7 +273,7 @@ function SaveViewForm({
               disabled={incomplete}
               onClick={() => {
                 if (incomplete) return;
-                onSubmit(undefined, title, description);
+                onSubmit(undefined, title, description, owned);
               }}
             >
               Save As New
@@ -297,6 +306,8 @@ function SaveViewForm({
  * reviewer just named.
  */
 export function SaveViewDialog({
+  readAppliedFields,
+  notice,
   views,
   activeViewId,
   query,
@@ -317,8 +328,10 @@ export function SaveViewDialog({
     id: string | undefined,
     title: string,
     description: string,
+    owned: Partial<{ title: string; description: string }>,
   ) => {
-    onStage(
+    const applied = readAppliedFields?.() ?? {};
+    return onStage(
       buildPayload({
         id,
         taken: new Set(views.map((view) => view.id)),
@@ -343,21 +356,33 @@ export function SaveViewDialog({
         showOwnership,
         showKindLabels,
       }),
-    );
+      id === undefined ? undefined : base => composeProjection({
+        id: base.id,
+        title: Object.hasOwn(owned, "title") ? owned.title! : base.presentation?.title ?? "",
+        description: Object.hasOwn(owned, "description") ? owned.description! : base.presentation?.description ?? "",
+        // Only controls actually carried by Apply are query intent. The
+        // canvas also holds borrowed values whose base may since have gone.
+        query: Object.keys(applied).length === 0 ? base.query : composeQuery({ ...queryToFields(base.query), ...applied }, base.query),
+        presentation: {
+          ...base.presentation, layout, direction,
+          showLifecycle, showEvidence, showOwnership, showKindLabels,
+        },
+      }),
+    ) !== false;
   };
 
   if (!open) return null;
   return (
     <div className="save-view-control">
       <SaveViewForm
+        notice={notice}
         // Remount when the reviewer switches view with the form open, so the
         // fields describe the view the Save button would overwrite.
         key={activeViewId}
         activeView={activeView}
         presetFolder={folder}
-        onSubmit={(id, title, description) => {
-          submit(id, title, description);
-          onClose();
+        onSubmit={(id, title, description, owned) => {
+          if (submit(id, title, description, owned)) onClose();
         }}
         onCancel={onClose}
       />
