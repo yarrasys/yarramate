@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.53.0
 
 ### Edits of one view build on its staged version (#736)
 
