@@ -1,4 +1,4 @@
-import type { ViewEdit } from "./state.js";
+import { VIEW_DELETE_NOTICE, type ViewEdit, type VisualAppState } from "./state.js";
 import { emitYaml } from "../yaml-emission.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { CanvasNode } from "../graph-projection.js";
@@ -304,7 +304,7 @@ export const documentChanged = (input: ViewDocumentInput): boolean => {
 
 export interface QueryPanelProps {
   readonly onAppliedFields?: (read: (() => Partial<QueryFields>) | null) => void;
-  readonly stagingNotice?: string | null;
+  readonly stagingNotice?: VisualAppState["stagingNoticeTarget"];
   readonly pendingView?: ProjectionDefinition;
   /** Every concept the workspace declares, not the ones on screen: the
    * excluded list is the difference between the two. */
@@ -481,6 +481,10 @@ export function QueryPanel({
     Object.hasOwn(badges, key))) as Partial<BadgeChoices>;
   const [staged, setStaged] = useState(false);
   const stagedWrite = useRef<ProjectionDefinition | undefined>(undefined);
+  const statusRef = useRef<HTMLSpanElement | null>(null);
+  useLayoutEffect(() => {
+    if (stagingNotice != null) statusRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [stagingNotice]);
   useLayoutEffect(() => {
     if (!staged) return;
     if (pendingView === undefined) setStaged(false);
@@ -751,8 +755,8 @@ export function QueryPanel({
                       >
                         Stage view change
                       </button>
-                      <span role="status" className="query-stage-status">
-                        {stagingNotice ?? (staged
+                      <span role="status" className="query-stage-status" ref={statusRef}>
+                        {stagingNotice != null ? VIEW_DELETE_NOTICE : (staged
                           ? "Staged. It lands when the changeset is committed."
                           : "")}
                       </span>

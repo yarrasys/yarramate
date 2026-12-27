@@ -10,14 +10,17 @@ not own. Untouched query-panel controls show that staged version. Panel badge
 toggles also retain incoming declarations until the reviewer actually edits
 them; an idle panel no longer stages an older canvas flag over a peer change.
 An owned Subjects list replaces `subjects`, including an intentional clear, while the staged
-`exclude` is kept. Save over starts from the current staged or saved query
+`exclude` is kept. Undo or Discard of a staged Add does not remove it from a
+Subjects list the reviewer has since edited. Save over starts from the current staged or saved query
 and overlays only this panel's owned controls that have actually been applied,
 including intentional clears. The panel's chips and document preview show
 staged membership, while Apply sends only saved query values plus owned edits
-to the canvas; staged Add/Remove are not previewed there until commit. Save As
-New still copies the live canvas query. Borrowed canvas values and edits still waiting
-for Apply cannot overwrite that base. Applied ownership ends on navigation or
-persisted acknowledgement. Save's
+to the canvas; while Subjects is untouched, staged Add/Remove are not previewed
+there until commit. Save As New still copies the live canvas query. Borrowed canvas values and edits still waiting
+for Apply cannot overwrite that base. An applied value whose current owned
+value differs is omitted at Save: the staged or saved base supplies that key
+until the next Apply. Unrelated applied controls and explicit clears remain.
+Applied ownership ends on navigation or persisted acknowledgement. Save's
 layout, direction and badges, Save As New and Duplicate keep their existing
 rules. Save metadata stays based on persisted data: after a staged Rename,
 the form still shows the saved title, while an untouched Save over keeps the
@@ -27,8 +30,10 @@ A write after a staged Delete is refused: "This view is staged for deletion.
 Discard that change to edit the view. Nothing was staged." The deletion and
 its revision pin remain; no Undo step is added, Stage does not claim success,
 and Save and Rename stay open. The full refusal wraps inside the open dialog,
-in the panel's receipt position, or below the canvas for a membership action.
-It is scoped to the target and clears on dismissal. A Stage receipt ends when
+in the panel's receipt position, or over the canvas's lower edge for membership,
+clear of zoom controls without resizing the drawing. It is scoped to its target
+and initiating surface and clears on dismissal or opening another form. Panel
+refusal scrolls the full status into view. A Stage receipt ends when
 its write is replaced, discarded or undone. A confirmed Delete still replaces a staged
 write. One Changes row holds the combined edits: Undo unwinds each staging
 action and Discard removes the whole row. No wire operation or file format

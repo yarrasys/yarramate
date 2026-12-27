@@ -70,18 +70,22 @@ const panel = async (query: ProjectionQuery = { subjects: ['a', 'b'], relationsh
   let pendingView: import("../src/projection.js").ProjectionDefinition | undefined
   let canvasBadges = { ...badges }
   let open = true
+  let stagingNotice: import("../src/visual-app/state.js").VisualAppState["stagingNoticeTarget"] = null
   let readAppliedFields: (() => Partial<QueryFields>) | null = null
   const onApply = vi.fn(), onStage = vi.fn(), onTogglePresentation = vi.fn((flag: string, value: boolean) => {
     if (Object.hasOwn(canvasBadges, flag)) canvasBadges = { ...canvasBadges, [flag]: value }
   })
-  const render = () => hooks.render(() => QueryPanel({ nodes: [], view, pendingView, activeFilter: null, open, tab: 'view-query',
+  const render = () => hooks.render(() => QueryPanel({ nodes: [], view, pendingView, activeFilter: null, stagingNotice, open, tab: 'view-query',
     ...canvasBadges, showNudges: false, onAppliedFields: read => { readAppliedFields = read }, onTogglePresentation, onToggleOpen() {}, onSelectTab() {}, onApply, onStage }))
   const fields = () => find(render(), e => e.type === QueryFacets).props.fields as QueryFields
   const edit = <K extends keyof QueryFields>(key: K, value: QueryFields[K]) => find(render(), e => e.type === QueryFacets).props.onChange(key, value)
   const preview = () => parse(find(render(), e => e.type === 'pre' && e.props.className === 'query-document').props.children).query
   const stageButton = () => find(render(), e => e.type === 'button' && e.props.children === 'Stage view change')
   render()
-  return { hooks, close() { open = false; render() }, readAppliedFields: () => readAppliedFields?.() ?? {}, onApply, onStage, fields, edit, preview, stageButton, onTogglePresentation,
+  return { hooks,
+    statusElement: () => find(render(), e => e.props?.className === 'query-stage-status'),
+    refusal() { stagingNotice = { path: view.path, surface: 'panel' }; render() },
+    close() { open = false; render() }, readAppliedFields: () => readAppliedFields?.() ?? {}, onApply, onStage, fields, edit, preview, stageButton, onTogglePresentation,
     presentation(next: import('../src/projection.js').ProjectionDefinition['presentation']) { view = { ...view, presentation: next }; render() },
     toggle(flag: import('../src/visual-app/query-fields.js').PresentationFlag, value: boolean) { find(render(), e => e.type === PresentationToggles).props.onTogglePresentation(flag, value) },
     toggles: () => find(render(), e => e.type === PresentationToggles).props,
@@ -823,7 +827,7 @@ it('a target-scoped refusal is dismissed without altering a Delete on an inactiv
   const deleted = visualAppReducer({ ...initialVisualAppState, activeView: 'other' }, { type: 'changeset.viewStaged', operation: { op: 'delete-view', path } })
   const refused = visualAppReducer(deleted, { type: 'changeset.viewStaged', operation: { op: 'write-view', path,
     projection: { format: 'yarramate/projection/v1', version: '1.0', id: 'inactive', query: {} } } })
-  expect(refused.stagingNoticeTarget).toEqual({ path, membership: false })
+  expect(refused.stagingNoticeTarget).toEqual({ path, surface: "panel" })
   const dismissed = visualAppReducer(refused, { type: 'changeset.noticeDismissed' })
   expect(dismissed.stagingNotice).toBeNull()
   expect(dismissed.stagingNoticeTarget).toBeNull()
@@ -838,4 +842,94 @@ it('acknowledging the current owned control also retires a different older appli
   p.incoming({ subjects: ['a', 'b'], relationships: 'between' })
   expect(p.fields().kindMatching).toBe('')
   expect(p.readAppliedFields()).toEqual({})
+})
+
+it('second accepted Stage gets its own fresh receipt',async()=>{
+  const p=await panel()
+  for(const v of ['exact','descendants'] as const){
+    p.edit('kindMatching',v)
+    p.stageButton().props.onClick()
+    p.pending(p.onStage.mock.lastCall![0].projection)
+    expect(p.status()).toContain('Staged.')
+  }
+})
+it('menu refusal belongs to menu and leaves with the view',async()=>{
+ const {visualAppReducer:r,initialVisualAppState:init}=await import('../src/visual-app/state.js')
+ const view=savedView({subjects:['a','b']})
+ const del=r({...init,activeView:view.id,views:[view]},{type:'changeset.viewStaged',operation:{op:'delete-view',path:view.path}})
+ const refused=r(del,{type:'changeset.viewMembership',viewId:view.id,subjectId:'a',membership:'remove'})
+ expect(refused.stagingNoticeTarget).toEqual({path:view.path,surface:"menu"})
+ expect(r(refused,{type:'view.navigated',viewId:'other'}).stagingNoticeTarget).toBeNull()
+})
+it('a newer staged value survives Save in the gap after a refresh',async()=>{
+ const query={subjects:['a','b'],relationships:'between'} as const
+ const p=await panel()
+ p.edit('kindMatching','exact');p.fire()
+ p.incoming({...query})
+ p.edit('kindMatching','descendants')
+ p.stageButton().props.onClick()
+ const staged=p.onStage.mock.lastCall![0].projection
+ p.pending(staged)
+ expect(p.preview().kindMatching).toBe('descendants')
+ const h=await setup()
+ const {SaveViewDialog}=await import('../src/visual-app/save-view.js')
+ const view=savedView(query)
+ const onStage=vi.fn()
+ const outer:any=SaveViewDialog({views:[view],activeViewId:view.id,query,readAppliedFields:p.readAppliedFields,
+      layout:'layered',direction:'top-down',...badges,open:true,folder:undefined,onStage,onClose(){}})
+ const form=h.render(()=>outer.props.children.type(outer.props.children.props))
+ find(form,e=>e.type==='form').props.onSubmit({preventDefault(){}})
+ const [,amend]=onStage.mock.lastCall!
+ expect(amend(staged).query.kindMatching).toBe('descendants')
+})
+
+it.each([false, true])('Save omits superseded applied values without Stage; Apply before Save is %s', async landed => {
+  const p = await panel()
+  p.edit('kindMatching', 'exact'); p.edit('relationships', 'none'); p.fire()
+  p.incoming({ subjects: ['a', 'b'], relationships: 'between' })
+  p.edit('kindMatching', 'descendants')
+  if (landed) p.fire()
+  expect(p.readAppliedFields()).toEqual(landed
+    ? { kindMatching: 'descendants', relationships: 'none' }
+    : { relationships: 'none' })
+  const h = await setup(), { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+  const view = savedView({ subjects: ['a', 'b'], relationships: 'between' }), onStage = vi.fn()
+  const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id, query: view.query,
+    readAppliedFields: p.readAppliedFields, layout: 'layered', direction: 'top-down', ...badges,
+    open: true, folder: undefined, onStage, onClose() {} })
+  const form = h.render(() => outer.props.children.type(outer.props.children.props))
+  find(form, e => e.type === 'form').props.onSubmit({ preventDefault() {} })
+  const amended = onStage.mock.lastCall![1]({ format: 'yarramate/projection/v1', version: '1.0', id: view.id, query: view.query })
+  expect(amended.query).toEqual({ subjects: ['a', 'b'], relationships: 'none', ...(landed ? { kindMatching: 'descendants' } : {}) })
+})
+it('the latest applied value wins when Apply runs between Stage and Save', async () => {
+  const p = await panel()
+  p.edit('kindMatching', 'exact'); p.fire(); p.incoming({ subjects: ['a', 'b'], relationships: 'between' })
+  p.edit('kindMatching', 'descendants'); p.stageButton().props.onClick()
+  const staged = p.onStage.mock.lastCall![0].projection; p.pending(staged); p.fire()
+  expect(p.readAppliedFields()).toEqual({ kindMatching: 'descendants' })
+})
+it('superseding one applied control keeps unrelated explicit clears and equal arrays', async () => {
+  const p = await panel({ subjects: ['a', 'b'], kindMatching: 'exact', relationships: 'between' })
+  p.edit('kindMatching', ''); p.edit('subjects', ['a']); p.edit('relationships', 'none'); p.fire()
+  p.edit('relationships', 'between'); p.edit('subjects', ['a'])
+  expect(p.readAppliedFields()).toEqual({ kindMatching: '', subjects: ['a'] })
+})
+it('each panel refusal scrolls its full status into view, but unrelated renders do not', async () => {
+  const p = await panel(), scrollIntoView = vi.fn()
+  p.statusElement().props.ref.current = { scrollIntoView }
+  p.refusal(); expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', inline: 'nearest' })
+  expect(p.status()).toContain('Nothing was staged.')
+  p.fields(); expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  p.refusal(); expect(scrollIntoView).toHaveBeenCalledTimes(2)
+})
+it.each(['panel', 'save', 'rename'] as const)('a refused %s write keeps only its initiating surface', async surface => {
+  const { initialVisualAppState, visualAppReducer } = await import('../src/visual-app/state.js')
+  const view = savedView({ subjects: ['a'] })
+  const deleted = visualAppReducer(initialVisualAppState, { type: 'changeset.viewStaged', operation: { op: 'delete-view', path: view.path } })
+  const refused = visualAppReducer(deleted, { type: 'changeset.viewStaged', surface,
+    operation: { op: 'write-view', path: view.path, projection: { format: 'yarramate/projection/v1', version: '1.0', id: view.id, query: view.query } } })
+  expect(refused.stagingNoticeTarget).toEqual({ path: view.path, surface })
+  expect(refused.pendingChangeset).toBe(deleted.pendingChangeset)
+  expect(refused.undoStack).toBe(deleted.undoStack)
 })

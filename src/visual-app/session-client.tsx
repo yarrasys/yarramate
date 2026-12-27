@@ -14,6 +14,7 @@ import {
   commitDecision,
   viewWriteRefused,
   type ViewEdit,
+  type ViewStagingSurface,
   initialVisualAppState,
   filterToReresolve,
   settleAsk,
@@ -69,7 +70,7 @@ export interface VisualSession {
   readonly showAllSubjects: () => void
   readonly setQuickFilterText: (text: string) => void
   readonly dismissStagingNotice: () => void
-  readonly stageViewChange: (operation: VisualViewOperation, edit?: ViewEdit) => boolean
+  readonly stageViewChange: (operation: VisualViewOperation, edit?: ViewEdit, surface?: ViewStagingSurface) => boolean
   /** One subject into or out of a view's own membership list, composed on top
    * of whatever is already staged for that view. */
   readonly stageViewMembership: (
@@ -393,9 +394,9 @@ export const useVisualSession = (
 
   const dismissStagingNotice = useCallback(() => dispatch({ type: "changeset.noticeDismissed" }), [])
 
-  const stageViewChange = useCallback((operation: VisualViewOperation, edit?: ViewEdit) => {
+  const stageViewChange = useCallback((operation: VisualViewOperation, edit?: ViewEdit, surface?: ViewStagingSurface) => {
     const refused = operation.op === 'write-view' && viewWriteRefused(stateRef.current, operation.path)
-    dispatch({ type: 'changeset.viewStaged', operation, edit })
+    dispatch({ type: 'changeset.viewStaged', operation, edit, surface })
     return !refused
   }, [])
 

@@ -1192,7 +1192,9 @@ Title and Description; Add/Remove keeps its per-id membership rule. Unowned
 query-panel controls show the pending write, including Subjects chips from a
 staged Add. An owned Subjects control is a whole-list assignment, including an
 intentional clear; the panel leaves `exclude` untouched. Listing an excluded
-subject does not lift the exclusion: menu Add does.
+subject does not lift the exclusion: menu Add does. Once Subjects is edited,
+it owns the whole list, including a staged Add present in it. Undo or Discard
+of that Add does not remove it from the owned list; edit Subjects to remove it.
 
 Save's Title and Description remain based on persisted data, as before. After
 staging a Rename, the Save form still shows the saved title. An untouched Save
@@ -1204,12 +1206,15 @@ Save over starts from the view's pending query, otherwise its latest saved
 query, and overlays only the query controls this panel actually applied.
 Intentional empty values clear their keys. Values borrowed from the base of an
 earlier Apply do not become intent, and keystrokes still waiting for Apply do
-not enter Save. Applied ownership lives with the panel and ends on navigation
+not enter Save. An applied key whose current owned value has since changed is
+also omitted: until the next Apply, the pending or saved base supplies that
+key, preserving a newer Stage. Unrelated applied keys and explicit clears
+remain. Applied ownership lives with the panel and ends on navigation
 or persisted acknowledgement, including acknowledgement of a prior applied
 value. Undo, Discard and a membership reversal leave Save using the current
 base. The panel's chips and document preview show pending membership, while Apply
-composes on the latest saved query plus owned controls. It never previews a
-staged Add or Remove on the canvas. Owned Subjects is the reviewer's applied
+composes on the latest saved query plus owned controls. While Subjects is
+untouched, it never previews a staged Add or Remove on the canvas. Owned Subjects is the reviewer's applied
 whole-list intent and does draw on the canvas. Until commit, unowned chips can
 therefore differ from the drawing. Collapsing the panel hides its body without
 unmounting its ownership or applied reader. Save As New still takes the live
@@ -1222,9 +1227,11 @@ refused with "This view is staged for deletion. Discard that change to edit the
 view. Nothing was staged." Pending operations, revision pins and Undo/Redo are
 unchanged. Stage does not report success, and Save/Rename keep their dialogs
 and entered values. The sentence wraps inside Save or Rename, in the panel's
-receipt position for Stage, or below the canvas for Add/Remove. It belongs to
-the attempted target and disappears when its dialog is dismissed. Discard the
-Delete to edit the view. No notice or request is sent to the host by this refusal.
+receipt position for Stage, or over the canvas's lower edge for Add/Remove,
+without taking drawing height or covering zoom controls. It belongs to the
+target and initiating surface, and clears on dismissal or opening another form.
+Panel refusal scrolls its full status into view. Escape closes Rename from its
+input; Save has no Escape dismissal. Discard the Delete to edit the view. No notice or request is sent to the host by this refusal.
 
 There is still one Changes row per view path. It now holds the combined edits;
 Discard removes the entire row, while Undo restores the preceding staged

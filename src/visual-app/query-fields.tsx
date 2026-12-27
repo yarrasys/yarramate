@@ -94,7 +94,10 @@ export function useEditedFields<T extends object>(persisted: T, source: object |
     redraw(value => value + 1)
   }
   const markApplied = () => { applied.current = { ...edited.current } }
-  const readApplied = (): Partial<T> => previous.current.owner === owner ? { ...applied.current } : {}
+  const readApplied = (): Partial<T> => previous.current.owner === owner
+    ? Object.fromEntries(Object.entries(applied.current).filter(([key, value]) =>
+      Object.hasOwn(edited.current, key) && JSON.stringify(edited.current[key as keyof T]) === JSON.stringify(value))) as Partial<T>
+    : {}
   return { markApplied, readApplied, fields: read(persisted), owned: previous.current.owner === owner ? edited.current : {}, read, edit }
 }
 

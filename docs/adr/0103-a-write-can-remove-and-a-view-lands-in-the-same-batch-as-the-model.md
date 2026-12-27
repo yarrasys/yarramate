@@ -182,10 +182,17 @@ contains borrowed values and cannot identify intent by comparison with a saved
 query. The private applied snapshot contains key/value intent, including
 clears, never the borrowed base. It lives in the panel, is pruned on persisted
 acknowledgement and navigation, and is exposed to Save by a reader whose
-registration ends on unmount. Unapplied edits do not enter Save. Apply composes only saved query values and owned controls for the canvas;
+registration ends on unmount. Unapplied edits do not enter Save. A superseded
+applied value, whose current owned value differs, is omitted at Save; the
+current base supplies that key until the next Apply. Unrelated applied keys
+and explicit clears remain. Apply composes only saved query values and owned
+controls for the canvas;
 it never borrows from a pending write. Form chips and document preview still
 show pending membership, so they can differ from the canvas until commit.
-An owned Subjects control is applied as the reviewer's whole-list edit.
+While Subjects is untouched, staged membership is not previewed on the canvas.
+An owned Subjects control is applied as the reviewer's whole-list edit,
+including any staged Add present when it was edited. Undo or Discard of that
+Add does not remove it from the owned list.
 Save As New retains its literal live canvas source.
 Layout, direction and badges retain Save's existing rules. Save As New and
 Duplicate keep their current sources. None of this previews a staged view on
@@ -198,8 +205,10 @@ Delete is refused with the owner-approved notice: "This view is staged for
 deletion. Discard that change to edit the view. Nothing was staged." The
 pending set, revision pins and history are unchanged. The panel cannot report
 Staged, and Save/Rename do not close on refusal. The sentence wraps beside
-the attempted action, inside open dialogs. Menu membership refusals use a row
-below the canvas. The notice is targeted and dismissal clears it. A successful
+the attempted action, inside open dialogs. Menu membership refusals overlay
+the canvas's lower edge without taking drawing height or covering zoom controls.
+The notice is scoped to its target and initiating surface; dismissal or opening
+another form clears it. Panel refusal scrolls the complete status into view. A successful
 Stage receipt is tied to its pending write and ends when that write leaves.
 
 One Changes row still represents one path and the wire still carries one

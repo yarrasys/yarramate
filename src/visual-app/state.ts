@@ -55,6 +55,8 @@ import type {
  * Without a pending write, base and saved are the same object. */
 export type ViewEdit = (base: ProjectionDefinition, saved: ProjectionDefinition) => ProjectionDefinition;
 
+export type ViewStagingSurface = "panel" | "save" | "rename" | "menu";
+
 export const VIEW_DELETE_NOTICE = "This view is staged for deletion. Discard that change to edit the view. Nothing was staged.";
 
 export const viewWriteRefused = (state: VisualAppState, path: string): boolean =>
@@ -232,7 +234,7 @@ export interface VisualAppState {
   readonly layoutNotice: string | null;
   /** A local staging refusal, never a commit result. */
   readonly stagingNotice: string | null;
-  readonly stagingNoticeTarget: { readonly path: string; readonly membership: boolean } | null;
+  readonly stagingNoticeTarget: { readonly path: string; readonly surface: ViewStagingSurface } | null;
 }
 
 export type VisualAppAction =
@@ -315,6 +317,7 @@ export type VisualAppAction =
       readonly type: "changeset.viewStaged";
       readonly operation: VisualViewOperation;
       readonly edit?: ViewEdit;
+      readonly surface?: ViewStagingSurface;
     }
   /**
    * One subject into or out of one view's own membership list.
@@ -1112,7 +1115,7 @@ const transition = (
       // One row per document, built from the last staged version (#736).
       // A confirmed delete can replace a write; an edit cannot cancel a delete.
       if (action.operation.op === "write-view" && viewWriteRefused(state, action.operation.path))
-        return { ...state, stagingNotice: VIEW_DELETE_NOTICE, stagingNoticeTarget: { path: action.operation.path, membership: false } };
+        return { ...state, stagingNotice: VIEW_DELETE_NOTICE, stagingNoticeTarget: { path: action.operation.path, surface: action.surface ?? "panel" } };
       let operation = action.operation;
       if (operation.op === "write-view" && action.edit !== undefined) {
         const view = state.views.find(view => view.path === operation.path);
@@ -1146,7 +1149,7 @@ const transition = (
       const pending = state.pendingChangeset.viewOperations.find(
         (operation) => operation.path === view.path,
       );
-      if (pending?.op === "delete-view") return { ...state, stagingNotice: VIEW_DELETE_NOTICE, stagingNoticeTarget: { path: view.path, membership: true } };
+      if (pending?.op === "delete-view") return { ...state, stagingNotice: VIEW_DELETE_NOTICE, stagingNoticeTarget: { path: view.path, surface: "menu" } };
       const saved = composeProjection({
         id: view.id,
         title: view.title,
