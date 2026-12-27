@@ -484,9 +484,10 @@ it('the session staging callback returns refusal without sending or cancelling a
   const { useVisualSession } = await import('../src/visual-app/session-client.js')
   const session = useVisualSession({ open: vi.fn(), send } as any)
   const projection = { format: 'yarramate/projection/v1' as const, id: 'v', version: '1.0', query: {} }
-  expect(session.stageViewChange({ op: 'write-view', path: '.yarramate/projections/v.yaml', projection })).toBe(false)
+  expect(session.stageViewChange({ op: 'write-view', path: '.yarramate/projections/v.yaml', projection }, undefined, 'save')).toBe(false)
   const reduced = visualAppReducer(state, dispatch.mock.lastCall![0])
   expect(reduced.pendingChangeset).toBe(state.pendingChangeset)
+  expect(reduced.stagingNoticeTarget).toEqual({ path: '.yarramate/projections/v.yaml', surface: 'save' })
   expect(reduced.stagingNotice).toBe('This view is staged for deletion. Discard that change to edit the view. Nothing was staged.')
   expect(send).not.toHaveBeenCalled()
 })
@@ -932,4 +933,39 @@ it.each(['panel', 'save', 'rename'] as const)('a refused %s write keeps only its
   expect(refused.stagingNoticeTarget).toEqual({ path: view.path, surface })
   expect(refused.pendingChangeset).toBe(deleted.pendingChangeset)
   expect(refused.undoStack).toBe(deleted.undoStack)
+})
+
+it('Save respects Subjects order when an applied list is reordered before its next Apply', async () => {
+  const saved = { subjects: ['a'], relationships: 'between' as const }
+  const p = await panel(saved)
+  p.edit('subjects', ['a', 'b']); p.fire(); p.incoming({ ...saved })
+  p.edit('subjects', ['b', 'a'])
+  const h = new Hooks(); mounted.push(h)
+  const { SaveViewDialog } = await import('../src/visual-app/save-view.js')
+  const view = savedView(saved), base = { format: 'yarramate/projection/v1' as const, version: '1.0', id: view.id, query: saved, presentation: { title: view.title, description: view.description } }
+  const submit = () => {
+    const stage = vi.fn()
+    const outer: any = SaveViewDialog({ views: [view], activeViewId: view.id, query: saved,
+      readAppliedFields: p.readAppliedFields, layout: 'layered', direction: 'top-down', ...badges,
+      open: true, folder: undefined, onStage: stage, onClose() {} })
+    const tree = h.render(() => outer.props.children.type(outer.props.children.props))
+    find(tree, e => e.type === 'form').props.onSubmit({ preventDefault() {} })
+    return stage.mock.lastCall![1](base).query
+  }
+  expect(submit().subjects).toEqual(['a'])
+  p.fire()
+  expect(submit().subjects).toEqual(['b', 'a'])
+})
+it('dismissing a menu notice changes no pending operation, pin, Undo or Redo entry', async () => {
+  const { initialVisualAppState, visualAppReducer } = await import('../src/visual-app/state.js')
+  const view = savedView({ subjects: ['a', 'b'] })
+  const deleted = visualAppReducer({ ...initialVisualAppState, activeView: view.id, views: [view] },
+    { type: 'changeset.viewStaged', operation: { op: 'delete-view', path: view.path } })
+  const refused = visualAppReducer({ ...deleted, pendingChangeset: { ...deleted.pendingChangeset, sourceDigests: { [view.path]: 'a'.repeat(64) } }, redoStack: [initialVisualAppState.pendingChangeset] },
+    { type: 'changeset.viewMembership', viewId: view.id, subjectId: 'b', membership: 'remove' })
+  const after = visualAppReducer(refused, { type: 'changeset.noticeDismissed' })
+  expect(after.stagingNotice).toBeNull(); expect(after.stagingNoticeTarget).toBeNull()
+  expect(after.pendingChangeset).toBe(refused.pendingChangeset)
+  expect(after.pendingChangeset.sourceDigests).toBe(refused.pendingChangeset.sourceDigests)
+  expect(after.undoStack).toBe(refused.undoStack); expect(after.redoStack).toBe(refused.redoStack)
 })

@@ -32,7 +32,8 @@ its revision pin remain; no Undo step is added, Stage does not claim success,
 and Save and Rename stay open. The full refusal wraps inside the open dialog,
 in the panel's receipt position, or over the canvas's lower edge for membership,
 clear of zoom controls without resizing the drawing. It is scoped to its target
-and initiating surface and clears on dismissal or opening another form. Panel
+and initiating surface and clears on dismissal or opening another form. The overlay
+has a Dismiss button that clears only the notice. Panel
 refusal scrolls the full status into view. A Stage receipt ends when
 its write is replaced, discarded or undone. A confirmed Delete still replaces a staged
 write. One Changes row holds the combined edits: Undo unwinds each staging

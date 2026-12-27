@@ -1229,7 +1229,8 @@ unchanged. Stage does not report success, and Save/Rename keep their dialogs
 and entered values. The sentence wraps inside Save or Rename, in the panel's
 receipt position for Stage, or over the canvas's lower edge for Add/Remove,
 without taking drawing height or covering zoom controls. It belongs to the
-target and initiating surface, and clears on dismissal or opening another form.
+target and initiating surface, and clears on dismissal or opening another form. The overlay
+has a Dismiss button that clears only the notice.
 Panel refusal scrolls its full status into view. Escape closes Rename from its
 input; Save has no Escape dismissal. Discard the Delete to edit the view. No notice or request is sent to the host by this refusal.
 

@@ -208,7 +208,8 @@ Staged, and Save/Rename do not close on refusal. The sentence wraps beside
 the attempted action, inside open dialogs. Menu membership refusals overlay
 the canvas's lower edge without taking drawing height or covering zoom controls.
 The notice is scoped to its target and initiating surface; dismissal or opening
-another form clears it. Panel refusal scrolls the complete status into view. A successful
+another form clears it. The overlay
+has a Dismiss button that clears only the notice. Panel refusal scrolls the complete status into view. A successful
 Stage receipt is tied to its pending write and ends when that write leaves.
 
 One Changes row still represents one path and the wire still carries one

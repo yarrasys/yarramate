@@ -411,6 +411,7 @@ const DiagramWorkspace = ({
   onApplyFilter,
   onAppliedFields,
   onStageView,
+  onDismissStagingNotice,
   readOnly,
   paletteReachable,
 }: {
@@ -517,6 +518,7 @@ const DiagramWorkspace = ({
   readonly onApplyFilter: (query: ProjectionQuery) => void;
   readonly onAppliedFields: (read: (() => Partial<QueryFields>) | null) => void;
   readonly onStageView: (operation: VisualViewOperation, edit?: ViewEdit) => boolean;
+  readonly onDismissStagingNotice: () => void;
   /**
    * A viewer, not an author (#298, ADR 0117). The canvas still selects,
    * filters and navigates; everything that stages - the Add-subject opener,
@@ -846,7 +848,10 @@ const DiagramWorkspace = ({
           </div>
         )}
         {state.stagingNoticeTarget?.surface === "menu" && state.stagingNoticeTarget.path === view?.path ? (
-          <p role="status" className="view-staging-notice">{state.stagingNotice}</p>
+          <div role="status" className="view-staging-notice">
+            <span>{state.stagingNotice}</span>
+            <button type="button" onClick={onDismissStagingNotice}>Dismiss</button>
+          </div>
         ) : null}
         {waiting === null ? null : <p className="waiting">{waiting}</p>}
       </div>
@@ -2892,6 +2897,7 @@ export const App = ({
           }
           onAppliedFields={read => { appliedFields.current = read === null ? null : { view: state.activeView, read }; }}
           onStageView={stageViewChange}
+          onDismissStagingNotice={dismissStagingNotice}
           readOnly={readOnly}
           paletteReachable={offeredSections.includes("palette")}
         />
